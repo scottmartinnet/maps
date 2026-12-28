@@ -47,6 +47,21 @@ test('obeys no-turn, only-turn and multi-road restrictions', () => {
   assert.notDeepEqual(chain, ['South', 'Middle', 'North']);
 });
 
+test('a highway is one road for as long as it keeps its number', () => {
+  const primary = (ref?: string): Tags => ({ highway: 'primary', ...(ref ? { ref } : {}) });
+  // 6 km each, straight on. The named parts and the shared one are all Highway 71, and then it goes on as another.
+  const g = town([
+    ['Side', ['0,-2', '0,0'], { highway: 'primary' }], ['State Highway 71 East', ['0,0', '60,0'], primary('TX 71')], ['Bastrop Highway', ['60,0', '120,0'], primary('TX 71')],
+    ['Old Road', ['120,0', '180,0'], primary('TX 21;TX 71')], ['Last Road', ['180,0', '240,0'], primary('TX 21')],
+  ]);
+  const { route } = drive(g, '0,-1', '239,0');
+  assert.deepEqual(route!.steps.map((s) => s.name), ['Side', 'TX 71', 'Last Road', '']);
+  assert.ok(Math.abs(route!.steps.reduce((t, s) => t + s.meters, 0) - route!.meters) < 1);
+  // Names that do not last leave the road the name it has on its signs.
+  const short = town([['Side', ['0,-2', '0,0'], { highway: 'primary' }], ['Newport Road', ['0,0', '60,0'], primary('PA 772')], ['East Main Street', ['60,0', '80,0'], primary('PA 772')]]);
+  assert.deepEqual(drive(short, '0,-1', '79,0').route!.steps.map((s) => s.name), ['Side', 'Newport Road', '']);
+});
+
 test('turns around only at dead ends', () => {
   const g = town([['Main', ['0,0', '2,0', '4,0'], { oneway: 'yes' }], ['Stub', ['2,0', '2,2']]]);
   assert.equal(drive(g, '3,0', '1,0').route, null);

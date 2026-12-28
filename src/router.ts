@@ -73,9 +73,11 @@ export interface Route {
 /** No road is driven faster than this. */
 const FASTEST_MPS = cruising(90, true) * 0.44704;
 const TURN = 45;
-/** A new name of a highway is worth a step when it lasts this many meters. */
+/** The road a step follows. It stays the same road for as long as it keeps its number, whatever its names along the way. */
+interface Followed { step: Step; numbers: string[]; /** Meters under other names. */ otherwise: number }
+/** Another road that a road goes on as, or another name of it, is worth telling when it lasts this many meters. */
 const LASTING = 5000;
-/** A bend within this many meters is as good as a turn. */
+/** Things this many meters apart are as good as one: a bend and a turn, or a fork and a new name. */
 const SHARP = 300;
 /**
  * Minor roads far from both ends of a trip are left out of the search: nobody crosses the state on side streets.
@@ -598,8 +600,24 @@ export class Router {
     let meters = 0, seconds = 0, delay = 0;
 
     let turnaroundEnds = -1, viaLink = false, slipping = false;
-    /** A highway that goes on under another name, which counts once it has kept that for a while. */
-    let renamed: Step | null = null;
+    let road!: Followed;
+    /** What it goes on as, which counts once that has lasted for a while. */
+    let next: Followed | null = null;
+    const follow = (step: Step, e: Spot): Followed => ({ step, numbers: this.numbers(e, step.name), otherwise: 0 });
+    /** Whether a road is still the one followed. Of several numbers that share a road, those that stay count. */
+    const goesOn = (f: Followed, e: Spot, name: string) => {
+      const all = this.numbers(e), shared = f.numbers.filter((n) => all.includes(n));
+      if (shared.length > 0) f.numbers = shared;
+      return shared.length > 0 || plainStreet(name) === plainStreet(f.step.name);
+    };
+    const add = (f: Followed, name: string, m: number, s: number) => {
+      f.step.meters += m;
+      f.step.seconds += s;
+      if (!name || plainStreet(name) === plainStreet(f.step.name) || f.numbers.length === 0 || f.numbers.includes(f.step.name)) return;
+      // A road of many names is better known by its number.
+      f.otherwise += m;
+      if (f.otherwise > LASTING) [f.step.name] = f.numbers;
+    };
     path.forEach((e, i) => {
       const { l, i: k } = e, before = path[i - 1];
       const lo = i === 0 ? at(start, edges[i]) : 0, hi = i === edges.length - 1 ? at(end, edges[i]) : 1;
@@ -629,25 +647,31 @@ export class Router {
       const step = steps[steps.length - 1];
       // Turning onto a connector: use the name of the road it leads to.
       const link = isLink(e), { name } = this.names(e, step.name);
-      if (kind) { viaLink = link; renamed = null; }
-      if (name && (!step.name || (viaLink && !link))) { step.name = name; viaLink = link; }
+      if (kind) { viaLink = link; next = null; road = follow(step, e); }
+      if (name && (!step.name || (viaLink && !link))) { step.name = name; viaLink = link; road = follow(step, e); }
       const mph = l.flags[k] & Flag.guessedSpeed ? 0 : l.mph[k], slow = l.times?.[k] ?? 1, latest = stretches.at(-1);
       if (latest?.mph !== mph || latest.slow !== slow) stretches.push({ at: i === 0 ? 0 : points.length, mph, slow });
       const m = l.meters[k] * share, s = this.time(l, k) * share;
-      step.meters += m;
-      step.seconds += s + waited;
-      if (name !== renamed?.name) {
-        renamed = node && !link && name && step.name && classOf(e) <= RoadClass.trunk && plainStreet(name) !== plainStreet(step.name)
-          ? { kind: 'straight', name, at: points.length, meters: 0, seconds: 0, light: false, lon: roads.lon(node), lat: roads.lat(node) } : null;
+      const same = link || !name || !step.name || goesOn(road, e, name);
+      add(road, link || !same ? '' : name, m, s + waited);
+      if (same) next = null;
+      else if (!next || !goesOn(next, e, name)) {
+        next = node && follow({ kind: 'straight', name, at: points.length, meters: 0, seconds: 0, light: false, lon: roads.lon(node), lat: roads.lat(node) }, e);
       }
-      if (renamed) {
-        renamed.meters += m;
-        renamed.seconds += s + waited;
-        if (renamed.meters > LASTING) {
-          step.meters -= renamed.meters;
-          step.seconds -= renamed.seconds;
-          steps.push(renamed);
-          renamed = null;
+      if (next) {
+        add(next, name, m, s + waited);
+        if (next.step.meters > LASTING) {
+          // Going straight on at a fork right before it is the same moment to the driver.
+          if (step.kind === 'straight' && step.meters - next.step.meters < SHARP) {
+            step.name = next.step.name;
+            road = { ...next, step };
+          } else {
+            step.meters -= next.step.meters;
+            step.seconds -= next.step.seconds;
+            steps.push(next.step);
+            road = next;
+          }
+          next = null;
         }
       }
       meters += m;
@@ -682,6 +706,11 @@ export class Router {
   label(e: number): string { return this.nameOf(this.roads.spot(e)); }
   isNamed(e: number): boolean { return this.roads.label(this.roads.spot(e)).some(Boolean); }
   private nameOf(e: Spot): string { return this.names(e).name || 'an unnamed road'; }
+  /** The numbers a road has, or only the one it is called by. */
+  private numbers(e: Spot, name = ''): string[] {
+    const all = this.roads.label(e)[1].split(';').filter(Boolean);
+    return all.includes(name) ? [name] : all;
+  }
   /** `followed` is the name it went by so far, which stays where several highways share a road. */
   private names(e: Spot, followed = '') {
     const [name, all] = this.roads.label(e), refs = all.split(';'), ref = followed && refs.includes(followed) ? followed : refs[0];
@@ -725,7 +754,9 @@ export class Router {
     if (size > 125) return angle < 0 ? 'sharp left' : 'sharp right';
     if (size > TURN) return angle < 0 ? 'left' : 'right';
     if (size > 20 && (renamed || linkA || linkB)) return angle < 0 ? 'slight left' : 'slight right';
-    if (renamed && !linkA && !linkB && (wasFast ? classOf(b) > RoadClass.trunk : this.roads.label(a)[0] !== '') && this.roads.label(b)[0]) return 'straight';
+    // The same highway under another name is no news.
+    const number = this.numbers(b), keeps = this.numbers(a).some((n) => number.includes(n));
+    if (renamed && !keeps && !linkA && !linkB && (wasFast ? classOf(b) > RoadClass.trunk : this.roads.label(a)[0] !== '') && this.roads.label(b)[0]) return 'straight';
     return null;
   }
 
