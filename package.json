@@ -8,6 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "check": "tsc --noEmit",
     "pack": "node tools/build-pack.ts",
+    "publish-maps": "node tools/publish.ts",
     "test": "node --test test/*.test.ts"
   },
   "dependencies": {

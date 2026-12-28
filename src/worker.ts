@@ -1,7 +1,7 @@
 /// <reference lib="webworker" />
 import { Engine } from './engine.ts';
 import { BACKGROUND, type Pack, STATE_FILES } from './pack.ts';
-import { install, installed, packFile, remove } from './pack-store.ts';
+import { add, packFile, remove, stored, tidy } from './pack-store.ts';
 import { type Box, type Place, PlaceSearch } from './places.ts';
 import { PlacesFile } from './places-file.ts';
 import type { Avoid } from './preferences.ts';
@@ -10,7 +10,7 @@ import type { Route } from './router.ts';
 import type { Source } from './source.ts';
 import type { Traffic } from './traffic.ts';
 
-let ready: Promise<Engine> | null = null, download: AbortController | null = null;
+let ready: Promise<Engine> | null = null;
 const open = () => { if (!ready) throw new Error('No map is installed'); return ready; };
 /** Reads parts of a file at once, which only a worker can do, so that a search can go on without waiting for its turn. */
 function fileSource(file: File): Source {
@@ -26,17 +26,12 @@ async function load(packs: Pack[]): Promise<Engine> {
 }
 
 const api = {
-  installed,
+  stored, tidy, remove,
   /** The background maps, which can be drawn at once. */
   background: (packs: Pack[]): Promise<File[]> => Promise.all(packs.map((p) => packFile(p, BACKGROUND))),
   /** Opens the rest of the maps. Questions asked in the meantime wait for it. */
   async open(packs: Pack[]) { ready = load(packs); await ready; },
-  async install(p: Pack, from: string) {
-    download = new AbortController();
-    try { await install(p, from, (bytes) => postMessage({ progress: bytes }), download.signal); } finally { download = null; }
-  },
-  pause() { download?.abort(new Error('Paused')); },
-  remove,
+  add: (files: File[]) => add(files, (progress, of) => postMessage({ progress, of })),
   find: async (query: string, limit: number, near: { lon: number; lat: number }) => (await open()).find(query, limit, near),
   namedAt: async (name: string, lon: number, lat: number) => (await open()).namedAt(name, lon, lat),
   details: async (name: string, lon: number, lat: number) => (await open()).details(name, lon, lat),

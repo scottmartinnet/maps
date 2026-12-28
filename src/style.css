@@ -111,7 +111,11 @@ summary { cursor: pointer; color: var(--dim); font-size: 13px; }
 .avoid small { display: block; color: var(--dim); }
 .map { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 9px 0; border-bottom: 1px solid var(--line); }
 .map > span { flex: 1; min-width: 180px; }
-.map progress { width: 100%; accent-color: var(--fill); }
+#settings progress { width: 100%; margin-top: 10px; accent-color: var(--fill); }
+#settings progress[hidden] { display: none; }
+.row.add { margin-top: 10px; }
+a.plain { text-decoration: none; }
+button:disabled { opacity: 0.5; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; }
 .plain, #settings .main { padding: 7px 14px; border-radius: 8px; font-size: 14px; font-weight: 500; background: var(--soft); color: var(--accent); }
 #settings .main, #content .main { background: var(--fill); color: #fff; }

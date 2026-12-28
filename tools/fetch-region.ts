@@ -10,7 +10,6 @@ const HALVES: Record<string, string> = { 'california-north': 'california/norcal'
 /** Zoom 14 is the most detailed background map stored. Closer views enlarge it. */
 const ZOOM = '14';
 const GEOFABRIK = 'https://download.geofabrik.de/north-america/us';
-const AUSTIN = [-97.99, 30.10, -97.54, 30.71];
 
 export const basemapOf = (region: Region) => `data/basemap/${region.id}.pmtiles`;
 
@@ -25,9 +24,9 @@ export async function fetchState(id: string, fresh = false) {
   const f = files(id);
   for (const dir of ['osm', 'overture']) mkdirSync(`data/${dir}`, { recursive: true });
   const missing = (path: string) => fresh || !existsSync(path);
-  if (missing(f.osm)) download(id === 'austin' ? 'https://download.bbbike.org/osm/bbbike/Austin/Austin.osm.pbf' : `${GEOFABRIK}/${HALVES[id] ?? id}-latest.osm.pbf`, f.osm);
+  if (missing(f.osm)) download(`${GEOFABRIK}/${HALVES[id] ?? id}-latest.osm.pbf`, f.osm);
   if (HALVES[id] && missing(NORTH)) download(`${GEOFABRIK}/california/norcal.poly`, NORTH);
-  if (missing(f.overture)) await overture(f.overture, stateOf(id).code, id === 'austin' ? AUSTIN : undefined);
+  if (missing(f.overture)) await overture(f.overture, stateOf(id).code);
 }
 
 /** Cuts the background map of a region out of the newest daily build of the Protomaps world map. */
@@ -35,22 +34,19 @@ export async function fetchBasemap(region: Region, fresh = false) {
   const path = basemapOf(region);
   if (!fresh && existsSync(path)) return;
   for (const dir of ['basemap', 'regions']) mkdirSync(`data/${dir}`, { recursive: true });
-  let part = `--bbox=${AUSTIN.join(',')}`;
-  if (region.id !== 'austin') {
-    const shapes = region.states.flatMap((id) => {
-      const outline = `data/regions/${id}.poly`;
-      if (!existsSync(outline)) download(`${GEOFABRIK}/${HALVES[id] ?? id}.poly`, outline);
-      return polygons(readFileSync(outline, 'utf8'));
-    });
-    writeFileSync(`data/regions/${region.id}.geojson`, JSON.stringify({ type: 'Feature', properties: {}, geometry: { type: 'MultiPolygon', coordinates: shapes } }));
-    part = `--region=data/regions/${region.id}.geojson`;
-  }
+  const shapes = region.states.flatMap((id) => {
+    const outline = `data/regions/${id}.poly`;
+    if (!existsSync(outline)) download(`${GEOFABRIK}/${HALVES[id] ?? id}.poly`, outline);
+    return polygons(readFileSync(outline, 'utf8'));
+  });
+  const shape = `data/regions/${region.id}.geojson`;
+  writeFileSync(shape, JSON.stringify({ type: 'Feature', properties: {}, geometry: { type: 'MultiPolygon', coordinates: shapes } }));
   for (let back = 0; back < 7; back++) {
     const day = new Date(Date.now() - back * 86400000).toISOString().slice(0, 10).replaceAll('-', '');
     const url = `https://build.protomaps.com/${day}.pmtiles`;
     if (!(await fetch(url, { method: 'HEAD' })).ok) continue;
     console.log(`Cutting ${path} out of ${url}`);
-    execFileSync('data/bin/pmtiles', ['extract', '--quiet', url, `${path}.part`, part, `--maxzoom=${ZOOM}`], { stdio: 'inherit' });
+    execFileSync('data/bin/pmtiles', ['extract', '--quiet', url, `${path}.part`, `--region=${shape}`, `--maxzoom=${ZOOM}`], { stdio: 'inherit' });
     renameSync(`${path}.part`, path);
     return;
   }
@@ -74,9 +70,9 @@ export async function overtureRows(question: (release: string) => string): Promi
   await db.run("INSTALL httpfs; LOAD httpfs; INSTALL spatial; LOAD spatial; SET s3_region='us-west-2'");
   return (await db.runAndReadAll(question(`s3://${bucket}/release/${release}`))).getRowObjectsJson();
 }
-export async function overture(path: string, code: string, box?: number[]) {
+export async function overture(path: string, code: string) {
   console.log(`Downloading ${path}`);
-  const [west, south, east, north] = box ?? boxOf(code);
+  const [west, south, east, north] = boxOf(code);
   const rows = await overtureRows((release) => `
     WITH places AS (
       SELECT names."primary" AS name, addresses[1].freeform AS address, addresses[1].locality AS city, brand."names"."primary" AS brand,

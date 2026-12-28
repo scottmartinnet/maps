@@ -10,7 +10,7 @@ import { currentPlace, prepareLocation } from './location.ts';
 import { metersBetween } from './graph.ts';
 import { dark, drawMap, drawOutline, drawPlaces, drawRoutes, drawSlow, drawTraffic, chooseOther, fit, focus, hit, map, marker, onRouteDrag, prepareMap, setScale, showMenu, showRegion, viaMarker, visibleBox } from './map.ts';
 import { addPoint, measuring, stopMeasuring } from './measure.ts';
-import { FORMAT, buildOf } from './pack.ts';
+import { buildOf } from './pack.ts';
 import { placeCard } from './place-card.ts';
 import type { Box, Place } from './places.ts';
 import { NEVER } from './preferences.ts';
@@ -80,10 +80,9 @@ drawStops();
 show('Loading the map…');
 
 const failed = (e: unknown): never => { show(e instanceof Error ? e.message : String(e)); throw e; };
-/** The maps in use: the newest build of each that was made for this version of the app, without the ones that are a piece of another. */
-const installed = await engine.installed().catch(failed), found = installed[0];
-const packs = installed.filter((p, _, all) => p.format === FORMAT
-  && !all.some((o) => (o.id === p.id && o.version > p.version) || (o.id === p.within && o.format === FORMAT)));
+/** The maps in use: the newest complete build of each. */
+const packs = (await engine.stored().catch(failed)).filter((s) => s.missing.length === 0).map((s) => s.pack)
+  .filter((p, _, all) => !all.some((o) => o.id === p.id && o.version > p.version));
 const pack = packs.length > 0;
 store.map = packs.map(buildOf).join();
 const openSettings = prepareSettings(store, packs, () => { look(); drawSaved(); void showTraffic(); refresh(); });
@@ -104,7 +103,7 @@ $('#menu').onclick = $('#tripMenu').onclick = openSettings;
 if (pack) engine.open(packs).catch(failed);
 await prepareMap(await engine.background(packs).catch(failed));
 // Older builds of the maps in use are no longer needed.
-for (const p of packs) void engine.remove(p.id, buildOf(p)).catch(() => {});
+void engine.tidy().catch(() => {});
 const last = store.view, [west, south, east, north] = pack && packs.every((p) => p.bbox[2] < -60) ? [0, 1, 2, 3].map((k) => (k < 2 ? Math.min : Math.max)(...packs.map((p) => p.bbox[k]))) : [-125, 24, -66, 50];
 if (last && last.lon > west && last.lon < east && last.lat > south && last.lat < north) map.jumpTo({ center: [last.lon, last.lat], zoom: last.zoom });
 else showRegion([west, south, east, north]);
@@ -460,10 +459,10 @@ function render() {
   const shown = choices[chosen]?.route;
   drawSlow(shown ? new Drive(shown).slowParts(0, Infinity) : []);
   if (!pack) {
-    const b = el('button', { type: 'button', className: 'plain main', textContent: found ? 'Open settings' : 'Choose a map' });
+    const b = el('button', { type: 'button', className: 'plain main', textContent: 'Choose a map' });
     b.onclick = openSettings;
-    show(el('h1', { textContent: found ? 'Install a newer map' : 'Install a map to begin' }),
-      el('p', { textContent: found ? `The map of ${found.name} was made for an earlier version of the app.` : 'Maps are stored in this browser and work offline.' }), el('div', { className: 'row start' }, b));
+    show(el('h1', { textContent: 'Add a map to begin' }),
+      el('p', { textContent: 'Maps are stored in this browser and work offline.' }), el('div', { className: 'row start' }, b));
     return;
   }
   if (!trip) { showHome(); return; }

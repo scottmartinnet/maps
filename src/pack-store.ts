@@ -1,66 +1,84 @@
-/** Installed maps, kept in the browser's private file storage. Runs in the worker. */
-import { type Pack, buildOf, packBytes } from './pack.ts';
+/** Maps kept in the browser's private file storage. Runs in the worker. */
+import { FORMAT, type Pack, buildOf, partBytes, readLabel } from './pack.ts';
 
-/** Each build has its own folder. `pack.json` is written last, so a folder without it is unfinished. */
+/**
+ * Each build of a map is described by a file such as "texas@20261227.json". Each part has a folder named by its hash, so that
+ * builds share the parts that are the same. A folder without WHOLE is unfinished.
+ */
+const WHOLE = 'whole', CHUNK = 8e6;
 const root = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('packs', { create: true });
+/** Only one tab at a time changes what is stored. */
+const LOCK = 'maps';
 
-async function folders(): Promise<[string, FileSystemDirectoryHandle][]> {
-  const list: [string, FileSystemDirectoryHandle][] = [];
-  for await (const [name, h] of (await root()).entries()) if (h.kind === 'directory') list.push([name, h as FileSystemDirectoryHandle]);
-  return list;
+export interface Stored { pack: Pack; /** The hashes of the parts still to be added. */ missing: string[] }
+
+const names = async (dir: FileSystemDirectoryHandle) => { const list: string[] = []; for await (const n of dir.keys()) list.push(n); return list; };
+async function write(dir: FileSystemDirectoryHandle, name: string, text: string) {
+  const file = await (await dir.getFileHandle(name, { create: true })).createSyncAccessHandle();
+  try { file.truncate(0); file.write(new TextEncoder().encode(text)); file.flush(); } finally { file.close(); }
 }
-export async function installed(): Promise<Pack[]> {
-  const read = async ([, dir]: [string, FileSystemDirectoryHandle]) => {
-    try { return JSON.parse(await (await (await dir.getFileHandle('pack.json')).getFile()).text()) as Pack; } catch { return null; }
-  };
-  return (await Promise.all((await folders()).map(read))).filter((p) => p !== null).sort((a, b) => a.name.localeCompare(b.name));
+async function isWhole(dir: FileSystemDirectoryHandle, hash: string): Promise<boolean> {
+  try { await (await dir.getDirectoryHandle(hash)).getFileHandle(WHOLE); return true; } catch { return false; }
+}
+/** All builds of which something is stored. */
+export async function stored(): Promise<Stored[]> {
+  const dir = await root();
+  const packs = await Promise.all((await names(dir)).filter((n) => n.endsWith('.json')).map(async (n) => {
+    try { return JSON.parse(await (await (await dir.getFileHandle(n)).getFile()).text()) as Pack; } catch { return null; }
+  }));
+  const list = await Promise.all(packs.filter((p) => p?.format === FORMAT).map(async (pack) => {
+    const whole = await Promise.all(pack!.parts.map((part) => isWhole(dir, part.hash)));
+    return { pack: pack!, missing: pack!.parts.filter((_, i) => !whole[i]).map((p) => p.hash) };
+  }));
+  return list.sort((a, b) => a.pack.name.localeCompare(b.pack.name));
 }
 export async function packFile(p: Pack, name: string): Promise<File> {
-  return (await (await (await root()).getDirectoryHandle(buildOf(p))).getFileHandle(name)).getFile();
-}
-export async function remove(id: string, except = '') {
-  const dir = await root();
-  for (const [name] of await folders()) if (name.startsWith(`${id}@`) && name !== except) await dir.removeEntry(name, { recursive: true });
+  const part = p.parts.find((x) => x.files.some((f) => f.name === name));
+  if (!part) throw new Error(`The map of ${p.name} has no ${name}`);
+  return (await (await (await root()).getDirectoryHandle(part.hash)).getFileHandle(name)).getFile();
 }
 
-/** Downloads a map, going on from where an earlier try stopped. */
-export async function install(p: Pack, from: string, progress: (bytes: number) => void, signal: AbortSignal) {
-  const dir = await (await root()).getDirectoryHandle(buildOf(p), { create: true });
-  const files: FileSystemSyncAccessHandle[] = [];
-  try {
-    for (const { name } of p.files) {
-      try { files.push(await (await dir.getFileHandle(name, { create: true })).createSyncAccessHandle()); } catch {
-        throw new Error('This map is already being installed or used in another tab.');
-      }
-    }
-    // A file longer than it should be is not a part of this one.
-    files.forEach((f, i) => { if (f.getSize() > p.files[i].bytes) f.truncate(0); });
-    let have = files.reduce((n, f) => n + f.getSize(), 0), told = 0;
-    const { quota = Infinity, usage = 0 } = await navigator.storage.estimate();
-    if (packBytes(p) - have > quota - usage) throw new Error('There is not enough storage left in this browser for this map.');
-    for (const [i, { name, bytes }] of p.files.entries()) {
-      const file = files[i];
-      let at = file.getSize();
-      if (at === bytes) continue;
-      const r = await fetch(`${from}/${p.id}/${name}`, { headers: { Range: `bytes=${at}-` }, signal, cache: 'no-store' });
-      if (r.status !== 206) throw new Error('The map could not be downloaded.');
-      // The build on offer may have changed since the list was read.
-      if (Number(r.headers.get('content-range')?.split('/')[1]) !== bytes) throw new Error('This map has just been updated. Try again.');
-      const reader = r.body!.getReader();
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        file.write(value, { at });
-        at += value.length;
-        have += value.length;
-        if (performance.now() - told > 200) { told = performance.now(); progress(have); }
-      }
-      if (at !== bytes) throw new Error('The download stopped early. Install again to go on from here.');
-      file.flush();
-    }
-  } finally { files.forEach((f) => f.close()); }
-  const mark = await (await dir.getFileHandle('pack.json', { create: true })).createSyncAccessHandle();
-  mark.truncate(0);
-  mark.write(new TextEncoder().encode(JSON.stringify(p)));
-  mark.close();
+/** Of each map, keeps the newest build that is complete and the newest one of all, which may still be waiting for a part. */
+async function sweep(unwanted = '') {
+  const dir = await root(), kept: Pack[] = [], newest = (list: Stored[]) => list.sort((a, b) => (a.pack.version < b.pack.version ? 1 : -1))[0]?.pack;
+  for (const builds of Map.groupBy(await stored(), (s) => s.pack.id).values()) {
+    if (builds[0].pack.id !== unwanted) for (const p of [newest(builds.filter((b) => b.missing.length === 0)), newest(builds)]) if (p) kept.push(p);
+  }
+  const keep = new Set(kept.flatMap((p) => [`${buildOf(p)}.json`, ...p.parts.map((part) => part.hash)]));
+  // One that another tab still has open goes the next time.
+  for (const n of await names(dir)) if (!keep.has(n)) await dir.removeEntry(n, { recursive: true }).catch(() => {});
 }
+/** Removes what is no longer needed, unless another tab is busy with the maps. */
+export const tidy = () => navigator.locks.request(LOCK, { ifAvailable: true }, async (lock) => { if (lock) await sweep(); });
+export const remove = (id: string) => navigator.locks.request(LOCK, () => sweep(id));
+
+/** Copies downloaded files into the browser. All are looked at before the first is copied. */
+export const add = (files: File[], progress: (bytes: number, of: number) => void) => navigator.locks.request(LOCK, { ifAvailable: true }, async (lock) => {
+  if (!lock) throw new Error('Maps are already being added in another tab.');
+  const dir = await root(), read = await Promise.all(files.map(async (file) => ({ file, ...await readLabel(file) })));
+  const found = [...new Map(read.map((r) => [r.part.hash, r])).values()], there = await Promise.all(found.map((f) => isWhole(dir, f.part.hash)));
+  const wanted = found.filter((_, i) => !there[i]), total = wanted.reduce((n, w) => n + partBytes(w.part), 0);
+  const { quota = Infinity, usage = 0 } = await navigator.storage.estimate();
+  if (total > quota - usage) throw new Error('There is not enough storage left in this browser for these maps.');
+  for (const { pack } of found) await write(dir, `${buildOf(pack)}.json`, JSON.stringify(pack));
+  let done = 0, told = 0;
+  for (const { file, part, start } of wanted) {
+    const folder = await dir.getDirectoryHandle(part.hash, { create: true });
+    let from = start;
+    for (const { name, bytes } of part.files) {
+      const out = await (await folder.getFileHandle(name, { create: true })).createSyncAccessHandle();
+      try {
+        out.truncate(0);
+        for (let at = 0; at < bytes; at += CHUNK) {
+          const chunk = new Uint8Array(await file.slice(from + at, from + Math.min(at + CHUNK, bytes)).arrayBuffer());
+          if (out.write(chunk, { at }) !== chunk.length) throw new Error('There is not enough storage left for this map.');
+          done += chunk.length;
+          if (performance.now() - told > 200) { told = performance.now(); progress(done, total); }
+        }
+        out.flush();
+      } finally { out.close(); }
+      from += bytes;
+    }
+    await write(folder, WHOLE, '');
+  }
+});

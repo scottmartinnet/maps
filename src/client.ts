@@ -4,10 +4,10 @@ import type { Api } from './worker.ts';
 type Remote = { [K in keyof Api]: (...args: Parameters<Api[K]>) => Promise<Awaited<ReturnType<Api[K]>>> };
 const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
 const waiting = new Map<number, { done: (v: unknown) => void; fail: (e: Error) => void }>();
-let last = 0, progress = (_bytes: number) => {};
+let last = 0, progress = (_bytes: number, _of: number) => {};
 
 worker.onmessage = ({ data }) => {
-  if ('progress' in data) { progress(data.progress); return; }
+  if ('progress' in data) { progress(data.progress, data.of); return; }
   const w = waiting.get(data.id);
   waiting.delete(data.id);
   if ('error' in data) w?.fail(new Error(data.error)); else w?.done(data.result);
@@ -20,4 +20,4 @@ export const engine = new Proxy({} as Remote, {
     worker.postMessage({ id: last, method, args });
   }),
 });
-export function onProgress(act: (bytes: number) => void) { progress = act; }
+export function onProgress(act: (bytes: number, of: number) => void) { progress = act; }

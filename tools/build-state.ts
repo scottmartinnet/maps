@@ -18,8 +18,8 @@ import { files, state as stateOf } from './regions.ts';
 import { encodeRoads } from './tiles.ts';
 
 const state = stateOf(process.argv[2]), source = files(state.id);
-/** Files of neighboring states overlap, so each keeps to its own side of the line. The one of Austin stands alone. */
-const within = state.id === 'austin' ? () => true : insideState(state);
+/** Files of neighboring states overlap, so each keeps to its own side of the line. */
+const within = insideState(state);
 const input = source.osm, began = Date.now();
 const progress = (text: string) => console.log(`${Math.round((Date.now() - began) / 1000)} s: ${text}`);
 
