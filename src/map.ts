@@ -1,0 +1,269 @@
+import * as maplibre from 'maplibre-gl';
+import mapWorker from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
+import { layers, namedFlavor } from '@protomaps/basemaps';
+import { FileSource, PMTiles } from 'pmtiles';
+import { $, el } from './dom.ts';
+import { bearing } from './drive.ts';
+import type { Box, Place } from './places.ts';
+import type { Units } from './store.ts';
+import type { TrafficLine } from './traffic.ts';
+
+type Point = [number, number];
+type Line = { points: Point[]; label: string };
+
+maplibre.setWorkerUrl(mapWorker);
+/** The background maps of all installed regions. Where two have the same tile, it is the same in both. */
+let backgrounds: PMTiles[] = [];
+maplibre.addProtocol('installed', async ({ url }) => {
+  const [z, x, y] = url.split('/').slice(-3).map(Number);
+  for (const b of backgrounds) { const tile = await b.getZxy(z, x, y); if (tile) return { data: new Uint8Array(tile.data) }; }
+  return { data: new Uint8Array() };
+});
+/** Our own colors for the background map: pale and cool by day, deep blue by night. */
+const DAY = {
+  background: '#dfe6e8', earth: '#f1f4f3', buildings: '#dde4e6', park_a: '#d5e6d6', park_b: '#bddcc3', wood_a: '#d2e4d4', wood_b: '#b9d9c0', scrub_a: '#d9e7dc', scrub_b: '#c5dfcb',
+  school: '#e8ebe6', hospital: '#f0e6e6', industrial: '#e6eaec', pedestrian: '#eceff0', water: '#a5cbe0', zoo: '#cfe3d3', highway: '#c3d0da', highway_casing_late: '#a4b6c4', highway_casing_early: '#a4b6c4', bridges_highway: '#c3d0da',
+};
+const NIGHT = { background: '#0b141c', earth: '#111d28', buildings: '#0d1720', park_a: '#13272a', park_b: '#16302f', water: '#1f3f5c', highway: '#3f566a', bridges_highway: '#3f566a' };
+export const dark = () => document.documentElement.hasAttribute('data-dark');
+/** Without an installed map there is only an empty background. */
+function style(background: boolean): maplibre.StyleSpecification {
+  const here = location.origin, look = dark() ? 'dark' : 'light', flavor = { ...namedFlavor(look), ...(dark() ? NIGHT : DAY) };
+  return {
+    version: 8,
+    glyphs: `${here}/basemap/fonts/{fontstack}/{range}.pbf`,
+    sprite: `${here}/basemap/sprites/v4/${look}`,
+    sources: background ? { protomaps: { type: 'vector', tiles: ['installed://{z}/{x}/{y}'], maxzoom: 14, attribution: '© OpenStreetMap, Overture Maps Foundation' } } : {},
+    layers: background ? layers('protomaps', flavor, { lang: 'en' }) : [{ id: 'background', type: 'background', paint: { 'background-color': flavor.earth } }],
+  };
+}
+export const map = new maplibre.Map({
+  container: 'map', center: [-98, 39], zoom: 3.5, attributionControl: false, style: style(false),
+});
+map.addControl(new maplibre.AttributionControl({ compact: false }), 'bottom-right');
+const scale = new maplibre.ScaleControl({ unit: 'imperial' });
+map.addControl(scale, 'bottom-right');
+export const setScale = (units: Units) => scale.setUnit(units === 'km' ? 'metric' : 'imperial');
+map.addControl(new maplibre.NavigationControl(), 'bottom-right');
+
+const lineFeature = (points: Point[], index: number) =>
+  ({ type: 'Feature' as const, properties: { index }, geometry: { type: 'LineString' as const, coordinates: points } });
+const placeFeature = (p: Place, index: number) =>
+  ({ type: 'Feature' as const, properties: { index, title: p.title }, geometry: { type: 'Point' as const, coordinates: [p.lon, p.lat] } });
+type Shape = { type: 'Feature'; properties: Record<string, unknown>; geometry: { type: 'LineString'; coordinates: Point[] } | { type: 'Point'; coordinates: number[] } | { type: 'Polygon'; coordinates: Point[][] } };
+/** What is drawn on top of the background map, kept so that it can be drawn again on another one. */
+const drawn = new Map<string, Shape[]>();
+export function setData(id: string, features: Shape[]) {
+  drawn.set(id, features);
+  (map.getSource(id) as maplibre.GeoJSONSource | undefined)?.setData({ type: 'FeatureCollection', features });
+}
+
+/** Draws the background maps, if there are any, and gets ready for routes and places on top. */
+export async function prepareMap(files: File[]) {
+  backgrounds = files.map((f) => new PMTiles(new FileSource(f)));
+  for (const id of ['saved', 'results', 'others', 'pois', 'chosen']) {
+    map.on('mouseenter', id, () => { if (!map.getCanvas().style.cursor) map.getCanvas().style.cursor = 'pointer'; });
+    map.on('mouseleave', id, () => { if (map.getCanvas().style.cursor === 'pointer') map.getCanvas().style.cursor = ''; });
+  }
+  await drawMap();
+}
+/** Draws everything, in light or dark colors. */
+export async function drawMap() {
+  map.setStyle(style(backgrounds.length > 0), { diff: false });
+  await new Promise<void>((done) => { map.once('style.load', () => done()); });
+  const labels = map.getStyle().layers.find((l) => l.type === 'symbol')?.id, night = dark();
+  // The route goes over the names of streets, whose dark edges would cut it into pieces, but under everything else that is named.
+  const names = map.getLayer('pois') ? 'pois' : labels;
+  const source = (id: string) => map.addSource(id, { type: 'geojson', data: { type: 'FeatureCollection', features: drawn.get(id) ?? [] } });
+  source('outline');
+  map.addLayer({ id: 'outline-fill', type: 'fill', source: 'outline', paint: { 'fill-color': '#ea5b0c', 'fill-opacity': 0.06 } }, labels);
+  map.addLayer({ id: 'outline', type: 'line', source: 'outline', paint: { 'line-color': night ? '#ff9f5a' : '#ea5b0c', 'line-width': 2, 'line-dasharray': [3, 2] } }, labels);
+  source('accuracy');
+  map.addLayer({ id: 'accuracy', type: 'fill', source: 'accuracy', paint: { 'fill-color': '#1a73e8', 'fill-opacity': 0.12 } }, labels);
+  for (const [id, color, casing] of [['others', night ? '#5d7387' : '#8fa5b7', night ? '#374b5c' : '#6c8599'], ['chosen', night ? '#ff7a2e' : '#ea5b0c', '#9c3a05']]) {
+    source(id);
+    const layout = { 'line-cap': 'round', 'line-join': 'round' } as const;
+    const under = id === 'chosen' ? names : labels;
+    map.addLayer({ id: `${id}-casing`, type: 'line', source: id, layout, paint: { 'line-color': casing, 'line-width': 9 } }, under);
+    map.addLayer({ id, type: 'line', source: id, layout, paint: { 'line-color': color, 'line-width': 6 } }, under);
+  }
+  source('near');
+  const near = { type: 'line', source: 'near', layout: { 'line-join': 'round' } } as const;
+  // The edge goes under the rest of the route, so that the two parts look like one.
+  map.addLayer({ id: 'near-casing', ...near, paint: { 'line-color': '#9c3a05', 'line-width': 9 } }, 'chosen');
+  source('slow');
+  map.addLayer({
+    id: 'slow', type: 'line', source: 'slow', layout: { 'line-cap': 'butt', 'line-join': 'round' },
+    paint: { 'line-color': ['step', ['get', 'slow'], '#f2b632', 2, '#c92a2a', 3, '#74102f'], 'line-width': 6 },
+  }, names);
+  map.addLayer({ id: 'near', ...near, paint: { 'line-color': ['step', ['get', 'slow'], night ? '#ff7a2e' : '#ea5b0c', 1.2, '#f2b632', 2, '#c92a2a', 3, '#74102f'], 'line-width': 6 } }, names);
+  // Beside the middle of the road, on the side that traffic drives.
+  source('traffic');
+  const width = (narrow: number, wide: number): maplibre.ExpressionSpecification => ['interpolate', ['linear'], ['zoom'], 10, narrow, 17, wide];
+  map.addLayer({
+    id: 'traffic', type: 'line', source: 'traffic', layout: { 'line-join': 'round' },
+    paint: {
+      'line-color': ['match', ['get', 'level'], 1, night ? '#2f7f86' : '#58a9ae', 2, '#e9b22c', 3, '#d8432f', 4, '#8a1538', night ? '#8b97a3' : '#4b5563'],
+      'line-opacity': ['match', ['get', 'level'], 1, 0.6, 1],
+      'line-width': width(1.2, 4), 'line-offset': width(0.8, 4),
+      'line-dasharray': ['match', ['get', 'level'], 5, ['literal', [2, 1]], ['literal', [1]]],
+    },
+  }, labels);
+  source('turn');
+  for (const [id, color, width] of [['turn-casing', '#14304a', 13], ['turn', '#fff', 7]] as const) {
+    map.addLayer({ id, type: 'line', source: 'turn', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': color, 'line-width': width } });
+  }
+  source('measure');
+  map.addLayer({ id: 'measure', type: 'line', source: 'measure', paint: { 'line-color': night ? '#fff' : '#202124', 'line-width': 3 } });
+  for (const [id, color] of [['saved', '#f9ab00'], ['results', '#ea5b0c']]) {
+    source(id);
+    map.addLayer({ id, type: 'circle', source: id, paint: { 'circle-radius': 7, 'circle-color': color, 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 } });
+    map.addLayer({
+      id: `${id}-names`, type: 'symbol', source: id,
+      layout: { 'text-field': ['get', 'title'], 'text-font': ['Noto Sans Medium'], 'text-size': 12, 'text-anchor': 'top', 'text-offset': [0, 0.8], 'text-optional': true, 'text-max-width': 9 },
+      paint: { 'text-color': night ? '#e8eaed' : '#202124', 'text-halo-color': night ? '#202124' : '#fff', 'text-halo-width': 1.5 },
+    });
+  }
+}
+
+let bubbles: maplibre.Marker[] = [];
+/** Draws the routes with a time on each. Clicking another one chooses it. */
+export function drawRoutes(routes: Line[], chosen: number, choose: (i: number) => void) {
+  setData('others', routes.flatMap((r, i) => (i === chosen ? [] : [lineFeature(r.points, i)])));
+  setData('chosen', routes[chosen] ? [lineFeature(routes[chosen].points, chosen)] : []);
+  bubbles.forEach((b) => b.remove());
+  bubbles = routes.map((r, i) => {
+    // Put the time on the middle of the part this route does not share.
+    const shared = new Set(routes.filter((o) => o !== r).flatMap((o) => o.points.map(String)));
+    const own = r.points.filter((p) => !shared.has(String(p)));
+    const spots = own.length > 0 ? own : r.points;
+    const button = el('button', { type: 'button', className: `bubble${i === chosen ? ' chosen' : ''}`, textContent: r.label });
+    button.onclick = (e) => { e.stopPropagation(); choose(i); };
+    return new maplibre.Marker({ element: button, anchor: 'bottom' }).setLngLat(spots[spots.length >> 1]).addTo(map);
+  });
+}
+type Slow = { slow: number; points: Point[] };
+const slowFeature = ({ slow, points }: Slow) => ({ type: 'Feature' as const, properties: { slow }, geometry: { type: 'LineString' as const, coordinates: points } });
+/** Marks the parts of the chosen route where traffic is slow. */
+export const drawSlow = (parts: Slow[]) => setData('slow', parts.map(slowFeature));
+/** What is left of the route being driven, apart from the part right in front of the car. */
+export const drawAhead = (points: Point[]) => setData('chosen', points.length > 1 ? [lineFeature(points, 0)] : []);
+/** The part right in front of the car. It is small, so it can be drawn anew for every frame. */
+export const drawNear = (points: Point[], slow: Slow[]) => setData('near', points.length > 1 ? [{ slow: 1, points }, ...slow].map(slowFeature) : []);
+let pickOther = (_i: number) => {};
+/** Shows other ways to go next to the route being driven, each with how it compares. */
+export function drawOthers(routes: Line[], choose: (i: number) => void) {
+  pickOther = choose;
+  setData('others', routes.map((r, i) => lineFeature(r.points, i)));
+  bubbles.forEach((b) => b.remove());
+  bubbles = routes.map((r, i) => {
+    const own = r.points.filter((p) => !(drawn.get('chosen') ?? []).some((f) => f.geometry.type === 'LineString' && f.geometry.coordinates.some((q) => q[0] === p[0] && q[1] === p[1])));
+    const spots = own.length > 0 ? own : r.points, b = el('button', { type: 'button', className: 'bubble', textContent: r.label });
+    b.onclick = (e) => { e.stopPropagation(); choose(i); };
+    // Early on the way there, so that it is in view while there is still time to decide.
+    return new maplibre.Marker({ element: b, anchor: 'bottom' }).setLngLat(spots[Math.floor(spots.length * 0.3)]).addTo(map);
+  });
+}
+export const chooseOther = (i: number) => pickOther(i);
+let turns: maplibre.Marker[] = [];
+/** Names the next turns on the map itself. */
+export function drawTurns(list: { lon: number; lat: number; text: string; icon: Node }[]) {
+  turns.forEach((t) => t.remove());
+  turns = list.map((t, i) => new maplibre.Marker({ element: el('div', { className: `turn${i === 0 ? ' next' : ''}` }, t.icon, el('span', { textContent: t.text })), anchor: 'bottom-left', offset: [10, -10] }).setLngLat([t.lon, t.lat]).addTo(map));
+}
+export const drawTraffic = (lines: TrafficLine[]) =>
+  setData('traffic', lines.map((l) => ({ type: 'Feature', properties: { level: l.level }, geometry: { type: 'LineString', coordinates: l.points } })));
+export const drawPlaces = (id: 'saved' | 'results', places: Place[]) => setData(id, places.map(placeFeature));
+export const drawOutline = (rings: Point[][]) =>
+  setData('outline', rings.map((ring) => ({ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [ring] } })));
+const head = new maplibre.Marker({ element: el('div', { className: 'head' }), rotationAlignment: 'map' });
+/** A white arrow over the route, showing where a turn is and which way it goes. */
+export function drawTurn(path: Point[]) {
+  setData('turn', path.length > 1 ? [lineFeature(path, 0)] : []);
+  if (path.length < 2) { head.remove(); return; }
+  const [from, to] = path.slice(-2);
+  head.setLngLat(to).setRotation(bearing(from, to)).addTo(map);
+}
+export const drawMeasure = (points: Point[]) => setData('measure', points.length > 1 ? [lineFeature(points, 0)] : []);
+
+/** What lies under a click: one of our own marks, a route, or a place named on the background map. */
+export function hit(point: maplibre.PointLike): { layer: string; index: number; title: string; lon: number; lat: number } | null {
+  const { x, y } = maplibre.Point.convert(point);
+  const found = map.queryRenderedFeatures([[x - 5, y - 5], [x + 5, y + 5]], { layers: ['saved', 'results', 'pois', 'others'].filter((l) => map.getLayer(l)) })[0];
+  if (!found) return null;
+  const [lon, lat] = found.geometry.type === 'Point' ? found.geometry.coordinates : [0, 0];
+  return { layer: found.layer.id, index: Number(found.properties.index), title: String(found.properties.name ?? found.properties.title ?? ''), lon, lat };
+}
+
+const narrow = () => innerWidth <= 700;
+/** The part of the map not covered by the panel. */
+function padding(): maplibre.PaddingOptions {
+  // On a wide screen the panel is beside the map, not over it.
+  if (!narrow()) return { left: 60, right: 70, top: 80, bottom: 60 };
+  return { left: 40, right: 60, top: 70, bottom: Math.min($('#panel').offsetHeight, innerHeight * 0.65) + 30 };
+}
+export function fit(points: Point[]) {
+  const box = new maplibre.LngLatBounds();
+  for (const p of points) box.extend(p);
+  map.fitBounds(box, { padding: padding(), maxZoom: 16 });
+}
+/** The part of the map in view that the panel does not cover. */
+export function visibleBox(): Box {
+  const p = padding(), { clientWidth: w, clientHeight: h } = map.getContainer();
+  const a = map.unproject([p.left ?? 0, h - (p.bottom ?? 0)]), b = map.unproject([w - (p.right ?? 0), p.top ?? 0]);
+  return [Math.min(a.lng, b.lng), Math.min(a.lat, b.lat), Math.max(a.lng, b.lng), Math.max(a.lat, b.lat)];
+}
+/** Keeps a moving car in the lower part of the map, so that more of the road ahead is in view. */
+export function chase(lon: number, lat: number, bearing: number, zoom: number) {
+  map.easeTo({ center: [lon, lat], bearing, zoom, offset: [0, map.getContainer().clientHeight * 0.2], duration: 1100, easing: (t) => t });
+}
+export function focus(lon: number, lat: number, zoom = Math.max(map.getZoom(), 15)) {
+  const p = padding();
+  map.easeTo({ center: [lon, lat], zoom, offset: [((p.left ?? 0) - (p.right ?? 0)) / 2, ((p.top ?? 0) - (p.bottom ?? 0)) / 2] });
+}
+export const marker = (end: 'from' | 'to', draggable = false) => new maplibre.Marker({ element: el('div', { className: `pin ${end}` }), anchor: 'bottom', draggable });
+
+let menu: maplibre.Popup | null = null;
+export function showMenu(at: maplibre.LngLat, items: [string, () => void][]) {
+  menu?.remove();
+  const box = el('div', { className: 'menu' }, ...items.map(([text, act]) => {
+    const b = el('button', { type: 'button', textContent: text });
+    b.onclick = () => { menu?.remove(); act(); };
+    return b;
+  }));
+  menu = new maplibre.Popup({ closeButton: false, anchor: 'top-left' }).setLngLat(at).setDOMContent(box).addTo(map);
+}
+
+/** Shows a whole region. */
+export const showRegion = ([west, south, east, north]: [number, number, number, number]) => map.fitBounds([west, south, east, north], { padding: padding(), animate: false });
+
+/** A small round mark that can be dragged. */
+export const dot = (className: string, title = '') => new maplibre.Marker({ element: el('button', { type: 'button', className, title }), draggable: true });
+export const viaMarker = () => dot('via', 'Drag to move, click to remove');
+
+/** Lets the chosen route be dragged elsewhere. `act` gets where it was picked up and where it is now. */
+export function onRouteDrag(act: (from: maplibre.LngLat, to: maplibre.LngLat, done: boolean) => void) {
+  const start = (e: maplibre.MapLayerMouseEvent | maplibre.MapLayerTouchEvent) => {
+    if ('button' in e.originalEvent ? e.originalEvent.button !== 0 : e.originalEvent.touches.length !== 1) return;
+    e.preventDefault(); // keeps the map still
+    const from = e.lngLat, at = e.point, dot = viaMarker(), touch = e.type === 'touchstart';
+    const [moving, ending] = touch ? ['touchmove', 'touchend'] as const : ['mousemove', 'mouseup'] as const;
+    let last = from, moved = false;
+    const move = (m: maplibre.MapMouseEvent | maplibre.MapTouchEvent) => {
+      if (!moved && m.point.dist(at) < 5) return;
+      moved = true;
+      last = m.lngLat;
+      dot.setLngLat(last).addTo(map);
+      act(from, last, false);
+    };
+    map.on(moving, move);
+    // On the window, so that letting go outside the map counts too.
+    addEventListener(ending, () => {
+      map.off(moving, move);
+      dot.remove();
+      if (moved) act(from, last, true);
+    }, { once: true });
+  };
+  map.on('mousedown', 'chosen', start);
+  map.on('touchstart', 'chosen', start);
+}

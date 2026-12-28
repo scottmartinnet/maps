@@ -1,0 +1,636 @@
+import type { Choice } from './engine.ts';
+import { closeSuggestions, combobox, type Option } from './combobox.ts';
+import { engine } from './client.ts';
+import { $, el, icon, type IconName } from './dom.ts';
+import { REASONS, distance, duration, mainRoad, setUnits, stepIcon, stepText } from './format.ts';
+import { Drive } from './drive.ts';
+import { type Trip, guiding, startDrive, startPreview, stopGuide } from './guide.ts';
+import { available, routesNow, trafficIn, underwayNow } from './live.ts';
+import { currentPlace, prepareLocation } from './location.ts';
+import { metersBetween } from './graph.ts';
+import { dark, drawMap, drawOutline, drawPlaces, drawRoutes, drawSlow, drawTraffic, chooseOther, fit, focus, hit, map, marker, onRouteDrag, prepareMap, setScale, showMenu, showRegion, viaMarker, visibleBox } from './map.ts';
+import { addPoint, measuring, stopMeasuring } from './measure.ts';
+import { FORMAT, buildOf } from './pack.ts';
+import { placeCard } from './place-card.ts';
+import type { Box, Place } from './places.ts';
+import { NEVER } from './preferences.ts';
+import type { Route } from './router.ts';
+import { prepareSettings } from './settings.ts';
+import { type Saved, Store } from './store.ts';
+import { isNight } from './sun.ts';
+
+const store = new Store(localStorage, sessionStorage);
+const content = $('#content'), sheet = $('#sheet');
+const query = $<HTMLInputElement>('#query');
+/** By place in `ends`. Points the route was dragged through have none. */
+let inputs: HTMLInputElement[] = [];
+/** What a saved place is called: home, work, my own name, or its own. */
+const savedTitle = (s: Saved) => (s.as === 'home' ? 'Home' : s.as === 'work' ? 'Work' : s.name || s.place.title);
+for (const [id, name] of Object.entries({ clear: 'close', go: 'directions', menu: 'settings', tripMenu: 'settings', back: 'back', swap: 'swap' } as const)) $(`#${id}`).append(icon(name));
+
+function show(...nodes: (Node | string)[]) {
+  content.replaceChildren(...nodes);
+  sheet.hidden = nodes.length === 0;
+  sheet.classList.remove('small');
+  content.scrollTop = 0;
+}
+$('#handle').onclick = () => sheet.classList.toggle('small');
+// Map buttons stay above the panel on a phone.
+new ResizeObserver(() => document.documentElement.style.setProperty('--covered', `${$('#panel').offsetHeight}px`)).observe($('#panel'));
+
+// What is on the screen ----------------------------------------------------------------------------
+/** Each view is an entry in the browser's history, so back and forward go through them, and a reload keeps the current one. */
+type View = { at: 'start' } | { at: 'saved' } | { at: 'results'; query: string; box: Box }
+  | { at: 'place'; place: Place; found?: boolean }
+  | { at: 'trip'; ends: (Place | null)[]; guiding?: boolean };
+let view: View = history.state ?? { at: 'start' };
+// Guidance needs a press to start with, for its voice.
+if (view.at === 'trip' && view.guiding) { view = { at: 'trip', ends: view.ends }; history.replaceState(view, ''); }
+let trip = false;
+/** The start, any stops on the way, and the destination, and points the route was dragged through. Empty ones are still to be chosen. */
+let ends: (Place | null)[] = view.at === 'trip' ? view.ends : [null, null];
+function setMode(directions: boolean) {
+  trip = directions;
+  $('#trip').hidden = !directions;
+  $('#explore').hidden = directions;
+}
+/** Leaves alone the field being typed in. */
+const fillInputs = () => inputs.forEach((input, i) => { if (input !== document.activeElement) input.value = ends[i]?.title ?? ''; });
+function go(next: View, replace = false, move = true) {
+  if (replace) history.replaceState(next, ''); else history.pushState(next, '');
+  apply(next, move);
+}
+addEventListener('popstate', (e: PopStateEvent) => {
+  const next: View = e.state ?? { at: 'start' };
+  // Back from guidance: the trip is still there.
+  if (guiding() && next.at === 'trip') { 
+    stopGuide();
+    look();
+    // It may start somewhere else by now, after a new route. The direction of travel no longer matters.
+    ends = ends.map((p) => p && { ...p, heading: undefined });
+    keepEnds();
+    void update(true);
+    return;
+  }
+  if (next.at === 'trip' && next.guiding) { next.guiding = undefined; history.replaceState(next, ''); }
+  apply(next, true);
+});
+setMode(view.at === 'trip');
+drawStops();
+show('Loading the map…');
+
+const failed = (e: unknown): never => { show(e instanceof Error ? e.message : String(e)); throw e; };
+/** The maps in use: the newest build of each that was made for this version of the app, without the ones that are a piece of another. */
+const installed = await engine.installed().catch(failed), found = installed[0];
+const packs = installed.filter((p, _, all) => p.format === FORMAT
+  && !all.some((o) => (o.id === p.id && o.version > p.version) || (o.id === p.within && o.format === FORMAT)));
+const pack = packs.length > 0;
+store.map = packs.map(buildOf).join();
+const openSettings = prepareSettings(store, packs, () => { look(); drawSaved(); void showTraffic(); refresh(); });
+/** Applies the units and colors chosen in the settings. */
+function look() {
+  setUnits(store.units);
+  setScale(store.units);
+  // On the road, a bright screen after sunset is a nuisance.
+  const { lng, lat } = map.getCenter(), night = store.theme === 'dark' || (store.theme === 'auto' && (matchMedia('(prefers-color-scheme: dark)').matches || (guiding() && isNight(lng, lat))));
+  if (night === dark()) return;
+  document.documentElement.toggleAttribute('data-dark', night);
+  void drawMap();
+}
+setUnits(store.units);
+setScale(store.units);
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', look);
+$('#menu').onclick = $('#tripMenu').onclick = openSettings;
+if (pack) engine.open(packs).catch(failed);
+await prepareMap(await engine.background(packs).catch(failed));
+// Older builds of the maps in use are no longer needed.
+for (const p of packs) void engine.remove(p.id, buildOf(p)).catch(() => {});
+const last = store.view, [west, south, east, north] = pack && packs.every((p) => p.bbox[2] < -60) ? [0, 1, 2, 3].map((k) => (k < 2 ? Math.min : Math.max)(...packs.map((p) => p.bbox[k]))) : [-125, 24, -66, 50];
+if (last && last.lon > west && last.lon < east && last.lat > south && last.lat < north) map.jumpTo({ center: [last.lon, last.lat], zoom: last.zoom });
+else showRegion([west, south, east, north]);
+map.on('moveend', () => { const c = map.getCenter(); store.view = { lon: c.lng, lat: c.lat, zoom: map.getZoom() }; });
+
+// Traffic -----------------------------------------------------------------------------------------
+const trafficOn = () => available && store.traffic;
+/** Whether the routes shown count traffic. */
+let live = false, trafficAsked = 0;
+/** Draws the traffic in view, if wanted. */
+async function showTraffic() {
+  const mine = ++trafficAsked;
+  if (!trafficOn() || map.getZoom() < 9) { drawTraffic([]); return; }
+  const b = map.getBounds(), now = await trafficIn([[b.getWest(), b.getSouth(), b.getEast(), b.getNorth()]]);
+  if (mine === trafficAsked && now) drawTraffic(now.lines);
+}
+let settled = 0;
+map.on('moveend', () => { clearTimeout(settled); settled = window.setTimeout(showTraffic, 400); });
+setInterval(() => { if (trafficOn() && document.visibilityState === 'visible') void showTraffic(); }, 120_000);
+async function findRoutes(stops: Place[]): Promise<Choice[]> {
+  if (!trafficOn()) { live = false; return engine.routes(stops, store.avoid, null); }
+  const answer = await routesNow(stops, store.avoid);
+  live = answer.live;
+  return answer.found;
+}
+
+// Places and search --------------------------------------------------------------------------------
+const pin = marker('to'), area = $('#area');
+/** What the red dots on the map stand for. */
+let results: Place[] = [], pickResult = (_i: number) => {};
+/** Search around this place instead of the middle of the map. */
+let around: Place | null = null;
+
+const drawSaved = () => drawPlaces('saved', store.saved.map((s) => ({ ...s.place, title: savedTitle(s) })));
+function drawResults(found: Place[], pick: (i: number) => void) {
+  results = found;
+  pickResult = pick;
+  drawPlaces('results', found);
+}
+/** Shows a view. `move` brings what it is about onto the map. */
+function apply(next: View, move: boolean) {
+  view = next;
+  stopGuide();
+  closeSuggestions();
+  asked++;
+  pin.remove();
+  drawOutline([]);
+  area.hidden = true;
+  searchNear(null);
+  if (!(next.at === 'place' && next.found)) drawResults([], () => {});
+  $('#clear').hidden = next.at === 'start' || next.at === 'trip';
+  query.value = next.at === 'place' ? next.place.title : next.at === 'results' ? next.query : '';
+  if (next.at === 'trip') {
+    setMode(true);
+    ends = next.ends;
+    drawStops();
+    void update(move);
+    return;
+  }
+  setMode(false);
+  ends = [null, null];
+  drawMarkers();
+  choices = [];
+  drawRoutes([], 0, choose);
+  if (next.at === 'start') render();
+  if (next.at === 'saved') showSaved();
+  if (next.at === 'results') void showResults(next, move);
+  if (next.at === 'place') {
+    const { place: p, found } = next;
+    store.addRecent(p);
+    pin.setLngLat([p.lon, p.lat]).addTo(map);
+    show(...placeCard(p, store, { directions: directionsTo, nearby: searchNear, saved: drawSaved, back: found ? () => history.back() : undefined }, move));
+    const [w, s, e, n] = visibleBox();
+    if (move) focus(p.lon, p.lat); else if (found && (p.lon < w || p.lon > e || p.lat < s || p.lat > n)) focus(p.lon, p.lat, map.getZoom());
+  }
+}
+/** Shows the same again, after a setting changed. */
+function refresh() { if (trip) void update(); else apply(view, false); }
+const openPlace = (place: Place, move = true, found = false) => go({ at: 'place', place, found }, false, move);
+
+function placeRow(p: Place, name: IconName, title: string, end = '') {
+  const b = el('button', { type: 'button' }, icon(name), el('span', {}, el('b', { textContent: title }), el('small', { textContent: [p.kind, p.detail].filter(Boolean).join(' · ') })), el('em', { textContent: end }));
+  return b;
+}
+function searchFor(text: string) {
+  const near = around, seen = visibleBox(), { lon, lat } = near ?? { lon: (seen[0] + seen[2]) / 2, lat: (seen[1] + seen[3]) / 2 };
+  // At least a few miles across, however close the map is.
+  const x = near ? 0.04 : Math.max(0.04, (seen[2] - seen[0]) / 2), y = near ? 0.035 : Math.max(0.035, (seen[3] - seen[1]) / 2), box: Box = [lon - x, lat - y, lon + x, lat + y];
+  query.blur();
+  go({ at: 'results', query: text, box });
+}
+async function showResults({ query: text, box }: { query: string; box: Box }, move: boolean) {
+  if (!pack) { render(); return; }
+  show('Searching…');
+  const mine = asked, found = await engine.search(text, box).catch(failed);
+  if (mine !== asked) return;
+  if (found.length === 1) { go({ at: 'place', place: found[0] }, true, move); return; }
+  if (found.length === 0) { show(`Nothing found for “${text}” on the installed maps.`); return; }
+  const pick = (i: number) => openPlace(found[i], false, true), center = { lon: (box[0] + box[2]) / 2, lat: (box[1] + box[3]) / 2 };
+  drawResults(found, pick);
+  show(el('ol', { className: 'rows found' }, ...found.map((p, i) => {
+    const b = placeRow(p, 'pin', p.title, distance(metersBetween(center.lon, center.lat, p.lon, p.lat)));
+    b.onclick = () => pick(i);
+    return el('li', {}, b);
+  })));
+  const outside = found.some((p) => p.lon < box[0] || p.lon > box[2] || p.lat < box[1] || p.lat > box[3]);
+  if (move || outside) fit(found.map((p) => [p.lon, p.lat]));
+}
+// After moving the map by hand, the same search can be done where it is now.
+map.on('moveend', (e) => { if (view.at === 'results' && e.originalEvent) area.hidden = false; });
+area.onclick = () => { if (view.at === 'results') go({ ...view, box: visibleBox() }, true, false); };
+
+function searchNear(p: Place | null) {
+  around = p;
+  query.placeholder = p ? `Search near ${p.title}` : 'Search';
+  if (!p) return;
+  query.value = '';
+  query.focus();
+}
+/** With nothing chosen: the places most likely to be wanted. */
+function showHome() {
+  const row = (p: Place, name: IconName, title: string) => { const b = placeRow(p, name, title); b.onclick = () => openPlace(p); return el('li', {}, b); };
+  const group = (title: string, rows: Node[]) => (rows.length > 0 ? [el('h2', { textContent: title }), el('ol', { className: 'rows found' }, ...rows)] : []);
+  const known = new Set(store.saved.map((s) => s.place.title));
+  const home = el('div', { className: 'home' }, ...group('Saved', store.saved.map((s) => row(s.place, s.as === 'star' ? 'star' : s.as, savedTitle(s)))),
+    ...group('Recent', store.recents.filter((p) => !known.has(p.title)).slice(0, 8).map((p) => row(p, 'clock', p.title))));
+  if (home.childElementCount === 0) home.append(el('p', { textContent: 'Search for a place, or click the map.' }));
+  show(home);
+}
+function showSaved() {
+  const saved = store.saved, row = (s: Saved) => {
+    const b = placeRow(s.place, s.as === 'home' || s.as === 'work' ? s.as : 'star', savedTitle(s));
+    if (s.note) b.querySelector('small')!.append(el('br'), s.note);
+    b.onclick = () => openPlace(s.place);
+    return el('li', {}, b);
+  };
+  const group = (title: string, list: Saved[]) => (list.length === 0 ? [] : [el('h2', { textContent: title }), el('ol', { className: 'rows found' }, ...list.map(row))]);
+  show(el('h1', { textContent: 'Saved places' }), ...group('Home and work', saved.filter((s) => s.as !== 'star')),
+    ...store.lists.flatMap((list) => group(list, saved.filter((s) => s.lists?.includes(list)))),
+    ...group(store.lists.length > 0 ? 'Not on a list' : 'Saved', saved.filter((s) => s.as === 'star' && !s.lists?.length)));
+}
+
+/** `all` lists every saved place, for choosing the end of a trip. */
+async function options(text: string, near: { lon: number; lat: number }, pick: (p: Place) => void, all: boolean): Promise<Option[]> {
+  const option = (p: Place, name: IconName, title = p.title, detail = [p.kind, p.detail].filter(Boolean).join(' · ')): Option =>
+    ({ icon: name, title, detail, pick: () => pick(p) });
+  const mine = (s: Saved) => option(s.place, s.as === 'star' ? 'star' : s.as, savedTitle(s), savedTitle(s) === s.place.title ? undefined : s.place.title);
+  if (text) {
+    // My own names first, so that "home" goes home.
+    const own = store.saved.filter((s) => savedTitle(s).toLowerCase().split(' ').some((_, i, w) => w.slice(i).join(' ').startsWith(text.toLowerCase()))).slice(0, 3);
+    const found = pack ? await engine.find(text, 7, near) : [];
+    return [...own.map(mine), ...found.filter((p) => !own.some((s) => s.place.title === p.title && metersBetween(s.place.lon, s.place.lat, p.lon, p.lat) < 20)).map((p) => option(p, 'pin'))];
+  }
+  const shown = new Set(store.saved.map((s) => s.place.title));
+  return [...store.saved.filter((s) => all || s.as !== 'star').map(mine),
+    ...(all || store.saved.length === 0 ? [] : [{ icon: 'list' as const, title: 'Saved places', detail: '', pick: () => { query.blur(); go({ at: 'saved' }); } }]),
+    ...store.recents.filter((p) => !shown.has(p.title)).slice(0, 6).map((p) => option(p, 'clock'))];
+}
+const middle = () => ({ lon: map.getCenter().lng, lat: map.getCenter().lat });
+combobox(query, (text) => options(text, around ?? middle(), (p) => { query.blur(); openPlace(p); }, false),
+  () => { query.value = view.at === 'place' ? view.place.title : view.at === 'results' ? view.query : ''; }, searchFor);
+$('#explore').onsubmit = $('#trip').onsubmit = (e) => e.preventDefault();
+$('#clear').onclick = () => { go({ at: 'start' }); query.focus(); };
+$('#go').onclick = () => { if (view.at === 'place') void directionsTo(view.place); else void directionsTo(null); };
+
+// Directions ---------------------------------------------------------------------------------------
+const viaPoint = (lon: number, lat: number): Place => ({ title: 'Via point', detail: '', lon, lat, via: true });
+let markers: ReturnType<typeof marker>[] = [];
+function drawMarkers() {
+  markers.forEach((m) => m.remove());
+  markers = trip ? ends.flatMap((p, i) => {
+    if (!p || p.live) return [];
+    if (p.via) {
+      const m = viaMarker().setLngLat([p.lon, p.lat]).addTo(map);
+      const change = (...by: Place[]) => { ends = ends.toSpliced(i, 1, ...by); setStops(ends); };
+      m.on('dragend', () => { const at = m.getLngLat(); change(viaPoint(at.lng, at.lat)); });
+      m.getElement().onclick = (e) => { e.stopPropagation(); change(); };
+      return [m];
+    }
+    const m = marker(i === 0 ? 'from' : 'to', true).setLngLat([p.lon, p.lat]).addTo(map);
+    m.on('dragend', async () => { const at = m.getLngLat(); setEnd(i, await engine.pointAt(at.lng, at.lat)); });
+    return [m];
+  }) : [];
+}
+let choices: Choice[] = [], chosen = 0, asked = 0, working = false, locating = false;
+
+/** Changes to a trip do not add to the history. */
+function keepEnds() {
+  view = { at: 'trip', ends };
+  history.replaceState(view, '');
+}
+/** Changes the list of stops itself: adding, removing or reordering. */
+function setStops(stops: (Place | null)[], move = false) {
+  ends = stops;
+  keepEnds();
+  drawStops();
+  void update(move);
+}
+async function useLocation(i: number): Promise<boolean> {
+  inputs[i].value = 'Finding your location…';
+  locating = true;
+  const before = ends[i];
+  if (!before) render();
+  try {
+    const here = await currentPlace();
+    locating = false;
+    // Another start may have been chosen in the meantime.
+    if (ends[i] === before) setEnd(i, here, true);
+    return true;
+  } catch (e) {
+    locating = false;
+    if (ends[i] !== before) return true;
+    setEnd(i, null);
+    show((e as Error).message);
+    return false;
+  }
+}
+
+function setEnd(i: number, p: Place | null, move = false) {
+  // It may have taken a while to find, and the trip may have been left since.
+  if (!trip) return;
+  ends = ends.with(i, p);
+  if (p) store.addRecent(p);
+  // A different trip starts without the detours of the last one. A new position is still the same trip.
+  if (!p?.live && ends.some((x) => x?.via)) { setStops(ends.filter((x) => !x?.via), move); return; }
+  keepEnds();
+  fillInputs();
+  void update(move);
+}
+/** A new trip from the current location, as nearly all are. */
+async function directionsTo(p: Place | null) {
+  if (p) store.addRecent(p);
+  go({ at: 'trip', ends: [null, p] });
+  if (!p) inputs[1].focus();
+  if (await useLocation(0) || !trip) return;
+  // Without a position, start from home.
+  const home = store.named('home');
+  if (home && home.title !== p?.title) setEnd(0, home, true); else if (p) inputs[0].focus();
+}
+function leaveDirections() {
+  const to = ends[ends.length - 1];
+  go(to && !to.live ? { at: 'place', place: to } : { at: 'start' }, false, false);
+}
+$('#back').onclick = leaveDirections;
+$('#swap').onclick = () => setStops(ends.toReversed(), true);
+onRouteDrag((from, to, done) => {
+  const r = choices[chosen]?.route;
+  if (!dragged) {
+    if (!r) return;
+    // The leg it was picked up from is the one with the closest point.
+    let at = 0, nearest = Infinity;
+    r.points.forEach(([x, y], i) => { const d = metersBetween(from.lng, from.lat, x, y); if (d < nearest) { nearest = d; at = i; } });
+    const leg = r.legEnds ? r.legEnds.findIndex((end) => at < end) : 0;
+    dragged = { stops: ends, leg };
+  }
+  const { stops, leg } = dragged, next = stops.toSpliced(leg + 1, 0, viaPoint(to.lng, to.lat));
+  if (done) { dragged = null; setStops(next); } else void preview(next as Place[]);
+});
+/** The trip as it was when the route was picked up, and the leg being dragged. */
+let dragged: { stops: (Place | null)[]; leg: number } | null = null, previewing = false;
+/** Shows where a dragged route would go. Skips positions that come while one is still being worked out. */
+async function preview(stops: Place[]) {
+  if (previewing) return;
+  previewing = true;
+  const found = await engine.routes(stops, store.avoid, null).catch(() => []);
+  previewing = false;
+  if (dragged && found.length > 0) { choices = found; chosen = 0; render(); }
+}
+$('#add').append(icon('add'), 'Add destination');
+$('#add').onclick = () => { setStops([...ends, null]); inputs[inputs.length - 1].focus(); };
+
+/** One field for each stop. */
+function drawStops() {
+  const shown = ends.flatMap((p, i) => (p?.via ? [] : [i])), many = shown.length > 2;
+  inputs = [];
+  const rows = shown.map((i, place) => {
+    const name = i === 0 ? 'Start' : many ? `Destination ${place}` : 'Destination';
+    const input = el('input', { placeholder: i === 0 ? 'Choose start' : 'Choose destination', ariaLabel: name, spellcheck: false });
+    const row = el('div', { className: 'field' }, el('i', { className: `dot ${i === 0 ? 'from' : 'to'}` }), input);
+    combobox(input, (text) => stopOptions(i, input, text), () => { if (input.value !== 'Finding your location…') input.value = ends[i]?.title ?? ''; });
+    if (many) {
+      const remove = el('button', { type: 'button', className: 'icon', ariaLabel: `Remove ${name.toLowerCase()}` }, icon('close'));
+      remove.onclick = () => setStops(ends.filter((p, k) => k !== i && !p?.via), true);
+      const grip = el('button', { type: 'button', className: 'icon grip', ariaLabel: `Move ${name.toLowerCase()}. Use the arrow keys.` }, icon('grip'));
+      const moveTo = (to: number) => { const list = shown.map((k) => ends[k]); list.splice(to, 0, ...list.splice(place, 1)); setStops(list, true); };
+      grip.onkeydown = (e) => {
+        const to = place + (e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0);
+        if (to === place || to < 0 || to >= shown.length) return;
+        e.preventDefault();
+        moveTo(to);
+        $('#stops').children[to].querySelector<HTMLElement>('.grip')?.focus();
+      };
+      grip.onpointerdown = (e) => {
+        grip.setPointerCapture(e.pointerId);
+        row.classList.add('moving');
+        let to = place;
+        grip.onpointermove = (m) => {
+          // The row's place among the others follows the pointer.
+          const others = rows.filter((o) => o !== row);
+          to = others.filter((o) => { const b = o.getBoundingClientRect(); return b.top + b.height / 2 < m.clientY; }).length;
+          rows.forEach((o, k) => { o.style.order = String(o === row ? to * 2 - 1 : others.indexOf(rows[k]) * 2); });
+        };
+        grip.onpointerup = grip.onpointercancel = () => {
+          grip.onpointermove = grip.onpointerup = grip.onpointercancel = null;
+          if (to !== place) moveTo(to); else row.classList.remove('moving');
+        };
+      };
+      row.append(grip, remove);
+    }
+    inputs[i] = input;
+    return row;
+  });
+  $('#stops').replaceChildren(...rows);
+  fillInputs();
+}
+async function stopOptions(i: number, input: HTMLInputElement, text: string): Promise<Option[]> {
+  const pick = (p: Place) => {
+    setEnd(i, p, true);
+    const open = ends.indexOf(null);
+    if (open < 0) input.blur(); else inputs[open].focus();
+  };
+  const live: Option = { icon: 'locate', title: 'Your location', detail: '', pick: () => { input.blur(); void useLocation(i); } };
+  const near = ends[i === 0 ? ends.length - 1 : 0] ?? middle();
+  return [...(text || ends.some((p) => p?.live) ? [] : [live]), ...await options(text, near, pick, true)];
+}
+
+/** Works out the routes for the current ends. */
+async function update(move = false) {
+  drawMarkers();
+  drawResults([], () => {});
+  const mine = ++asked, stops = ends.filter((p) => p !== null);
+  $('#add').hidden = stops.length < ends.length || stops.filter((p) => !p.via).length >= 10;
+  choices = [];
+  chosen = 0;
+  working = trip && stops.length === ends.length;
+  render();
+  if (working) {
+    let problem = '';
+    const found = await findRoutes(stops).catch((e: Error) => { problem = e.message; return []; });
+    // The trip changed while this one was worked out.
+    if (mine !== asked) return;
+    choices = found;
+    working = false;
+    render();
+    if (problem) show(problem);
+  }
+  if (!move || !trip) return;
+  if (choices.length > 0) fit([...choices.flatMap((c) => c.route.points), ...stops.map((p): [number, number] => [p.lon, p.lat])]); else if (stops[0]) focus(stops[0].lon, stops[0].lat, 14);
+}
+
+function render() {
+  drawRoutes(choices.map((c) => ({ points: c.route.points, label: duration(c.route.seconds) })), chosen, choose);
+  const shown = choices[chosen]?.route;
+  drawSlow(shown ? new Drive(shown).slowParts(0, Infinity) : []);
+  if (!pack) {
+    const b = el('button', { type: 'button', className: 'plain main', textContent: found ? 'Open settings' : 'Choose a map' });
+    b.onclick = openSettings;
+    show(el('h1', { textContent: found ? 'Install a newer map' : 'Install a map to begin' }),
+      el('p', { textContent: found ? `The map of ${found.name} was made for an earlier version of the app.` : 'Maps are stored in this browser and work offline.' }), el('div', { className: 'row start' }, b));
+    return;
+  }
+  if (!trip) { showHome(); return; }
+  if (locating && ends.at(-1)) { show('Finding your location…'); return; }
+  if (ends.includes(null)) { show(`Choose a ${ends[0] || locating ? 'destination' : 'start'}: search, or click the map.`); return; }
+  if (working) { show('Finding routes…'); return; }
+  if (choices.length === 0) { show(`No route found between these places on the installed maps.`); return; }
+  const routes = choices.map((c) => c.route);
+  const arrive = (r: Route) => new Date(Date.now() + r.seconds * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  show(el('div', { className: 'routes' }, ...choices.map(({ route, note }, i) => {
+    const b = el('button', { type: 'button', className: i === chosen ? 'on' : '' },
+      el('span', { className: 'time' }, duration(route.seconds), el('small', { textContent: distance(route.meters) })),
+      el('span', {}, `via ${mainRoad(route, routes.filter((r) => r !== route)) || 'unnamed roads'}`, el('small', { textContent: [note, route.delay >= 60 ? `${duration(route.delay)} of traffic` : '', `arrive ${arrive(route)}`].filter(Boolean).join(' · ') })));
+    b.ariaPressed = String(i === chosen);
+    b.onclick = () => choose(i);
+    return b;
+  })), tools(routes[chosen]), ...warnings(routes[chosen]), ...details(routes[chosen]));
+}
+function choose(i: number) { chosen = i; render(); }
+
+/** What can be done with a route. Following it only makes sense from where the device is. */
+function tools(r: Route): Node {
+  const button = (name: IconName, text: string, act: () => void, className = 'plain') => {
+    const b = el('button', { type: 'button', className }, icon(name), text);
+    b.onclick = act;
+    return b;
+  };
+  const guide = (start: () => void) => () => { history.pushState({ at: 'trip', ends, guiding: true }, ''); start(); look(); };
+  return el('div', { className: 'tools' },
+    ...(ends[0]?.live ? [button('locate', 'Start', guide(() => startDrive(r, store, underway)), 'plain main')] : []),
+    button('list', 'Steps', guide(() => startPreview(r, underway.leave))),
+    button('play', 'Simulate', guide(() => startDrive(r, store, underway, true))),
+    ...(ends.filter((p) => !p?.via).length < 10 ? [button('search', 'Add a stop on the way', () => showAlong(r))] : []));
+}
+/** Goes on from a position on the way, along a route to the stops still ahead. */
+function goOn(from: Place, later: (Place | null)[], choice: Choice) {
+  ends = [from, ...later];
+  history.replaceState({ at: 'trip', ends, guiding: true }, '');
+  choices = [choice];
+  chosen = 0;
+  drawMarkers();
+}
+async function newWay(from: Place, later: (Place | null)[]): Promise<Choice | null> {
+  const [best] = await findRoutes([from, ...later] as Place[]);
+  if (!best) return null;
+  goOn(from, later, best);
+  return best;
+}
+/** The trip while it is being driven. */
+const underway: Trip = {
+  reroute: (from, passed) => newWay(from, ends.slice(1 + passed)),
+  async look(from, passed, route) {
+    const stops = [from, ...ends.slice(1 + passed)] as Place[];
+    if (!trafficOn()) return { ...await engine.underway(stops, route, passed, store.avoid, null), live: false };
+    const { found, live } = await underwayNow(stops, route, passed, store.avoid);
+    return { ...found, live };
+  },
+  take: (other, from, passed) => goOn(from, ends.slice(1 + passed), other),
+  // With the stop go the points the route was dragged through to get there.
+  skip(from, passed) { const later = ends.slice(1 + passed); return newWay(from, later.slice(later.findIndex((p) => !p?.via) + 1)); },
+  park(lon, lat) {
+    const old = store.saved.find((s) => s.as === 'star' && s.name === PARKED), place: Place = { title: PARKED, detail: new Date().toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }), lon, lat };
+    if (old) store.toggle(old.place, 'star');
+    store.toggle(place, 'star');
+    store.describe(place, { name: PARKED });
+    drawSaved();
+  },
+  leave: () => history.back(),
+};
+const PARKED = 'Parked car';
+/** Searches along the route. Each place found comes with the time it adds. */
+function showAlong(r: Route) {
+  const mine = asked, field = el('input', { placeholder: 'Search along the route', ariaLabel: 'Search along the route', enterKeyHint: 'search' });
+  const form = el('form', { className: 'along', autocomplete: 'off' }, field), list = el('div'), back = el('button', { type: 'button', className: 'link' }, icon('back'), 'Back to the route');
+  back.onclick = () => { drawResults([], () => {}); render(); };
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const text = field.value.trim();
+    if (!text) return;
+    list.textContent = 'Searching…';
+    const found = await engine.along(text, r.points);
+    if (mine !== asked || !list.isConnected) return;
+    if (found.length === 0) { list.textContent = `Nothing found for “${text}” near this route.`; return; }
+    // The leg it belongs to is the first one that ends after it.
+    const leg = (i: number) => (r.legEnds ? Math.max(0, r.legEnds.findIndex((end) => found[i].at < end)) : 0);
+    const pick = (i: number) => setStops(ends.toSpliced(leg(i) + 1, 0, found[i].place), true);
+    drawResults(found.map((f) => f.place), pick);
+    const rows = found.map(({ place }, i) => { const b = placeRow(place, 'pin', place.title, '…'); b.onclick = () => pick(i); return b; });
+    list.replaceChildren(el('ol', { className: 'rows found' }, ...rows.map((b) => el('li', {}, b))));
+    fit([...r.points, ...found.map((f): [number, number] => [f.place.lon, f.place.lat])]);
+    const stops = ends as Place[];
+    for (const [i, { place }] of found.entries()) {
+      const more = await engine.detour(stops, leg(i), place, store.avoid).catch(() => null);
+      if (mine !== asked || !rows[i].isConnected) return;
+      rows[i].querySelector('em')!.textContent = more === null ? 'No way there' : more < 45 ? 'On the way' : `+${duration(more)}`;
+    }
+  };
+  show(back, form, list);
+  field.focus();
+}
+
+/** Says so when something to avoid could not be avoided. */
+function warnings(r: Route): Node[] {
+  const forced = new Set(r.penalties.filter((p) => p.seconds >= NEVER).map((p) => REASONS[p.reason].toLowerCase()));
+  return forced.size === 0 ? [] : [el('p', { className: 'warning', textContent: `No way around: ${[...forced].join(', ')}.` })];
+}
+function details(r: Route): Node[] {
+  const row = (lead: Node | string, text: string, end: string, lon: number, lat: number) => {
+    const b = el('button', { type: 'button' }, lead, el('span', { textContent: text }), el('em', { textContent: end }));
+    b.onclick = () => focus(lon, lat, 17);
+    return el('li', {}, b);
+  };
+  const penalties = r.penalties.filter((p) => p.seconds < NEVER), cost = penalties.reduce((t, p) => t + p.seconds, 0);
+  return [
+    el('ol', { className: 'rows' }, ...r.steps.map((s) => row(icon(stepIcon(s)), stepText(s), s.kind === 'arrive' ? '' : distance(s.meters), s.lon, s.lat))),
+    el('details', {}, el('summary', { textContent: `Preference cost: ${cost} s` }),
+      el('ol', { className: 'rows' }, ...penalties.map((p) => row('', `${REASONS[p.reason]}: ${p.onto}`, `+${p.seconds} s`, p.lon, p.lat)))),
+    el('p', { className: 'note', textContent: live ? `Traffic as of ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}. Quiet streets have none on record.` : trafficOn() ? 'Traffic cannot be reached right now. Times do not include it.' : 'Times do not include traffic.' }),
+  ];
+}
+
+// Map clicks ---------------------------------------------------------------------------------------
+async function placeUnder(point: { x: number; y: number }, lon: number, lat: number): Promise<Place | null> {
+  const h = hit([point.x, point.y]);
+  if (h?.layer === 'saved') return store.saved[h.index].place;
+  if (h?.layer === 'results') return results[h.index];
+  if (h?.layer === 'pois' && h.title) return await engine.namedAt(h.title, h.lon, h.lat) ?? { title: h.title, detail: '', lon: h.lon, lat: h.lat };
+  return trip ? engine.pointAt(lon, lat) : null;
+}
+map.on('click', async (e) => {
+  if (!pack) return;
+  const { lng, lat } = e.lngLat, h = hit(e.point);
+  if (guiding()) { if (h?.layer === 'others') chooseOther(h.index); return; }
+  if (measuring()) { addPoint(lng, lat); return; }
+  if (h?.layer === 'results') { pickResult(h.index); return; }
+  if (trip) {
+    const open = ends.indexOf(null);
+    if (open >= 0) setEnd(open, await placeUnder(e.point, lng, lat)); else if (h?.layer === 'others') choose(h.index);
+    return;
+  }
+  const p = await placeUnder(e.point, lng, lat);
+  if (p) openPlace(p, false);
+  else if (view.at === 'place') go({ at: 'start' });
+  else openPlace(await engine.pointAt(lng, lat), false);
+});
+map.on('contextmenu', (e) => {
+  if (!pack || guiding()) return;
+  const { lng, lat } = e.lngLat, at = () => engine.pointAt(lng, lat);
+  const end = (i: number) => async () => {
+    const p = await at();
+    if (trip) setEnd(i, p, ends[i === 0 ? 1 : 0] !== null); else if (i === 0) go({ at: 'trip', ends: [p, null] }, false, false); else void directionsTo(p);
+  };
+  showMenu(e.lngLat, [['Directions from here', end(0)], ['Directions to here', end(ends.length - 1)],
+    ...(trip ? (ends.includes(null) ? [] : [['Add a stop here', async () => setStops([...ends, await at()], true)] as [string, () => void]]) : [['What is here?', async () => openPlace(await at(), false)] as [string, () => void]]),
+    ['Measure distance', () => { stopMeasuring(); addPoint(lng, lat); }]]);
+});
+
+drawSaved();
+addEventListener('storage', (e: StorageEvent) => {
+  if (e.key === 'maps.saved') drawSaved();
+  if (e.key === 'maps.traffic') void showTraffic();
+  if ((e.key === 'maps.avoid' || e.key === 'maps.traffic') && trip) void update();
+  if (e.key === 'maps.units' || e.key === 'maps.theme') { look(); refresh(); }
+  // Another tab changed the maps. Old files are gone, so start again with the new ones.
+  if (e.key === 'maps.map' && e.newValue !== JSON.stringify(packs.map(buildOf).join())) location.reload();
+});
+void showTraffic();
+void prepareLocation((e) => show(e.message));
+apply(view, !last || view.at === 'trip');
+ends.forEach((p, i) => { if (p?.live) void useLocation(i); });

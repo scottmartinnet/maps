@@ -1,0 +1,292 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { parseMph, type Tags } from '../tools/graph-builder.ts';
+import { Corners } from '../src/corners.ts';
+import { Engine } from '../src/engine.ts';
+import { AVOID, NO_PREFERENCES, PREFERENCES, type Preferences, avoiding } from '../src/preferences.ts';
+import { Router } from '../src/router.ts';
+import { TIMING } from '../src/timing.ts';
+import { KX, KY, LAT, LON, listed, noPlaces, town } from './town.ts';
+
+function drive(g: ReturnType<typeof town>, from: string, to: string, prefs: Partial<Preferences> = {}) {
+  const router = new Router(g, { ...NO_PREFERENCES, ...prefs });
+  const at = (k: string) => { const [x, y] = k.split(',').map(Number); return router.snap(LON + x * KX, LAT + y * KY)!; };
+  const route = router.route(at(from), at(to));
+  const names = route?.edges.map((e) => router.label(e)).filter((n, i, all) => n !== all[i - 1]);
+  return { route, names, kinds: route?.steps.map((s) => s.kind) };
+}
+
+const block: [string, string[], Tags?][] = [
+  ['South', ['0,0', '2,0', '4,0']], ['North', ['0,2', '2,2', '4,2']],
+  ['West', ['0,0', '0,2']], ['Middle', ['2,0', '2,2']], ['East', ['4,0', '4,2']],
+];
+
+test('takes the short way and names the turns', () => {
+  const { route, names, kinds } = drive(town([['South', ['0,0', '2,0', '5,0']], ['Up', ['2,0', '2,3']]]), '1,0', '2,2');
+  assert.deepEqual(names, ['South', 'Up']);
+  assert.deepEqual(kinds, ['start', 'left', 'arrive']);
+  assert.ok(Math.abs(route!.meters - 300) < 3, `${route!.meters}`);
+});
+
+test('works both ways along one road, and not backwards on a one-way', () => {
+  assert.ok(Math.abs(drive(town(block), '0.5,0', '1.5,0').route!.meters - 100) < 2);
+  assert.ok(Math.abs(drive(town(block), '1.5,0', '0.5,0').route!.meters - 100) < 2);
+  const oneWay = town([['South', ['0,0', '2,0', '4,0'], { oneway: 'yes' }], ...block.slice(1)]);
+  assert.deepEqual(drive(oneWay, '1.5,0', '0.5,0').names, ['South', 'Middle', 'North', 'West', 'South']);
+  const against = town([['South', ['4,0', '2,0', '0,0'], { oneway: '-1' }], ...block.slice(1)]);
+  assert.deepEqual(drive(against, '1.5,0', '0.5,0').names, ['South', 'Middle', 'North', 'West', 'South']);
+});
+
+test('obeys no-turn, only-turn and multi-road restrictions', () => {
+  assert.deepEqual(drive(town(block), '1,0', '2,1.5').names, ['South', 'Middle']);
+  const no = drive(town(block, {}, [['no_left_turn', 'South', '2,0', 'Middle']]), '1,0', '2,1.5').names!;
+  assert.notDeepEqual(no, ['South', 'Middle']);
+  const only = drive(town(block, {}, [['only_straight_on', 'South', '2,0', 'South']]), '1,0', '2,1.5').names!;
+  assert.notDeepEqual(only, ['South', 'Middle']);
+  const chain = drive(town(block, {}, [['no_u_turn', 'South', 'Middle', 'North']]), '1,0', '1,2').names!;
+  assert.notDeepEqual(chain, ['South', 'Middle', 'North']);
+});
+
+test('turns around only at dead ends', () => {
+  const g = town([['Main', ['0,0', '2,0', '4,0'], { oneway: 'yes' }], ['Stub', ['2,0', '2,2']]]);
+  assert.equal(drive(g, '3,0', '1,0').route, null);
+  assert.deepEqual(drive(g, '1,0', '3,0').names, ['Main']);
+});
+
+const busy: [string, string[], Tags?][] = [
+  // Side starts south of Main, a busy road. The light is one block east.
+  ['Main', ['0,0', '2,0', '4,0', '6,0'], { highway: 'primary', maxspeed: '40 mph' }],
+  ['Side', ['4,-2', '4,0']], ['Back', ['4,-2', '6,-2']], ['Lit', ['6,-2', '6,0']], ['Far', ['6,0', '6,2']], ['Mid', ['4,0', '4,2']],
+];
+
+test('goes to the light to avoid an unprotected left, only when asked', () => {
+  const g = town(busy, { '6,0': { highway: 'traffic_signals' } });
+  assert.deepEqual(drive(g, '4,-1', '1,0').names, ['Side', 'Main']);
+  const careful = drive(g, '4,-1', '1,0', { unprotectedLeft: 180, uTurn: 300 });
+  assert.deepEqual(careful.names, ['Side', 'Back', 'Lit', 'Main']);
+  assert.equal(careful.route!.penaltySeconds, 0);
+});
+
+test('charges a left with no light once, a right never, and keeps it out of the driving time', () => {
+  const g = town(busy.slice(0, 2));
+  const left = drive(g, '4,-1', '1,0', { unprotectedLeft: 180, uTurn: 300 }).route!;
+  assert.deepEqual(left.penalties.map((p) => [p.reason, p.onto]), [['unprotectedLeft', 'Main']]);
+  assert.equal(left.penaltySeconds, 180);
+  assert.equal(left.seconds, drive(g, '4,-1', '1,0').route!.seconds);
+  assert.equal(drive(g, '4,-1', '5,0', { unprotectedLeft: 180, uTurn: 300 }).route!.penaltySeconds, 0);
+});
+
+test('waits once at a light made of several nodes', () => {
+  // A divided road: two one-way carriageways 20 m apart, each with its own signal.
+  const divided: [string, string[], Tags?][] = [
+    ['Wide', ['0,0', '2,0', '4,0'], { oneway: 'yes', highway: 'primary' }],
+    ['Wide', ['4,0.2', '2,0.2', '0,0.2'], { oneway: 'yes', highway: 'primary' }],
+    ['Cross', ['2,-2', '2,0', '2,0.2', '2,2']],
+  ];
+  const lit = { highway: 'traffic_signals' };
+  const none = drive(town(divided), '2,-1', '2,1').route!, both = drive(town(divided, { '2,0': lit, '2,0.2': lit }), '2,-1', '2,1').route!;
+  assert.ok(both.steps.length === 2);
+  assert.ok(both.seconds - none.seconds < 14, `${both.seconds} ${none.seconds}`);
+});
+
+test('a bend with no other road is not a turn', () => {
+  const { kinds, route } = drive(town([['Bend', ['0,0', '2,0', '2,2']]]), '1,0', '2,1', { turn: 20 });
+  assert.deepEqual(kinds, ['start', 'arrive']);
+  assert.equal(route!.penaltySeconds, 0);
+});
+
+test('reads speed limits', () => {
+  assert.equal(parseMph('35 mph'), 35);
+  assert.equal(parseMph('50'), 31);
+  assert.equal(parseMph('signals'), null);
+  assert.throws(() => new Router(town(block), { ...NO_PREFERENCES, turn: -1 }));
+});
+
+test('names a turnaround once', () => {
+  const g = town([
+    ['Out', ['0,0', '2,0', '4,0'], { oneway: 'yes', highway: 'secondary' }], ['Home', ['4,1', '2,1', '0,1'], { oneway: 'yes', highway: 'secondary' }],
+    ['', ['2,0', '2.4,0.3', '2.4,0.7', '2,1'], { oneway: 'yes', highway: 'secondary_link' }],
+  ]);
+  assert.deepEqual(drive(g, '1,0', '1,1').kinds, ['start', 'turnaround', 'arrive']);
+});
+
+test('a forced turn onto a one-way road is still a turn', () => {
+  const g = town([['Side', ['2,-2', '2,0']], ['Front', ['0,0', '2,0', '4,0'], { oneway: 'yes', highway: 'secondary' }]]);
+  const { route, kinds } = drive(g, '2,-1', '3,0', { turn: 20 });
+  assert.deepEqual(kinds, ['start', 'right', 'arrive']);
+  assert.equal(route!.penaltySeconds, 20);
+});
+
+test('uses private roads and parking lots only to reach something in them', () => {
+  // The lot is a short cut from South to North.
+  const g = (tags: Tags) => town([['South', ['0,0', '1,0', '4,0']], ['North', ['0,2', '1,2', '4,2']], ['East', ['4,0', '4,2']], ['Lot', ['1,0', '1,1', '1,2'], tags]]);
+  for (const tags of [{ access: 'private' }, { highway: 'service', service: 'parking_aisle' }] as Tags[]) {
+    assert.deepEqual(drive(g(tags), '0.5,0', '0.5,2').names, ['South', 'East', 'North']);
+    assert.deepEqual(drive(g(tags), '0.5,0', '1,1.5').names, ['South', 'Lot']);
+    assert.deepEqual(drive(g(tags), '1,0.5', '0.5,2').names, ['Lot', 'North']);
+  }
+  assert.equal(drive(g({ highway: 'service' }), '0.5,0', '1,1.5', { cutThrough: 100 }).route!.penaltySeconds, 0);
+  assert.deepEqual(drive(g({ highway: 'service' }), '0.5,0', '0.5,2', { cutThrough: 600 }).names, ['South', 'East', 'North']);
+});
+
+test('waits less at a second light right after the first', () => {
+  const lit = { highway: 'traffic_signals' };
+  const at = (second: string) => drive(town([
+    ['Main', ['0,0', '2,0', '3,0', '6,0', '9,0'], { oneway: 'yes' }], ['A', ['2,0', '2,2']], ['B', ['3,0', '3,2']], ['C', ['6,0', '6,2']],
+  ], { '2,0': lit, [second]: lit }), '1,0', '8,0').route!.seconds;
+  assert.ok(Math.abs(at('6,0') - at('3,0') - TIMING.lightStraight * (1 - TIMING.linkedShare)) < 0.1);
+});
+
+test('goes through a private road when there is no other way', () => {
+  const g = town([['In', ['0,0', '2,0']], ['Gate', ['2,0', '4,0'], { access: 'private' }], ['Beyond', ['4,0', '6,0']]]);
+  assert.deepEqual(drive(g, '1,0', '5,0').names, ['In', 'Gate', 'Beyond']);
+});
+
+test('a left off a busy road is not penalized', () => {
+  const g = town(busy.slice(0, 2));
+  assert.equal(drive(g, '1,0', '4,-1', { unprotectedLeft: 180, uTurn: 300 }).route!.penaltySeconds, 0);
+  assert.equal(drive(g, '5,0', '4,-1', { unprotectedLeft: 180, uTurn: 300 }).route!.penaltySeconds, 0);
+});
+
+test('offers an alternative only when it is really different', () => {
+  const find = (g: ReturnType<typeof town>) => {
+    const router = new Router(g, NO_PREFERENCES), at = (x: number, y: number) => router.snap(LON + x * KX, LAT + y * KY)!;
+    const first = router.route(at(0.5, 0), at(3.5, 2))!;
+    return { first, other: router.alternative(at(0.5, 0), at(3.5, 2), [first]) };
+  };
+  const { first, other } = find(town(block));
+  assert.ok(other && other.edges.join() !== first.edges.join());
+  assert.ok(other.seconds >= first.seconds);
+  assert.equal(find(town([['South', ['0,0', '4,0']], ['East', ['4,0', '4,2']], ['North', ['4,2', '3,2']]])).other, null);
+});
+
+test('a street spelled two ways is still one street', () => {
+  const g = town([['King Jr Boulevard', ['0,0', '2,0']], ['King Junior Blvd', ['2,0', '4,0']], ['Side', ['2,0', '2,2']]]);
+  assert.deepEqual(drive(g, '1,0', '3,0').kinds, ['start', 'arrive']);
+});
+
+test('takes a toll road to avoid only when nothing else gets there', () => {
+  const toll = { toll: 'yes', highway: 'motorway' };
+  const free = town([['South', ['0,0', '1,0', '9,0'], toll], ['Up', ['1,0', '1,9']], ['Top', ['1,9', '8,9']], ['Down', ['8,9', '8,0']], ['End', ['8,0', '9,0']]]);
+  assert.ok(drive(free, '1,2', '8,2').names!.includes('South'));
+  assert.ok(!drive(free, '1,2', '8,2', avoiding(AVOID, NO_PREFERENCES)).names!.includes('South'));
+  const only = drive(town([['In', ['0,0', '2,0']], ['Pike', ['2,0', '6,0'], { toll: 'yes' }], ['Out', ['6,0', '8,0']]]), '1,0', '7,0', avoiding(AVOID, PREFERENCES));
+  assert.deepEqual(only.names, ['In', 'Pike', 'Out']);
+  assert.deepEqual(only.route!.penalties.map((p) => p.reason), ['tollRoad']);
+});
+
+test('charges for getting onto a freeway once', () => {
+  const g = town([['In', ['0,0', '2,0']], ['Ramp', ['2,0', '3,0'], { highway: 'motorway_link' }], ['I 1', ['3,0', '5,0', '7,0'], { highway: 'motorway' }], ['Off', ['7,0', '9,0']]]);
+  assert.deepEqual(drive(g, '1,0', '8,0', { highway: 100 }).route!.penalties.map((p) => p.reason), ['highway']);
+});
+
+test('goes through several stops in order', () => {
+  const engine = new Engine(town(block), noPlaces());
+  const at = (title: string, x: number, y: number) => ({ title, detail: '', lon: LON + x * KX, lat: LAT + y * KY });
+  const stops = [at('A', 1, 0), at('B', 4, 1), at('C', 1, 2)];
+  const [{ route }, ...rest] = engine.routes(stops, AVOID);
+  for (const other of rest) assert.ok(other.route.seconds >= route.seconds && other.route.points.length > 0);
+  assert.deepEqual(route.steps.filter((s) => s.kind === 'arrive').map((s) => s.name), ['B', 'C']);
+  assert.ok(Math.abs(route.meters - 800) < 8, `${route.meters}`);
+  assert.ok(Math.abs(route.steps.reduce((n, s) => n + s.seconds, 0) - route.seconds) < 0.01);
+});
+
+test('finds the closest road, also from far away, and by its name', () => {
+  const g = town([['Long', ['0,0', '40,0']], ['Side', ['0,0', '0,1']], ['Fast', ['5,2', '9,2'], { highway: 'motorway', oneway: 'yes' }], ['Ramp', ['9,2', '9,0']]]);
+  const router = new Router(g, NO_PREFERENCES), at = (x: number, y: number, street?: string) => router.snap(LON + x * KX, LAT + y * KY, street)!;
+  const name = (s: { edge: number }) => router.label(s.edge);
+  assert.equal(name(at(20, 0.5)), 'Long');
+  assert.ok(Math.abs(at(20, 0.5).meters - 50) < 1);
+  assert.equal(name(at(7, 1.9)), 'Long'); // never a freeway
+  assert.equal(name(at(35, 45)), 'Long');
+  assert.equal(name(at(0.9, 0.2)), 'Long');
+  assert.equal(name(at(0.9, 0.2, 'Side')), 'Side');
+});
+
+test('a point the route was dragged through is not a stop, and not turned around at', () => {
+  const engine = new Engine(town(block), noPlaces());
+  const at = (title: string, x: number, y: number, via?: boolean) => ({ title, detail: '', lon: LON + x * KX, lat: LAT + y * KY, via });
+  const direct = engine.routes([at('A', 1, 0), at('B', 3, 0)], AVOID)[0].route;
+  const [{ route }] = engine.routes([at('A', 1, 0), at('', 3, 2, true), at('B', 3, 0)], AVOID);
+  assert.ok(direct.meters < 210 && route.meters > 700);
+  assert.deepEqual(route.steps.map((s) => s.kind).filter((k) => ['start', 'arrive', 'u-turn'].includes(k)), ['start', 'arrive']);
+  assert.ok(Math.abs(route.steps.reduce((n, s) => n + s.meters, 0) - route.meters) < 0.01);
+  assert.equal(route.legEnds!.length, 2);
+});
+
+test('finds street corners by part of their names', () => {
+  const corners = new Corners(town([['South Lamar Boulevard', ['0,0', '2,0', '4,0']], ['West 5th Street', ['2,0', '2,2']], ['West 51st Street', ['4,0', '4,2']], ['North Interstate 35 Service Road', ['0,0', '0,2']]]));
+  const titles = (q: string) => corners.find(q, { lon: LON, lat: LAT }, 5).map((c) => c.title);
+  assert.deepEqual(titles('lamar and 5th'), ['South Lamar Boulevard & West 5th Street']);
+  assert.deepEqual(titles('w 51st & s lam'), ['West 51st Street & South Lamar Boulevard']);
+  assert.deepEqual(titles('i-35 at lamar blvd'), ['North Interstate 35 Service Road & South Lamar Boulevard']);
+  assert.deepEqual(titles('5th and 51st'), []);
+  assert.deepEqual(titles('lamar and lamar'), []);
+  assert.deepEqual(titles('lamar'), []);
+});
+test('finds where one street passes over another', () => {
+  const corners = new Corners(town([['Mopac', ['0,1', '4,1'], { highway: 'motorway' }], ['45th Street', ['2,0', '2,2']]]));
+  const [c, ...rest] = corners.find('mopac & 45th', { lon: LON, lat: LAT }, 5);
+  assert.equal(c.title, 'Mopac & 45th Street');
+  assert.equal(rest.length, 0);
+});
+
+test('reads exits and lanes off the signs', () => {
+  const g = town([
+    ['I 1', ['0,0', '4,0'], { highway: 'motorway', 'turn:lanes': 'through|through|through;slight_right' }], ['I 1', ['4,0', '9,0'], { highway: 'motorway' }],
+    ['', ['4,0', '5,-1'], { highway: 'motorway_link', 'destination:street': 'Oak Street;Elm Street' }], ['Oak Street', ['5,-1', '8,-1'], { highway: 'primary' }], ['In', ['0,-1', '0,0']],
+  ], { '4,0': { highway: 'motorway_junction', ref: '12A' } });
+  const step = drive(g, '0,-0.5', '7,-1').route!.steps.find((s) => s.kind === 'exit')!;
+  assert.deepEqual([step.exit, step.toward, step.name], ['12A', 'Oak Street / Elm Street', 'Oak Street']);
+  assert.deepEqual(step.lanes!.map((l) => l.use), [false, false, true]);
+});
+test('sets off the way the car is already going', () => {
+  const g = town([['Main', ['0,0', '2,0', '4,0']], ['Side', ['4,0', '4,2', '0,2', '0,0']]]);
+  const engine = new Engine(g, noPlaces());
+  const at = (x: number, y: number, more = {}) => ({ title: '', detail: '', lon: LON + x * KX, lat: LAT + y * KY, ...more });
+  const first = (heading: number) => { const [a, b] = engine.routes([at(1, 0, { heading }), at(0, 0.5)], AVOID)[0].route.points; return Math.sign(b[0] - a[0]); };
+  assert.deepEqual([first(270), first(90)], [-1, 1]);
+});
+test('says to turn where a slip lane begins', () => {
+  const g = town([['Frontage', ['0,0', '4,0', '8,0']], ['', ['4,0', '4.7,-0.2', '5,-1'], { highway: 'primary_link' }], ['Valley Road', ['5,3', '5,-1', '5,-6'], { highway: 'primary' }]]);
+  const { route, kinds } = drive(g, '1,0', '5,-5');
+  assert.deepEqual(kinds, ['start', 'right', 'arrive']);
+  assert.equal(route!.steps[1].name, 'Valley Road');
+});
+test('stays off roads that need a permit, even to leave from beside one', () => {
+  const g = town([['Street', ['0,0', '4,0']], ['Grounds', ['2,0', '2,1'], { highway: 'service', motor_vehicle: 'permit' }]]);
+  assert.deepEqual(drive(g, '2,1', '4,0').names, ['Street']);
+});
+test('stays off a campus road that is only open by courtesy, unless the trip is there', () => {
+  const g = town([['Public', ['0,0', '0,3', '4,3', '4,0']], ['Campus', ['0,0', '4,0'], { highway: 'tertiary', motor_vehicle: 'permissive', maxspeed: '15 mph' }], ['West', ['-2,0', '0,0']], ['East', ['4,0', '6,0']]]);
+  assert.deepEqual(drive(g, '-1,0', '5,0', PREFERENCES).names, ['West', 'Public', 'East']);
+  assert.deepEqual(drive(g, '-1,0', '2,0', PREFERENCES).names, ['West', 'Campus']);
+});
+
+test('goes to the entrance of a place, or else to its front rather than the lane behind it', () => {
+  const lane = { highway: 'service', name: '' }, aisle = { ...lane, service: 'parking_aisle' };
+  // A store between a lane along its lot in the north, with aisles, and one behind it in the south that is closer.
+  const g = town([['Main', ['0,0', '0,1', '0,2', '0,4']], ['Front', ['0,2', '1,2', '2,2', '3,2'], lane], ['Aisle', ['1,2', '1,3'], aisle], ['Aisle 2', ['2,2', '2,3'], aisle], ['Behind', ['0,1', '3,1'], lane]]);
+  const store = { address: '', area: '', city: '', aliases: '', known: 0, kind: 'Shop', phone: '', website: '', hours: '', lon: LON + 1.5 * KX };
+  const engine = new Engine(g, listed([], [
+    { ...store, name: 'Store', lat: LAT + 1.45 * KY }, { ...store, name: 'Hall', lat: LAT + 1.8 * KY, door: [LON + 1.5 * KX, LAT + 1.1 * KY], outline: undefined }, { ...store, name: 'Deep', lat: LAT + 1.2 * KY },
+  ]));
+  const end = (title: string, y: number) => {
+    const { route } = engine.routes([{ title: 'Point', detail: '', lon: LON, lat: LAT }, { title, detail: '', lon: store.lon, lat: LAT + y * KY }], AVOID)[0];
+    return Math.round((route.points.at(-1)![1] - LAT) / KY * 10) / 10;
+  };
+  assert.equal(end('Store', 1.45), 2);
+  assert.equal(end('Point on the map', 1.45), 1);
+  assert.equal(end('Hall', 1.8), 1);
+  assert.equal(end('Deep', 1.2), 1); // much closer to the lane behind
+});
+
+test('notes lights and stop signs on the way, and counts the exits of a roundabout', () => {
+  const ring = { junction: 'roundabout', name: '' };
+  const g = town([['A', ['0,0', '1,0', '2,0', '3,0']], ['S', ['1,0', '1,1']], ['T', ['2,0', '2,1']], ['Ring', ['3,0', '3.2,-0.2', '3.4,0', '3.2,0.2', '3,0'], ring], ['South', ['3.2,-0.2', '3.2,-2']], ['East', ['3.4,0', '6,0']], ['North', ['3.2,0.2', '3.2,2']]],
+    { '1,0': { highway: 'traffic_signals' } });
+  const router = new Router(g, NO_PREFERENCES), at = (x: number, y: number) => router.snap(LON + x * KX, LAT + y * KY)!;
+  const r = router.route(at(0.2, 0), at(3.2, 1.5))!;
+  assert.deepEqual(r.halts.map((h) => h.light), [true]);
+  assert.equal(r.steps.find((s) => s.kind === 'roundabout')?.nth, 3);
+});

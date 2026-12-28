@@ -1,0 +1,423 @@
+/** Guidance on the road, and looking through the steps beforehand. Both show one step at a time over the map. */
+import type { Choice } from './engine.ts';
+import { $, el, icon, type IconName } from './dom.ts';
+import { type Fix, type Progress, Drive, MOVING, around } from './drive.ts';
+import { distance, duration, laneIcon, speed, speedUnit, stepIcon, stepText } from './format.ts';
+import { onMove, placeDot } from './location.ts';
+import { chase, drawAhead, drawNear, drawOthers, drawSlow, drawTurn, drawTurns, fit, focus, map } from './map.ts';
+import type { Place } from './places.ts';
+import type { Route, Step } from './router.ts';
+import type { Store, Voice } from './store.ts';
+
+const guide = $('#guide'), banner = $('#banner'), after = $('#after'), offer = $('#offer'), ahead = $('#ahead'), controls = $('#controls'), bar = $('#progress'), speedometer = $('#speed'), road = $('#road'), recenter = $('#recenter');
+/** How often to look for faster ways and new traffic, in seconds. */
+const LOOK = 60;
+/** A faster way is worth mentioning from this many seconds, and this share of what is left. */
+const WORTH = 120, WORTH_SHARE = 0.05;
+/** Miles per hour over the limit that are let go. */
+const TOLERANCE = 5;
+/** Without a new position for this long, in seconds, the car is assumed to go on along the route. */
+const SILENCE = 2.5;
+/** The arrow over a turn begins this many meters before it, and ends this many after. */
+const BEFORE = 40, AFTER = 55;
+
+let end: (() => void) | null = null;
+export const guiding = () => end !== null;
+export function stopGuide() { end?.(); }
+
+function open(cleanUp: () => void) {
+  stopGuide();
+  guide.hidden = false;
+  guide.classList.remove('listing');
+  document.body.classList.add('guiding');
+  for (const part of [after, offer, controls, speedometer, road, recenter]) part.hidden = true;
+  end = () => {
+    end = null;
+    guide.hidden = true;
+    document.body.classList.remove('guiding', 'overview');
+    banner.onpointerdown = null;
+    drawTurn([]);
+    cleanUp();
+  };
+}
+function button(name: IconName, label: string, act: () => void) {
+  const b = el('button', { type: 'button', className: 'icon', ariaLabel: label, title: label }, icon(name));
+  b.onclick = act;
+  return b;
+}
+function showStep(s: Step, far: string, lanes = true) {
+  banner.replaceChildren(icon(stepIcon(s)), el('div', {}, el('strong', { textContent: far }), el('span', { textContent: stepText(s) }),
+    el('div', { className: 'lanes' }, ...(lanes && s.lanes ? s.lanes : []).map((l) => el('i', { className: l.use ? 'use' : '' }, icon(laneIcon(l, s.kind)))))));
+}
+/** The steps beside the map on a wide screen, and behind the bar at the bottom on a phone. */
+function listSteps(steps: Step[], from: number, current: number, pick: (i: number) => void, skip?: () => void) {
+  const next = steps.findIndex((s, i) => i >= from && s.kind === 'arrive');
+  ahead.replaceChildren(...steps.slice(from).map((s, k) => {
+    const b = el('button', { type: 'button' }, icon(stepIcon(s)), el('span', { textContent: stepText(s) }), el('em', { textContent: s.kind === 'arrive' ? '' : distance(s.meters) }));
+    if (from + k === current) b.ariaCurrent = 'step';
+    b.onclick = () => pick(from + k);
+    const row = el('li', {}, b);
+    // A stop that is no longer wanted. The destination itself is not one.
+    if (skip && from + k === next && next < steps.length - 1) {
+      const leaveOut = el('button', { type: 'button', className: 'skip', textContent: 'Skip this stop' });
+      leaveOut.onclick = skip;
+      row.append(leaveOut);
+    }
+    return row;
+  }));
+  ahead.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' });
+}
+/** Swiping over the banner goes through the steps. */
+function onSwipe(act: (by: 1 | -1) => void) {
+  banner.onpointerdown = (e) => {
+    banner.setPointerCapture(e.pointerId);
+    banner.onpointerup = (u) => { banner.onpointerup = null; const x = u.clientX - e.clientX; if (Math.abs(x) > 40) act(x < 0 ? 1 : -1); };
+  };
+}
+const arrival = (seconds: number) => new Date(Date.now() + seconds * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+
+/** Looks through the steps of a route, one by one. */
+export function startPreview(route: Route, leave: () => void) {
+  open(() => {});
+  let i = 0;
+  const go = (to: number) => {
+    if (to < 0 || to >= route.steps.length) return;
+    i = to;
+    const s = route.steps[i];
+    showStep(s, i === 0 ? '' : distance(route.steps[i - 1].meters));
+    drawTurn(around(route.points, s.at));
+    listSteps(route.steps, 0, i, go);
+    focus(s.lon, s.lat, 17);
+    const back = button('previous', 'Previous step', () => go(i - 1)), on = button('next', 'Next step', () => go(i + 1)), out = button('close', 'Close', leave);
+    back.disabled = i === 0;
+    on.disabled = i === route.steps.length - 1;
+    out.id = 'leave';
+    bar.replaceChildren(back, el('div', { textContent: `Step ${i + 1} of ${route.steps.length}` }), on, out);
+  };
+  onSwipe((by) => go(i + by));
+  go(0);
+}
+
+/** What guidance needs from the trip it belongs to. `passed` is how many legs of the route in use are behind. */
+export interface Trip {
+  /** A new route from a position to the stops still ahead. Gives nothing if there is none. */
+  reroute(from: Place, passed: number): Promise<Choice | null>;
+  /** The rest of the route with the times of now, and other ways to go. */
+  look(from: Place, passed: number, route: Route): Promise<{ same: Route; others: Choice[]; live: boolean } | null>;
+  /** Goes another way that `look` found. */
+  take(other: Choice, from: Place, passed: number): void;
+  /** Leaves out the next stop. */
+  skip(from: Place, passed: number): Promise<Choice | null>;
+  /** Remembers where the car was left. */
+  park(lon: number, lat: number): void;
+  leave(): void;
+}
+
+/** Guides along a route. With `simulated`, a made-up car drives it instead of following the device. */
+export function startDrive(first: Route, store: Store, trip: Trip, simulated = false) {
+  let drive = new Drive(first), latest: Progress | null = null, fix: Fix | null = null, listed: Step | null = null;
+  let others: { choice: Choice; /** Where it leaves this route, in meters from the start, and in its own points. */ until: number; leaves: number; from: Place; passed: number }[] = [];
+  /** The step being looked at instead of the next one. */
+  let peeking: number | null = null;
+  let view: 'follow' | 'overview' | 'free' = 'follow', looking = false, lookedAt = 0, heardAt = performance.now(), arrived = false, turned = '';
+  let awake: WakeLockSentinel | null = null, stopped = false;
+
+  // Voice
+  const say = (text: string, alert = false) => {
+    if (store.voice === 'off' || (store.voice === 'alerts' && !alert)) return;
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'en-US';
+    speechSynthesis.speak(u);
+  };
+
+  // The map
+  const zoom = () => {
+    const v = fix?.speed ?? 0, usual = v > 25 ? 15.3 : v > 13 ? 16.2 : 17;
+    return latest && latest.toNext < 180 && !latest.lost ? Math.max(usual, 17) : usual;
+  };
+  const center = () => { if (latest) chase(latest.lon, latest.lat, store.northUp ? 0 : latest.bearing, zoom()); };
+  const rest = () => (latest ? [[latest.lon, latest.lat] as [number, number], ...drive.route.points.slice(drive.spot(latest.along).i + 1)] : drive.route.points);
+  const look = (to: typeof view) => {
+    view = to;
+    recenter.hidden = to === 'follow';
+    document.body.classList.toggle('overview', to === 'overview');
+    showRoad();
+    if (to === 'follow') { peeking = null; showNext(); center(); }
+    if (to === 'overview') { map.setBearing(0); fit([...rest(), ...others.flatMap((o) => o.choice.route.points)]); }
+    drawControls();
+  };
+  const dragged = () => { if (view !== 'free') look('free'); };
+  /** How far along the route the car is drawn. */
+  let drawnAt = 0, gliding = 0;
+  /** From here on the route is drawn once. Before it, up to the car, it is drawn for every frame. */
+  let cut = 0, trimming = 0;
+  const drawCar = (along: number) => {
+    drawnAt = along;
+    const s = drive.spot(along);
+    placeDot(s.lon, s.lat, s.bearing);
+    drawNear(drive.part(along, cut + 20), drive.slowParts(along, cut + 20));
+    drawArrow();
+  };
+  /** The turn being made, until the car is through it, or else the next one. It gets shorter as the car drives over it. */
+  let arrow = '';
+  const drawArrow = () => {
+    const { steps } = drive.route, { turns } = drive;
+    const i = peeking ?? turns.findIndex((at, k) => k > 0 && steps[k].kind !== 'arrive' && at + AFTER - 5 > drawnAt), at = turns[i];
+    const from = peeking === null ? Math.max(at - BEFORE, drawnAt) : at - BEFORE, none = i < 0 || steps[i].kind === 'arrive' || latest?.arrived;
+    const key = none ? '' : `${at} ${from}`;
+    if (key === arrow) return;
+    arrow = key;
+    drawTurn(none ? [] : drive.part(from, at + AFTER));
+  };
+  /** Moves the car along the road between two positions, rather than in jumps. */
+  const glide = (before: Progress | null, to: Progress) => {
+    cancelAnimationFrame(gliding);
+    if (to.lost) { placeDot(to.lon, to.lat, to.bearing); return; }
+    const from = drawnAt, far = to.along - from, began = performance.now();
+    if (to.along + Math.max(150, far * 2) > cut) drawRoute(to.along + Math.max(600, far * 6));
+    if (!before || before.lost || far < 0 || far > 500) { drawCar(to.along); return; }
+    // A little longer than it takes for the next position to come, so that the car does not stop in between.
+    const frame = () => {
+      const t = Math.min(1, (performance.now() - began) / 1100);
+      drawCar(from + far * t);
+      if (t < 1) gliding = requestAnimationFrame(frame);
+    };
+    frame();
+  };
+  /** Draws the route from a distance on. The part before it is there already when this one gets shorter. */
+  const drawRoute = (from: number) => {
+    const wait = from > cut && cut > 0 ? 500 : 0;
+    cut = Math.min(from, drive.length);
+    clearTimeout(trimming);
+    const draw = () => { drawAhead(drive.part(cut, Infinity)); drawSlow(drive.slowParts(cut, Infinity)); };
+    if (wait) trimming = window.setTimeout(draw, wait); else draw();
+  };
+
+  // What is shown beside or over the map
+  const showNext = () => {
+    if (!latest) return;
+    const { steps } = drive.route, i = peeking ?? latest.next, s = steps[i];
+    showStep(s, latest.arrived ? '' : peeking === null ? distance(latest.toNext) : distance(steps[i - 1]?.meters ?? 0), peeking !== null || latest.toNext < 900);
+    banner.classList.toggle('peeking', peeking !== null && peeking !== latest.next);
+    // The turn right after, when there is little time between the two.
+    const then = steps[i + 1], close = peeking === null && !latest.arrived && s.kind !== 'arrive' && s.meters < 400 && then;
+    after.hidden = !close;
+    if (close) after.replaceChildren('Then', icon(stepIcon(then)), el('span', { textContent: then.kind === 'arrive' ? 'arrive' : then.name }));
+    drawArrow();
+    const names = steps.slice(latest.next, latest.next + 3).filter((x) => x.kind !== 'arrive'), key = names.map((x) => x.at).join();
+    if (key !== turned) { turned = key; drawTurns(names.map((x) => ({ lon: x.lon, lat: x.lat, text: x.name || stepText(x), icon: icon(stepIcon(x)) }))); }
+  };
+  const peek = (i: number) => {
+    const { steps } = drive.route;
+    if (!latest || i < latest.next || i >= steps.length) return;
+    if (i === latest.next) { look('follow'); return; }
+    peeking = i;
+    look('free');
+    showNext();
+    guide.classList.remove('listing');
+    focus(steps[i].lon, steps[i].lat, 16.5);
+  };
+  const list = () => { if (latest) listSteps(drive.route.steps, latest.next, -1, peek, () => void change((from, passed) => trip.skip(from, passed))); };
+  /** The road being driven, under the car. */
+  const showRoad = () => {
+    road.textContent = latest ? drive.route.steps[latest.next - 1]?.name ?? '' : '';
+    road.hidden = view !== 'follow' || !road.textContent || latest!.lost || latest!.arrived;
+  };
+  const showBar = () => {
+    if (!latest) return;
+    const p = latest, late = drive.route.stretches.length > 0 && drive.route.delay > 60 && !p.arrived;
+    summary.replaceChildren(el('strong', { className: late ? 'late' : '', textContent: p.arrived ? 'Arrived' : duration(p.seconds) }),
+      el('small', { textContent: p.arrived ? '' : `${distance(p.meters)} · ${arrival(p.seconds)}` }));
+    const { fast, limit } = { fast: speed((fix?.speed ?? 0) * 2.23694), limit: p.mph ? speed(p.mph) : 0 };
+    speedometer.hidden = fix?.speed == null || p.arrived;
+    speedometer.classList.toggle('over', limit > 0 && fast > limit + speed(TOLERANCE));
+    speedometer.replaceChildren(...(limit ? [el('div', { className: 'limit', ariaLabel: `Speed limit ${limit}` }, el('small', { textContent: 'Limit' }), String(limit))] : []),
+      el('div', { ariaLabel: `Speed ${fast}` }, String(fast), el('small', { textContent: speedUnit() })));
+  };
+  const VOICES: Record<Voice, [IconName, string]> = { all: ['sound', 'Voice on'], alerts: ['alerts', 'Only alerts'], off: ['quiet', 'Voice off'] };
+  function drawControls() {
+    const voices = Object.keys(VOICES) as Voice[];
+    const toggle = (name: IconName, label: string, text: string, on: boolean, act: () => void) => {
+      const b = button(name, label, act);
+      b.ariaPressed = String(on);
+      b.append(el('span', { textContent: text }));
+      return b;
+    };
+    const [sound, label] = VOICES[store.voice];
+    const voice = toggle(sound, `${label}. Press to change.`, label, false, () => {
+      store.voice = voices[(voices.indexOf(store.voice) + 1) % voices.length];
+      if (store.voice === 'off') speechSynthesis.cancel();
+      drawControls();
+    });
+    voice.removeAttribute('aria-pressed');
+    controls.replaceChildren(voice,
+      toggle('overview', 'Whole route', 'Whole route', view === 'overview', () => look(view === 'overview' ? 'follow' : 'overview')),
+      toggle('compass', 'Keep north up', 'North up', store.northUp, () => { store.northUp = !store.northUp; if (view === 'follow') center(); drawControls(); }));
+  }
+
+  // Other ways
+  const showOthers = () => drawOthers(others.map(({ choice, leaves }) => {
+    const more = choice.route.seconds - (latest?.seconds ?? drive.route.seconds), size = duration(Math.abs(more));
+    return { points: choice.route.points.slice(leaves), label: Math.abs(more) < 60 ? 'Similar time' : `${size} ${more > 0 ? 'slower' : 'faster'}` };
+  }), (i) => take(others[i]));
+  function take(other: (typeof others)[number]) {
+    trip.take(other.choice, here(), latest?.passed ?? 0);
+    follow(other.choice.route);
+  }
+  /** Goes on with another route. */
+  function follow(route: Route) {
+    drive = new Drive(route);
+    others = [];
+    listed = null;
+    peeking = null;
+    offer.hidden = true;
+    showOthers();
+    lookedAt = performance.now();
+    latest = null;
+    if (simulated) car = { along: 0 };
+    drawnAt = cut = 0;
+    arrow = '';
+    drawRoute(600);
+    drawCar(0);
+    if (!simulated && fix) show(drive.move(fix));
+    if (view === 'overview') look('follow');
+  }
+  function suggest(other: (typeof others)[number], saves: number) {
+    if (!offer.hidden) return;
+    const yes = el('button', { type: 'button', className: 'plain main', textContent: 'Take it' }), no = el('button', { type: 'button', className: 'plain', textContent: 'No thanks' });
+    yes.onclick = () => take(other);
+    no.onclick = () => { offer.hidden = true; refused = performance.now(); };
+    offer.replaceChildren(el('div', {}, el('strong', { textContent: `Save ${duration(saves)}` }), el('span', { textContent: 'There is a faster way now.' })), yes, no);
+    offer.hidden = false;
+    say(`There is a faster way now. It saves ${duration(saves).replace('min', 'minutes').replace(/^1 minutes/, 'a minute')}.`, true);
+    setTimeout(() => { if (!stopped) offer.hidden = true; }, 20_000);
+  }
+  let refused = -Infinity;
+  /** The position as the start of a trip. The direction only counts when moving. */
+  const here = (): Place => ({ title: 'Your location', detail: '', lon: fix!.lon, lat: fix!.lat, live: true, ...(fix!.heading !== null && (fix!.speed ?? 0) > MOVING ? { heading: fix!.heading } : {}) });
+  async function lookAround() {
+    if (looking || !latest || latest.lost || latest.arrived || !fix) return;
+    looking = true;
+    lookedAt = performance.now();
+    const mine = drive, from = here(), { passed } = latest, found = await trip.look(from, passed, drive.route).catch(() => null);
+    looking = false;
+    if (stopped || !found || drive !== mine || !latest) return;
+    drive.renew(found.same);
+    // Another way only counts until the place where it leaves this one.
+    const own = new Map(drive.route.points.map((p, i) => [String(p), i]));
+    others = found.others.flatMap((choice) => {
+      const shared = choice.route.points.findIndex((p, i) => i > 0 && !own.has(String(p))), i = shared > 1 ? own.get(String(choice.route.points[shared - 1]))! : 0;
+      return [{ choice, until: i > 0 ? drive.at(i) : mine.at(drive.spot(latest!.along).i) + 60, leaves: i > 0 ? shared - 1 : 0, from, passed }];
+    });
+    showOthers();
+    // Only the traffic along it is different.
+    drawNear(drive.part(drawnAt, cut + 20), drive.slowParts(drawnAt, cut + 20));
+    drawSlow(drive.slowParts(cut, Infinity));
+    const left = latest.seconds, best = [...others].sort((a, b) => a.choice.route.seconds - b.choice.route.seconds)[0], saves = best ? left - best.choice.route.seconds : 0;
+    if (found.live && saves > Math.max(WORTH, left * WORTH_SHARE) && performance.now() - refused > 600_000) suggest(best, saves);
+  }
+  /** Changes the trip on the way, such as after leaving the route. */
+  async function change(act: (from: Place, passed: number) => Promise<Choice | null>, note = 'Finding a new route…') {
+    if (looking || !fix || !latest) return;
+    looking = true;
+    banner.replaceChildren(el('div', {}, el('span', { textContent: note })));
+    after.hidden = offer.hidden = true;
+    const found = await act(here(), latest.passed).catch(() => null);
+    looking = false;
+    if (stopped) return;
+    if (found) follow(found.route); else message('No route from here');
+  }
+
+  function show(p: Progress) {
+    const before = latest;
+    latest = p;
+    glide(before, p);
+    if (view === 'follow') center();
+    const s = drive.route.steps[p.next];
+    if (s !== listed) { listed = s; if (peeking !== null && peeking <= p.next) peeking = null; list(); }
+    if (p.say) say(p.say);
+    showBar();
+    showRoad();
+    const passed = others.length;
+    others = others.filter((o) => o.until > p.along);
+    if (others.length !== passed) showOthers();
+    if (p.lost) { void change((from, n) => trip.reroute(from, n)); return; }
+    if (looking && banner.querySelector('strong') === null) return;
+    showNext();
+    if (p.arrived && !arrived) finish();
+    arrived = p.arrived;
+  }
+  function finish() {
+    const { steps } = drive.route, last = steps[steps.length - 1], keep = el('button', { type: 'button', className: 'plain' }, icon('parking'), 'Save parking spot');
+    keep.onclick = () => { trip.park(latest!.lon, latest!.lat); keep.textContent = 'Saved as “Parked car”'; keep.disabled = true; };
+    offer.replaceChildren(el('div', {}, el('strong', { textContent: last.name || 'You have arrived' }), el('span', { textContent: last.side ? `On the ${last.side}` : '' })), keep);
+    offer.hidden = false;
+    others = [];
+    showOthers();
+  }
+  const moved = (at: Fix) => { fix = at; heardAt = performance.now(); bar.classList.remove('deaf'); show(drive.move(at)); };
+
+  // A made-up car, for trying out a route without driving it.
+  let car = { along: 0 }, hurry = 1;
+  const pretend = () => {
+    const v = drive.pace(car.along);
+    car.along = Math.min(drive.length, car.along + v * hurry);
+    const s = drive.spot(car.along);
+    moved({ lon: s.lon, lat: s.lat, accuracy: 5, speed: car.along < drive.length ? v : 0, heading: s.bearing });
+  };
+  const tick = () => {
+    if (simulated && !looking) pretend();
+    const now = performance.now();
+    if (!simulated && now - heardAt > SILENCE * 1000 && latest && !latest.arrived) {
+      const p = drive.coast(1);
+      if (p) show(p);
+      bar.classList.toggle('deaf', now - heardAt > 8000 && (fix?.speed ?? 0) > MOVING);
+    }
+    if (now - lookedAt > LOOK * 1000 && document.visibilityState === 'visible') void lookAround();
+  };
+
+  const stayAwake = () => { if (document.visibilityState === 'visible') navigator.wakeLock?.request('screen').then((l) => { if (stopped) void l.release(); else awake = l; }).catch(() => {}); };
+  const summary = el('button', { type: 'button', className: 'summary', ariaLabel: 'Show or hide the steps' });
+  summary.onclick = () => guide.classList.toggle('listing');
+  const message = (text: string) => { after.hidden = true; banner.replaceChildren(el('div', {}, el('span', { textContent: text }))); };
+
+  let ending = () => {};
+  open(() => {
+    stopped = true;
+    ending();
+    clearInterval(timer);
+    cancelAnimationFrame(gliding);
+    clearTimeout(trimming);
+    drawNear([], []);
+    map.off('dragstart', dragged);
+    document.removeEventListener('visibilitychange', stayAwake);
+    void awake?.release();
+    speechSynthesis.cancel();
+    drawTurns([]);
+    map.stop();
+    map.setBearing(0);
+  });
+  const out = button('close', 'End', trip.leave);
+  out.id = 'leave';
+  const rate = el('button', { type: 'button', className: 'icon rate', title: 'Speed of the simulation', textContent: '1×' });
+  rate.onclick = () => { hurry = hurry === 1 ? 4 : hurry === 4 ? 10 : 1; rate.textContent = `${hurry}×`; };
+  bar.replaceChildren(summary, ...(simulated ? [rate] : []), out);
+  bar.classList.remove('deaf');
+  ahead.replaceChildren();
+  controls.hidden = false;
+  drawControls();
+  drawOthers([], () => {});
+  message('Waiting for your position…');
+  recenter.onclick = () => look('follow');
+  onSwipe((by) => peek((peeking ?? latest?.next ?? 0) + by));
+  map.on('dragstart', dragged);
+  document.addEventListener('visibilitychange', stayAwake);
+  stayAwake();
+  // The first look comes soon, so that other ways show up early.
+  lookedAt = performance.now() - (LOOK - 3) * 1000;
+  const timer = setInterval(tick, 1000);
+  if (simulated) tick();
+  else {
+    ending = onMove((at) => moved({ lon: at.longitude, lat: at.latitude, accuracy: at.accuracy, speed: at.speed, heading: Number.isNaN(at.heading) ? null : at.heading }), (e) => message(e.message));
+  }
+}

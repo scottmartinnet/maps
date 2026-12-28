@@ -1,0 +1,35 @@
+/** Estimates of real driving time, in seconds unless noted. These do change the arrival time. */
+export const TIMING = {
+  /** Share of the speed limit actually driven on open road, by road class (see RoadClass). */
+  speedFactor: [1.0, 1.0, 0.98, 0.98, 0.82, 0.75, 0.65, 0.65, 0.65],
+  /** Average wait at a traffic light, including the times it is green. */
+  lightStraight: 16,
+  lightRight: 20,
+  lightLeft: 38,
+  /** Lights this close together, in meters, are timed as one, as at a highway interchange... */
+  linkedLights: 150,
+  /** ...so the wait at the next one is this share of the usual. */
+  linkedShare: 0.3,
+  /** A signal away from any junction, such as a pedestrian crossing. */
+  crossingSignal: 4,
+  stopSign: 14,
+  /** Slowing for a turn. */
+  turnSlowdown: 10,
+  uTurn: 30,
+  /** Waiting for a gap, per step of how busy the conflicting road is (see BUSY). */
+  gapRight: 1.5,
+  gapStraight: 3,
+  gapLeft: 5,
+};
+
+/**
+ * With live traffic: how many times longer than usual a road takes, by level (see TrafficLine).
+ * Waiting at lights is counted apart, so these are for the driving in between.
+ */
+export const SLOWER = [1, 1, 1.4, 2.2, 3.5, 1];
+
+/** How busy a road is assumed to be, by road class, from 0 (empty) to 4 (heavy). */
+export const BUSY = [4, 4, 4, 3, 2, 1, 0.5, 0.2, 0.2];
+
+/** A road at least this busy makes an unprotected left unpleasant. */
+export const BUSY_ENOUGH = 3;

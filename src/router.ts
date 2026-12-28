@@ -1,0 +1,848 @@
+import { BEARING, E6, E7, Flag, RoadClass, bearing, metersBetween, turnAngle } from './graph.ts';
+import { ARRIVES, LAYERS, type Layer, LIGHT_STEP, ROOM, type Roads, type Spot, cellColumn, cellRow, tileOfCell } from './roads.ts';
+import { type Block, type Way, blockOf, cornerOf, WAYS } from './shortcuts.ts';
+import { BUSY, BUSY_ENOUGH, TIMING } from './timing.ts';
+import type { Preferences } from './preferences.ts';
+import type { TrafficMap } from './traffic.ts';
+import { plainStreet } from './words.ts';
+
+export type Reason = keyof Preferences;
+
+/** A place on the network: a point part of the way along an edge. */
+export interface Snap { edge: number; along: number; lon: number; lat: number; meters: number; /** Direction of the edge at that point. */ bearing?: number }
+
+export interface Penalty { reason: Reason; seconds: number; lon: number; lat: number; onto: string }
+
+export interface Lane { ways: string[]; use: boolean }
+
+export interface Step {
+  kind: 'start' | 'left' | 'right' | 'slight left' | 'slight right' | 'sharp left' | 'sharp right'
+    | 'straight' | 'u-turn' | 'exit' | 'ramp' | 'merge' | 'roundabout' | 'turnaround' | 'arrive';
+  name: string; meters: number; seconds: number; lon: number; lat: number; light: boolean;
+  /** There is a stop sign before the turn. */
+  stop?: boolean;
+  /** Which exit of a roundabout to take. */
+  nth?: number;
+  /** Exit number, and where the sign says it goes. */
+  exit?: string; toward?: string;
+  /** The lanes before the turn, from the left, and whether each one is right for it. */
+  lanes?: Lane[];
+  /** Where in the route's points this step begins. */
+  at: number;
+  /** When arriving: the side of the road the place is on. */
+  side?: 'left' | 'right';
+}
+
+export interface Leg { edges: number[]; start: Snap; end: Snap }
+
+/** What a part of a route is like to drive, up to where the next part begins. */
+export interface Stretch {
+  /** Where in the route's points it begins. */
+  at: number;
+  /** The posted speed limit, or 0 if it is not known. */
+  mph: number;
+  /** How many times longer than usual it takes in traffic. */
+  slow: number;
+}
+
+export interface Halt { at: number; light: boolean }
+
+export interface Route {
+  edges: number[];
+  points: [number, number][];
+  meters: number;
+  /** Real driving time. */
+  seconds: number;
+  /** How much of that is due to traffic. */
+  delay: number;
+  /** Extra seconds from preferences, not part of the driving time. */
+  penaltySeconds: number;
+  penalties: Penalty[];
+  steps: Step[];
+  stretches: Stretch[];
+  /** The traffic lights and stop signs on the way, and where in the route's points each one is. */
+  halts: Halt[];
+  /** What each leg is made of, to work out its times again later. */
+  legs: Leg[];
+  /** Where in `points` each leg between stops ends, when there are several. */
+  legEnds?: number[];
+  /** Edges examined, to watch the speed of the search. */
+  explored: number;
+}
+
+const FASTEST_MPS = 85 * 0.44704;
+const TURN = 45;
+/** A new name of a highway is worth a step when it lasts this many meters. */
+const LASTING = 5000;
+/**
+ * Minor roads far from both ends of a trip are left out of the search: nobody crosses the state on side streets.
+ * For each road class, how far from the nearer end it still counts, in meters. Short trips are not affected.
+ */
+const REACH = [Infinity, Infinity, Infinity, 100000, 40000, 15000, 15000, 15000, 15000];
+
+/** Blocks of the map this far from both ends, where only main roads count, are crossed with shortcuts. */
+const FAR = REACH[LAYERS[1]];
+
+/** Side of the cells roads are listed by, in degrees, roughly a kilometer. */
+const CELL = 0.01;
+/** Edge number `(slot of its layer) * ROOM + place` while searching, which fits in 32 bits. This is the most slots there can be. */
+const SLOTS = 2 ** 14;
+
+export class Router {
+  readonly roads: Roads;
+  private prefs!: Preferences;
+  /** Seconds per meter, by road class and speed limit. */
+  private readonly pace: Float64Array;
+  /** Driveways, lots and private roads around the start and the destination of the current trip. Null for all there are. */
+  private zone: Set<number> | null = new Set();
+  private traffic: TrafficMap | null = null;
+  // Results of the last call to move(), kept here so the search allocates nothing.
+  private moveSeconds = 0;
+  private movePenalty = 0;
+  /** How busy the cross traffic was in the last call to conflict(), leaving out oncoming traffic. */
+  private crossed = 0;
+  private readonly why: [Reason, number][] = [];
+  /** The layers the current search works in, by slot. */
+  private readonly slots: Layer[] = [];
+
+  constructor(roads: Roads, prefs: Preferences) {
+    this.roads = roads;
+    this.prefer(prefs);
+    this.pace = Float64Array.from({ length: TIMING.speedFactor.length * 128 }, (_, i) => 1 / ((i % 128) * 0.44704 * TIMING.speedFactor[i >> 7]));
+  }
+
+  /** Driving time along an edge. Traffic only ever makes it longer, so the search stays exact. */
+  private time(l: Layer, e: number): number {
+    return this.freely(l, e) * (l.times === null ? 1 : l.times[e]) + l.midSignals[e] * TIMING.crossingSignal;
+  }
+  /** Driving time between lights on an empty road. */
+  private freely(l: Layer, e: number): number { return l.meters[e] * this.pace[l.roadClass[e] * 128 + l.mph[e]]; }
+
+  /** Changes the preferences for the routes from here on. */
+  prefer(prefs: Preferences) {
+    for (const [k, v] of Object.entries(prefs)) if (!(v >= 0)) throw new Error(`Preference ${k} must be zero or more`);
+    this.prefs = prefs;
+  }
+
+  /** Uses this traffic for the routes from here on, or none. */
+  expect(traffic: TrafficMap | null) { this.traffic = traffic; }
+  /** Works out the traffic in a layer, unless that was done already. */
+  private ready(l: Layer): Layer {
+    if (l.trafficOf !== this.traffic) {
+      l.trafficOf = this.traffic;
+      const slow = this.traffic?.on(this.roads, l);
+      l.times = slow?.times ?? null; l.closed = slow?.closed ?? null;
+    }
+    return l;
+  }
+  private edge(number: number): Spot { const s = this.roads.spot(number); this.ready(s.l); return s; }
+
+  private penalize(reason: Reason, explain: boolean) {
+    const s = this.prefs[reason];
+    this.movePenalty += s;
+    if (explain && s > 0) this.why.push([reason, s]);
+  }
+
+  /** Cost of going from edge a, in layer A, to edge b through the junction n between them. False if not allowed. */
+  private move(A: Layer, a: number, N: Layer, n: number, B: Layer, b: number, explain = false): boolean {
+    this.moveSeconds = 0;
+    this.movePenalty = 0;
+    if (explain) this.why.length = 0;
+    const flagsA = A.flags[a], flagsB = B.flags[b];
+    // The other direction of a road is in the same layer, and leaves from where this one ends.
+    const back = A.back[a] > 0 && A.index === B.index && A.tile.roads === B.tile.roads && B.firstOut[B.base[N.index] + n] + A.back[a] - 1 === b;
+    if (back && (N.exits[n] > 1 || N.beyond?.has(n))) return false; // turning around only at a dead end
+    if (flagsA & Flag.banned && this.isBanned(A, a, B.first + b)) return false;
+    if (flagsB & Flag.noThrough && !this.inZone(B, b)) return false;
+
+    const angle = turnAngle(A.bearingEnd[a] * BEARING, B.bearingStart[b] * BEARING);
+    const left = angle < -TURN, right = angle > TURN;
+    const sameRoundabout = (flagsA & flagsB & Flag.roundabout) !== 0;
+
+    if (back) {
+      this.moveSeconds += TIMING.uTurn;
+      this.penalize('uTurn', explain);
+    } else if ((left || right) && !sameRoundabout) {
+      this.moveSeconds += TIMING.turnSlowdown;
+      if (this.arms(N, n) > 2) this.penalize('turn', explain);
+    }
+
+    if (N.lit[n]) {
+      // A big junction is several nodes sharing one light. Wait only on the way in.
+      if (!(flagsA & Flag.insideLight)) {
+        const since = A.sinceLight[a] * LIGHT_STEP, linked = since > 0 && since <= TIMING.linkedLights;
+        this.moveSeconds += (left ? TIMING.lightLeft : right ? TIMING.lightRight : TIMING.lightStraight) * (linked ? TIMING.linkedShare : 1);
+      } else if (left) this.moveSeconds += TIMING.lightLeft - TIMING.lightStraight;
+    } else if (!sameRoundabout) {
+      if (flagsA & Flag.stop) this.moveSeconds += TIMING.stopSign;
+      const busy = this.conflict(A, a, N, n, angle);
+      if (busy > 0) {
+        this.moveSeconds += busy * (left ? TIMING.gapLeft : right ? TIMING.gapRight : TIMING.gapStraight);
+        if (left && this.crossed >= BUSY_ENOUGH) this.penalize('unprotectedLeft', explain);
+      }
+    }
+
+    const entering = flagsB & ~flagsA;
+    if (entering & Flag.frontage) this.penalize('frontageRoad', explain);
+    if (entering & Flag.toll) this.penalize('tollRoad', explain);
+    if (B.roadClass[b] === RoadClass.motorway && !(flagsB & Flag.link) && !(A.roadClass[a] === RoadClass.motorway && !(flagsA & Flag.link))) this.penalize('highway', explain);
+    if (entering & Flag.unpaved) this.penalize('unpaved', explain);
+    if (entering & Flag.cutThrough && !this.inZone(B, b)) this.penalize('cutThrough', explain);
+    if (B.closed?.[b] && !A.closed?.[a]) this.penalize('closedRoad', explain);
+    return true;
+  }
+  private inZone(l: Layer, e: number): boolean { return this.zone === null || this.zone.has(l.first + e); }
+  private isBanned(A: Layer, a: number, to: number): boolean {
+    for (let i = A.banFrom.indexOf(a); i >= 0 && A.banFrom[i] === a; i++) if (A.number(A.banTo[i]) === to) return true;
+    return false;
+  }
+
+  private leaving({ l, i }: Spot): number { return l.bearingStart[i] * BEARING; }
+  private arriving({ l, i }: Spot): number { return l.bearingEnd[i] * BEARING; }
+
+  /** Roads that leave a junction, also in the next state. */
+  private exits(N: Layer, n: number): number {
+    return (N.beyond?.get(n) ?? []).reduce((sum, next) => { const { l, i } = this.roads.spot(next); return sum + l.exits[i]; }, N.exits[n]);
+  }
+  /** Roads meeting at a node. Two is only a bend. */
+  private arms(N: Layer, n: number): number {
+    let arms = this.exits(N, n);
+    for (let i = N.arrivalStart[n], end = N.arrivalStart[n + 1]; i < end; i++) if (N.arrivalKind[i] & ARRIVES.oneWay) arms++;
+    return arms;
+  }
+
+  /** How busy the traffic is that this move has to give way to, with no light. */
+  private conflict(A: Layer, a: number, N: Layer, n: number, angle: number): number {
+    const left = angle < -TURN, right = angle > TURN, mine = A.roadClass[a], came = A.bearingEnd[a] * BEARING;
+    const mustYield = (A.flags[a] & (Flag.stop | Flag.yield)) !== 0;
+    let worst = 0;
+    this.crossed = 0;
+    for (let i = N.arrivalStart[n], end = N.arrivalStart[n + 1]; i < end; i++) {
+      const kind = N.arrivalKind[i], theirs = kind & 15;
+      if (kind & ARRIVES.stop) continue;
+      // Where it comes from, relative to straight ahead: 0 is head-on, positive from the right.
+      const side = turnAngle(came + 180, N.arrivalBearing[i] * BEARING);
+      const headOn = Math.abs(side) <= TURN;
+      let gives: boolean;
+      if (headOn) gives = left;
+      else if (Math.abs(side) > 135) gives = false; // running alongside, or this very road
+      else {
+        const iYield = mustYield || theirs < mine;
+        gives = iYield && (side < 0 || !right);
+      }
+      if (!gives) continue;
+      const busy = BUSY[theirs];
+      worst = Math.max(worst, busy);
+      if (!headOn) this.crossed = Math.max(this.crossed, busy);
+    }
+    return worst;
+  }
+
+  /** Finds the service and private roads connected to the given edges without using a public road. */
+  private zoneAround(ends: number[]): Set<number> {
+    const zone = new Set<number>(), stack: Spot[] = [], { roads } = this;
+    const add = (l: Layer, i: number) => {
+      if (!(l.flags[i] & (Flag.noThrough | Flag.cutThrough)) || zone.has(l.first + i)) return;
+      zone.add(l.first + i);
+      stack.push({ l, i });
+    };
+    for (const e of ends) { const { l, i } = roads.spot(e); add(l, i); }
+    while (stack.length > 0) {
+      const e = stack.pop()!;
+      for (const n of [roads.start(e), roads.end(e)]) {
+        for (let k = n.l.index; k < LAYERS.length; k++) {
+          const l = n.l.tile.layer(k);
+          if (!l) continue;
+          const at = l.base[n.l.index] + n.i;
+          for (let i = l.firstOut[at]; i < l.firstOut[at + 1]; i++) {
+            add(l, i);
+            // And the ones that arrive from the other end.
+            if (l.back[i] > 0) { const r = roads.reverse({ l, i })!; add(r.l, r.i); }
+          }
+          for (let i = l.strayAt.indexOf(at); i >= 0; i = l.strayAt.indexOf(at, i + 1)) { const s = l.stray[i]; add(l.layerOf(s), s % ROOM); }
+        }
+      }
+    }
+    return zone;
+  }
+
+  /** Best route between two places, or null if there is none. `heading` is the edge to set off along, if already under way. */
+  route(start: Snap, end: Snap, heading?: number): Route | null {
+    this.zone = this.zoneAround([start.edge, end.edge]);
+    if (heading !== undefined) {
+      const onward = this.search(start, end, undefined, false, heading);
+      if (onward) return onward;
+    }
+    const route = this.search(start, end);
+    if (route) return route;
+    // Some places can only be reached through a road marked private: better that than no route.
+    this.zone = null;
+    return this.search(start, end) ?? this.search(start, end, undefined, true);
+  }
+
+  /** A sensible route that mostly differs from the ones given, or null. */
+  alternative(start: Snap, end: Snap, others: Route[], heading?: number): Route | null {
+    const used = new Set(others.flatMap((r) => r.edges));
+    this.zone = this.zoneAround([start.edge, end.edge]);
+    const route = this.search(start, end, used, false, heading);
+    if (!route) return null;
+    const total = (r: Route) => r.seconds + r.penaltySeconds;
+    if (total(route) > 1.4 * Math.min(...others.map((r) => total(r)))) return null;
+    const lengths = route.edges.map((e) => { const { l, i } = this.roads.spot(e); return l.meters[i]; });
+    for (const other of others) {
+      const theirs = new Set(other.edges);
+      const shared = route.edges.reduce((sum, e, k) => sum + (theirs.has(e) ? lengths[k] : 0), 0);
+      if (shared > 0.65 * route.meters) return null;
+    }
+    return route;
+  }
+
+  /** `used` are roads to discourage, for finding an alternative. */
+  private search(start: Snap, end: Snap, used?: Set<number>, everywhere = false, heading?: number): Route | null {
+    const { roads, slots } = this, heap = new Heap();
+    const marks = new Map<Layer, number[]>();
+    for (const e of used ?? []) { const { l, i } = roads.spot(e), list = marks.get(l); if (list) list.push(i); else marks.set(l, [i]); }
+    /** Prepares a layer for this search, the first time the search gets to it. */
+    const enter = (l: Layer) => {
+      if (l.slot >= 0) return;
+      if (slots.length === SLOTS) throw new Error('This trip is too long');
+      this.ready(l);
+      l.slot = slots.push(l) - 1;
+      l.cost = new Float64Array(l.roads).fill(Infinity);
+      l.prev = new Int32Array(l.roads).fill(-1);
+      l.done = new Uint8Array(l.roads);
+      l.marked = null;
+      const mine = marks.get(l);
+      if (mine) { l.marked = new Uint8Array(l.roads); for (const i of mine) l.marked[i] = 1; }
+      l.ahead = new Float32Array(l.junctions).fill(-1);
+      l.minor = new Uint8Array(l.junctions);
+    };
+    const remaining = (N: Layer, node: number): number => {
+      if (N.slot < 0) enter(N);
+      if (N.ahead[node] < 0) {
+        const lon = N.nodeLon[node] / E7, lat = N.nodeLat[node] / E7, left = metersBetween(lon, lat, end.lon, end.lat);
+        const nearer = everywhere ? 0 : Math.min(left, metersBetween(lon, lat, start.lon, start.lat));
+        let c = REACH.length - 1;
+        while (REACH[c] < nearer) c--;
+        N.minor[node] = c;
+        // Rounded down a little, so that it is never more than the true time.
+        N.ahead[node] = (left / FASTEST_MPS) * 0.99999;
+      }
+      return N.ahead[node];
+    };
+    // Far away, shortcuts across whole blocks take the place of roads. The search numbers their ways in from -2 downwards.
+    const blocks: Block[] = [], nearness = new Map<number, boolean>(), wasUsed = (n: number, junction: number) => used !== undefined && junction === 0 && used.has(n);
+    const isFar = (block: number): boolean => {
+      let far = nearness.get(block);
+      if (far === undefined) {
+        const [west, south] = cornerOf(block);
+        far = !everywhere && [start, end].every((p) => metersBetween(p.lon, p.lat, Math.max(west, Math.min(west + 1, p.lon)), Math.max(south, Math.min(south + 1, p.lat))) > FAR);
+        nearness.set(block, far);
+      }
+      return far;
+    };
+    const comeIn = (b: Block | null | undefined, number: number, junction: boolean, cost: number, from: number) => {
+      const i = b?.placeOf(number, junction);
+      if (!b || i === undefined) return;
+      if (b.slot < 0) { b.slot = blocks.push(b) - 1; b.cost = new Float64Array(b.ins.length).fill(Infinity); b.prev = new Int32Array(b.ins.length).fill(-1); b.done = new Uint8Array(b.ins.length); }
+      if (cost >= b.cost[i]) return;
+      b.cost[i] = cost; b.prev[i] = from;
+      heap.push(-2 - (b.slot * WAYS + i), cost + (metersBetween(b.inLon[i] / E7, b.inLat[i] / E7, end.lon, end.lat) / FASTEST_MPS) * 0.99999);
+    };
+    const crossBlock = (code: number) => {
+      const b = blocks[Math.floor((-2 - code) / WAYS)], i = (-2 - code) % WAYS;
+      if (b.done[i]) return;
+      b.done[i] = 1;
+      const costs = b.costsFor(this.prefs), n = b.outs.length, came = b.cost[i], again = wasUsed(b.ins[i], b.inJunction[i]) ? 1.3 : 1;
+      for (let k = 0; k < n; k++) {
+        const out = b.outs[k], cost = came + costs[i * n + k] * again * (wasUsed(out, b.outJunction[k]) ? 1.3 : 1);
+        if (cost === Infinity) continue;
+        if (b.outJunction[k]) for (const next of b.file.beyond.get(out - (out % ROOM))?.get(out % ROOM) ?? []) comeIn(roads.fileOf(next).shortcuts?.block(b.block), next, true, cost, code);
+        else if (isFar(b.outTo[k])) comeIn(b.file.shortcuts!.block(b.outTo[k]), out, false, cost, code);
+        else {
+          const { l, i: e } = roads.spot(out);
+          enter(l);
+          if (cost >= l.cost[e]) continue;
+          l.cost[e] = cost; l.prev[e] = code;
+          heap.push(l.slot * ROOM + e, cost + remaining(l.layerOf(l.to[e]), l.to[e] % ROOM));
+        }
+      }
+    };
+    const drive = (l: Layer, e: number) => this.time(l, e) * (l.marked !== null && l.marked[e] ? 1.6 : 1);
+
+    // The same spot seen from both directions of a two-way road.
+    const sides = (s: Snap): { l: Layer; i: number; along: number }[] => {
+      const spot = roads.spot(s.edge), back = roads.reverse(spot);
+      return [{ ...spot, along: s.along }, ...(back ? [{ ...back, along: 1 - s.along }] : [])];
+    };
+    const goals = sides(end), [goal1, goal2 = goal1] = goals;
+    let best = Infinity, bestFrom = -1, bestGoal = -1;
+
+    for (const { l, i, along } of sides(start)) {
+      if (heading !== undefined && l.first + i !== heading) continue;
+      enter(l);
+      l.cost[i] = (1 - along) * this.time(l, i);
+      heap.push(l.slot * ROOM + i, l.cost[i] + remaining(l.layerOf(l.to[i]), l.to[i] % ROOM));
+      const goal = goals.find((g) => g.l === l && g.i === i);
+      if (goal && goal.along >= along && (goal.along - along) * this.time(l, i) < best) {
+        best = (goal.along - along) * this.time(l, i); bestFrom = -1; bestGoal = l.slot * ROOM + i;
+      }
+    }
+
+    let explored = 0;
+    while (heap.size > 0) {
+      const estimate = heap.topKey(), from = heap.pop();
+      if (estimate >= best) break;
+      if (from < 0) { explored++; crossBlock(from); continue; }
+      const A = slots[Math.floor(from / ROOM)], a = from % ROOM;
+      if (A.done[a]) continue;
+      A.done[a] = 1;
+      explored++;
+      const came = A.cost[a], file = A.tile.roads;
+      const goOn = (N: Layer, node: number) => {
+        const minor = N.minor[node];
+        for (let k = N.index; k < LAYERS.length && LAYERS[k] <= minor; k++) {
+          const B = N.tile.layer(k);
+          if (B === null) continue;
+          enter(B);
+          const at = B.base[N.index] + node;
+          for (let b = B.firstOut[at], last = B.firstOut[at + 1]; b < last; b++) {
+            const goal = goal1.i === b && goal1.l === B ? goal1 : goal2.i === b && goal2.l === B ? goal2 : null;
+            if (goal === null && (B.done[b] || B.roadClass[b] > minor)) continue;
+            if (!this.move(A, a, N, node, B, b)) continue;
+            if (B.flags[b] & Flag.endsChain && this.inBannedChain(from, B, b)) continue;
+            const base = came + this.moveSeconds + this.movePenalty, time = drive(B, b);
+            if (goal !== null && base + goal.along * time < best) {
+              best = base + goal.along * time; bestFrom = from; bestGoal = B.slot * ROOM + b;
+            }
+            const total = base + time;
+            if (total < B.cost[b]) {
+              B.cost[b] = total;
+              B.prev[b] = from;
+              const to = B.to[b];
+              heap.push(B.slot * ROOM + b, total + remaining(B.layerOf(to), to % ROOM));
+            }
+          }
+        }
+      };
+      const N = A.layerOf(A.to[a]), node = A.to[a] % ROOM, block = blockOf(N.tile.key);
+      if (file.shortcuts !== null && isFar(block)) { comeIn(file.shortcuts.block(block), A.first + a, false, came, from); continue; }
+      goOn(N, node);
+      for (const next of N.beyond?.get(node) ?? []) { const n = roads.spot(next); remaining(n.l, n.i); goOn(n.l, n.i); }
+    }
+    // The way back from the destination, with the ways into blocks where shortcuts were taken.
+    const path: ({ road: number } | { block: Block; way: number })[] = bestGoal < 0 ? [] : [{ road: bestGoal }];
+    for (let e = bestFrom; e !== -1;) {
+      if (e >= 0) { path.push({ road: e }); e = slots[Math.floor(e / ROOM)].prev[e % ROOM]; continue; }
+      const block = blocks[Math.floor((-2 - e) / WAYS)], way = (-2 - e) % WAYS;
+      path.push({ block, way });
+      e = block.prev[way];
+    }
+    const items = path.reverse().map((p) => ('road' in p ? { ...p, road: slots[Math.floor(p.road / ROOM)].first + (p.road % ROOM) } : p));
+    this.letGo();
+    for (const b of blocks) { b.slot = -1; b.cost = b.prev = b.done = new Uint8Array(0) as never; }
+    if (items.length === 0) return null;
+    const edges: number[] = [];
+    items.forEach((p, k) => {
+      const before = items[k - 1];
+      if ('road' in p) { if (!before || 'road' in before) edges.push(p.road); return; }
+      const next = items[k + 1];
+      if ('road' in next) edges.push(...this.across(p.block, p.way, next.road, false));
+      else {
+        const number = next.block.ins[next.way], junction = next.block.inJunction[next.way] > 0;
+        edges.push(...this.across(p.block, p.way, junction ? [...p.block.outs].find((o, i) => p.block.outJunction[i] && roads.fileOf(number).beyond.get(number - (number % ROOM))!.get(number % ROOM)!.includes(o))! : number, junction));
+      }
+      // Far more roads than the route has are read for this, so let them go along the way.
+      if (k % 8 === 7) roads.trim();
+    });
+    return this.describe(edges, start, end, explored);
+  }
+  /** Lets go of the working space of a search. */
+  private letGo() {
+    const nothing = [new Float64Array(0), new Int32Array(0), new Uint8Array(0), new Float32Array(0)] as const;
+    for (const l of this.slots) { l.slot = -1; [l.cost, l.prev, l.done, l.ahead] = nothing; l.minor = l.done; l.marked = null; }
+    this.slots.length = 0;
+  }
+
+  /** The roads a shortcut stands for, without the one it begins on. */
+  private across(b: Block, way: number, out: number, junction: boolean): number[] {
+    const from: Way = { number: b.ins[way], junction: b.inJunction[way] > 0, lon: 0, lat: 0, to: 0 };
+    return this.cross(b.block, from, [{ number: out, junction, lon: 0, lat: 0, to: 0 }], true).edges;
+  }
+  /** The cost of getting from a way into a block to each way out, on main roads inside the block. With `edges`, the roads to the first of them. */
+  cross(block: number, from: Way, outs: Way[], wantEdges = false): { costs: Float32Array; edges: number[] } {
+    const { roads, slots } = this, heap = new Heap(), costs = new Float32Array(outs.length).fill(Infinity), edges: number[] = [];
+    const ends: [Map<number, number>, Map<number, number>] = [new Map(), new Map()];
+    outs.forEach((o, k) => ends[o.junction ? 1 : 0].set(o.number, k));
+    let missing = outs.length;
+    const enter = (l: Layer) => {
+      if (l.slot >= 0) return;
+      this.ready(l);
+      l.slot = slots.push(l) - 1;
+      l.cost = new Float64Array(l.roads).fill(Infinity); l.prev = new Int32Array(l.roads).fill(-1); l.done = new Uint8Array(l.roads);
+    };
+    const put = (l: Layer, i: number, cost: number, prev: number) => {
+      enter(l);
+      if (cost >= l.cost[i]) return;
+      l.cost[i] = cost; l.prev[i] = prev;
+      heap.push(l.slot * ROOM + i, cost);
+    };
+    const first = roads.spot(from.number);
+    if (from.junction) for (let b = first.l.firstOut[first.i]; b < first.l.firstOut[first.i + 1]; b++) { if (!(first.l.flags[b] & Flag.noThrough)) put(first.l, b, this.time(first.l, b), -1); }
+    else put(first.l, first.i, 0, -1);
+    /** Whether that was the last thing to find. */
+    const found = (k: number | undefined, cost: number, e: number): boolean => {
+      if (k === undefined || costs[k] < Infinity) return false;
+      costs[k] = cost;
+      if (wantEdges) for (let x = e; x >= 0; x = slots[Math.floor(x / ROOM)].prev[x % ROOM]) edges.push(slots[Math.floor(x / ROOM)].first + (x % ROOM));
+      return --missing === 0;
+    };
+    while (heap.size > 0) {
+      const from = heap.pop(), A = slots[Math.floor(from / ROOM)], a = from % ROOM;
+      if (A.done[a]) continue;
+      A.done[a] = 1;
+      const N = A.layerOf(A.to[a]), node = A.to[a] % ROOM, cost = A.cost[a];
+      if (A.prev[a] >= 0 || !(A === first.l && a === first.i)) { if (found(ends[0].get(A.first + a), cost, from)) break; }
+      if (blockOf(N.tile.key) !== block) continue;
+      if (found(ends[1].get(N.first + node), cost, from)) break;
+      const B = N.tile.layer(0)!;
+      enter(B);
+      for (let b = B.firstOut[node], last = B.firstOut[node + 1]; b < last; b++) {
+        if (B.done[b] || !this.move(A, a, N, node, B, b) || (B.flags[b] & Flag.endsChain && this.inBannedChain(from, B, b))) continue;
+        put(B, b, cost + this.moveSeconds + this.movePenalty + this.time(B, b), from);
+      }
+    }
+    this.letGo();
+    edges.reverse();
+    return { costs, edges: from.junction ? edges : edges.slice(1) };
+  }
+  /** For working out shortcuts: nothing but public roads. */
+  leaveZone() { this.zone = new Set(); }
+
+  /** What this router's preferences add up to along any given edges, such as another router's route. */
+  price(edges: number[]): Penalty[] {
+    const list: Penalty[] = [], path = edges.map((e) => this.edge(e));
+    this.zone = this.zoneAround([edges[0], edges[edges.length - 1]]);
+    for (let i = 1; i < path.length; i++) {
+      const n = this.between(path[i - 1], path[i], true);
+      for (const [reason, seconds] of this.why) list.push({ reason, seconds, lon: this.roads.lon(n), lat: this.roads.lat(n), onto: this.nameOf(path[i]) });
+    }
+    return list;
+  }
+  /** Works out the move from one edge to the next, and gives the junction between them. */
+  private between(a: Spot, b: Spot, explain = false): Spot {
+    let n = this.roads.end(a);
+    // At a state line, the junction as the next file has it.
+    if (a.l.tile.roads !== b.l.tile.roads) n = this.roads.start(b);
+    this.move(a.l, a.i, n.l, n.i, b.l, b.i, explain);
+    return n;
+  }
+
+  /** Whether going on to edge b would complete a banned sequence. `from` is the edge before, as the search numbers it. */
+  private inBannedChain(from: number, B: Layer, b: number): boolean {
+    const { slots } = this, { chains } = B;
+    for (let c = 0; c < chains.length; c += chains[c] + 1) {
+      if (B.number(chains[c + chains[c]]) !== B.first + b) continue;
+      let e = from, i = c + chains[c] - 1;
+      while (i > c && e >= 0 && slots[Math.floor(e / ROOM)].first + (e % ROOM) === B.number(chains[i])) { e = slots[Math.floor(e / ROOM)].prev[e % ROOM]; i--; }
+      if (i === c) return true;
+    }
+    return false;
+  }
+
+  /** Adds up a finished route and works out its steps and the reasons behind its cost. */
+  describe(edges: number[], start: Snap, end: Snap, explored: number): Route {
+    const { roads } = this, path = edges.map((e) => this.edge(e));
+    const at = (s: Snap, e: number) => (e === s.edge ? s.along : 1 - s.along);
+    const points: [number, number][] = [[start.lon, start.lat]];
+    const penalties = this.price(edges);
+    const penaltySeconds = penalties.reduce((t, p) => t + p.seconds, 0);
+    const steps: Step[] = [], stretches: Stretch[] = [], halts: Halt[] = [];
+    let meters = 0, seconds = 0, delay = 0;
+
+    let turnaroundEnds = -1, viaLink = false, slipping = false;
+    /** A highway that goes on under another name, which counts once it has kept that for a while. */
+    let renamed: Step | null = null;
+    path.forEach((e, i) => {
+      const { l, i: k } = e, before = path[i - 1];
+      const lo = i === 0 ? at(start, edges[i]) : 0, hi = i === edges.length - 1 ? at(end, edges[i]) : 1;
+      const share = hi - lo;
+      const node = i > 0 ? this.between(before, e) : null, waited = node ? this.moveSeconds : 0;
+      if (node) {
+        const from = before.l.flags[before.i], lit = node.l.lit[node.i] > 0, ring = (from & Flag.roundabout) !== 0;
+        if (lit ? !(from & Flag.insideLight) : from & Flag.stop) halts.push({ at: points.length, light: lit });
+        // Each way off a roundabout that is passed, and then the one taken.
+        const round = steps[steps.length - 1];
+        if (ring && round.kind === 'roundabout' && (!(l.flags[k] & Flag.roundabout) || this.exits(node.l, node.i) > 1)) round.nth = (round.nth ?? 0) + 1;
+      }
+      const slip = i === 0 ? null : this.slipLane(path, i);
+      let kind = i === 0 ? 'start' : slip ?? this.instruction(before, e);
+      if (slip) slipping = true;
+      else if (slipping && !isLink(e)) { slipping = false; if (kind?.startsWith('slight')) kind = null; }
+      const back = i > 0 ? this.turnaround(path, i) : -1;
+      if (back >= 0) { kind = 'turnaround'; turnaroundEnds = back; }
+      else if (i <= turnaroundEnds) kind = null;
+      if (kind) {
+        steps.push({
+          kind, ...this.names(e), ...(i > 0 ? this.signs(before, e, kind) : {}), at: points.length, meters: 0, seconds: 0, light: node !== null && node.l.lit[node.i] > 0,
+          ...(node && !node.l.lit[node.i] && before.l.flags[before.i] & Flag.stop ? { stop: true } : {}),
+          lon: node ? roads.lon(node) : start.lon, lat: node ? roads.lat(node) : start.lat,
+        });
+      }
+      const step = steps[steps.length - 1];
+      // Turning onto a connector: use the name of the road it leads to.
+      const link = isLink(e), { name } = this.names(e, step.name);
+      if (kind) { viaLink = link; renamed = null; }
+      if (name && (!step.name || (viaLink && !link))) { step.name = name; viaLink = link; }
+      const mph = l.flags[k] & Flag.guessedSpeed ? 0 : l.mph[k], slow = l.times?.[k] ?? 1, latest = stretches.at(-1);
+      if (latest?.mph !== mph || latest.slow !== slow) stretches.push({ at: i === 0 ? 0 : points.length, mph, slow });
+      const m = l.meters[k] * share, s = this.time(l, k) * share;
+      step.meters += m;
+      step.seconds += s + waited;
+      if (name !== renamed?.name) {
+        renamed = node && !link && name && step.name && classOf(e) <= RoadClass.trunk && plainStreet(name) !== plainStreet(step.name)
+          ? { kind: 'straight', name, at: points.length, meters: 0, seconds: 0, light: false, lon: roads.lon(node), lat: roads.lat(node) } : null;
+      }
+      if (renamed) {
+        renamed.meters += m;
+        renamed.seconds += s + waited;
+        if (renamed.meters > LASTING) {
+          step.meters -= renamed.meters;
+          step.seconds -= renamed.seconds;
+          steps.push(renamed);
+          renamed = null;
+        }
+      }
+      meters += m;
+      delay += this.freely(l, k) * (slow - 1) * share;
+      seconds += s + waited;
+      points.push(...slice(roads.points(e), lo, hi));
+    });
+    points.push([end.lon, end.lat]);
+    // A road that changes its name in the middle of a curve is a turn to the driver.
+    for (const s of steps) {
+      if (s.kind !== 'straight') continue;
+      const bend = bendAt(points, s.at);
+      if (Math.abs(bend) > 30) s.kind = bend < 0 ? 'slight left' : 'slight right';
+    }
+    steps.push({ kind: 'arrive', name: '', at: points.length - 1, meters: 0, seconds: 0, light: false, lon: end.lon, lat: end.lat });
+    return { edges, points, meters, seconds, delay, penaltySeconds, penalties, steps, stretches, halts, legs: [{ edges, start, end }], explored };
+  }
+
+  /** What the signs say about going from a to b. */
+  private signs(a: Spot, b: Spot, kind: Step['kind']): Pick<Step, 'exit' | 'toward' | 'lanes'> {
+    const there = this.roads.note(b), here = this.roads.note(a)?.lanes;
+    const leaves = kind === 'exit' || kind === 'ramp';
+    const signs = { exit: kind === 'exit' ? there?.exit : undefined, toward: leaves ? there?.toward : undefined };
+    if (!here || here.length < 2) return signs;
+    const angle = turnAngle(this.arriving(a), this.leaving(b)), way = laneWays(kind, angle);
+    const lanes = here.map((l) => ({ ways: l.split(';').map((w) => (w === '' || w === 'none' ? 'through' : w)), use: false }));
+    for (const l of lanes) l.use = l.ways.some((w) => way.includes(w));
+    return lanes.some((l) => l.use) && lanes.some((l) => !l.use) ? { ...signs, lanes } : signs;
+  }
+
+  /** What a road is called. Highways go by number: I-35 is officially "Purple Heart Trail". */
+  label(e: number): string { return this.nameOf(this.roads.spot(e)); }
+  isNamed(e: number): boolean { return this.roads.label(this.roads.spot(e)).some(Boolean); }
+  private nameOf(e: Spot): string { return this.names(e).name || 'an unnamed road'; }
+  /** `followed` is the name it went by so far, which stays where several highways share a road. */
+  private names(e: Spot, followed = '') {
+    const [name, all] = this.roads.label(e), refs = all.split(';'), ref = followed && refs.includes(followed) ? followed : refs[0];
+    return { name: e.l.roadClass[e.i] === RoadClass.motorway ? ref || name : name || ref };
+  }
+
+  /** The turn made by a short connector between two ordinary roads, taken as a whole: it bends only after it has begun. */
+  private slipLane(path: Spot[], i: number): Step['kind'] | null {
+    const before = path[i - 1];
+    if (!isLink(path[i]) || isLink(before) || classOf(before) <= RoadClass.trunk) return null;
+    const { end, meters } = connector(path, i);
+    if (end === path.length || meters > 250 || classOf(path[end]) === RoadClass.motorway || plainStreet(this.nameOf(before)) === plainStreet(this.nameOf(path[end]))) return null;
+    const angle = turnAngle(this.arriving(before), this.leaving(path[end])), size = Math.abs(angle);
+    return size > 135 ? null : size > TURN ? (angle < 0 ? 'left' : 'right') : angle < 0 ? 'slight left' : 'slight right';
+  }
+
+  /** If a connector starting at path[i] leads back the way we came, where it ends. Otherwise -1. */
+  private turnaround(path: Spot[], i: number): number {
+    if (!isLink(path[i]) || isLink(path[i - 1])) return -1;
+    const { end, meters } = connector(path, i);
+    if (end === path.length || meters > 400) return -1;
+    return Math.abs(turnAngle(this.arriving(path[i - 1]), this.leaving(path[end]))) > 135 ? end : -1;
+  }
+
+  /** What to tell the driver when going from a to b, or null for nothing. */
+  private instruction(a: Spot, b: Spot): Step['kind'] | null {
+    const node = this.roads.end(a), back = a.l.back[a.i] > 0, motorwayB = classOf(b) === RoadClass.motorway;
+    const angle = turnAngle(this.arriving(a), this.leaving(b)), size = Math.abs(angle);
+    const linkA = isLink(a), linkB = isLink(b), wasFast = classOf(a) <= RoadClass.trunk && !linkA;
+    const other = this.roads.reverse(a);
+    if (other && other.l === b.l && other.i === b.i) return 'u-turn';
+    if (b.l.flags[b.i] & Flag.roundabout) return a.l.flags[a.i] & Flag.roundabout ? null : 'roundabout';
+    if (a.l.flags[a.i] & Flag.roundabout) return null;
+    // With one way to go, only a real turn onto another road needs saying.
+    if (this.exits(node.l, node.i) - (back ? 1 : 0) < 2 && (size <= TURN || this.arms(node.l, node.i) < 3)) return linkA && !linkB && motorwayB ? 'merge' : null;
+    if (wasFast && linkB) return 'exit';
+    if (linkB && !linkA && motorwayB && size <= TURN) return 'ramp';
+    if (linkA && !linkB && motorwayB) return 'merge';
+    const renamed = plainStreet(this.nameOf(a)) !== plainStreet(this.nameOf(b));
+    if (size > 170) return 'u-turn';
+    if (size > 125) return angle < 0 ? 'sharp left' : 'sharp right';
+    if (size > TURN) return angle < 0 ? 'left' : 'right';
+    if (size > 20 && (renamed || linkA || linkB)) return angle < 0 ? 'slight left' : 'slight right';
+    if (renamed && !linkA && !linkB && (wasFast ? classOf(b) > RoadClass.trunk : this.roads.label(a)[0] !== '') && this.roads.label(b)[0]) return 'straight';
+    return null;
+  }
+
+  /**
+   * The nearest place on a road to a point, optionally preferring a road by name. `heading` is the direction of travel, if moving.
+   * `front`: rather not the road behind a building. Null if there is none within about 10 km.
+   */
+  snap(lon: number, lat: number, street?: string, heading?: number, front = false): Snap | null {
+    const { roads } = this, x = cellColumn(lon), y = cellRow(lat);
+    const wanted = street ? plainStreet(street) : '';
+    // The closest of all, and when after the front, those not at the rear: small lanes and streets.
+    const none = { score: Infinity, s: null as Snap | null }, near = { all: none, lane: none, street: none };
+    let rear = false;
+    const look = (cx: number, cy: number) => {
+      const c = (cy % 10) * 10 + (cx % 10);
+      for (const tile of roads.tilesAt(tileOfCell(cx, cy))) for (let k = 0; k < LAYERS.length; k++) {
+        const l = tile.layer(k);
+        if (!l) continue;
+        const { cellStart, cellRoads } = l.cold;
+        for (let i = cellStart[c]; i < cellStart[c + 1]; i++) {
+          const e = { l: l.layerOf(cellRoads[i]), i: cellRoads[i] % ROOM }, s = this.nearestOn(e, lon, lat);
+          const named = wanted !== '' && s.meters < 200 && plainStreet(roads.label(e)[0]) === wanted;
+          // Not the opposite side of a divided road, nor a street being crossed.
+          const wrong = heading === undefined ? 0 : this.astray(s, heading) > TURN ? 40 : 0;
+          const score = named ? s.meters - 1000 : s.meters + wrong, found = { score, s }, behind = (e.l.flags[e.i] & Flag.rear) !== 0;
+          if (score < near.all.score) { near.all = found; rear = behind; }
+          if (behind) continue;
+          const kind = e.l.roadClass[e.i] === RoadClass.service ? 'lane' : 'street';
+          if (score < near[kind].score) near[kind] = found;
+        }
+      }
+    };
+    // Rings of cells outwards. After ring r, everything within r cells has been seen.
+    const width = CELL * 111320 * Math.cos((lat * Math.PI) / 180);
+    for (let r = 0; r <= 11; r++) {
+      for (let d = -r; d <= r; d++) {
+        look(x + d, y - r);
+        if (r > 0) look(x + d, y + r);
+        if (Math.abs(d) < r) { look(x - r, y + d); look(x + r, y + d); }
+      }
+      if (r > 0 && near.all.score + (front && rear ? FRONT.lane : 0) <= r * width) break;
+    }
+    for (const kind of ['lane', 'street'] as const) if (front && rear && near[kind].score < near.all.score + FRONT[kind]) return near[kind].s;
+    return near.all.s;
+  }
+
+  /** How far, in degrees, a direction of travel is from that of the road, whichever way it can be driven. */
+  private astray(s: Snap, heading: number): number {
+    const size = Math.abs(turnAngle(heading, s.bearing!));
+    return this.isTwoWay(s.edge) ? Math.min(size, 180 - size) : size;
+  }
+  /** The edge being driven along at a spot, given the direction of travel. */
+  facing(s: Snap, heading: number): number | undefined {
+    if (Math.abs(turnAngle(heading, s.bearing!)) <= 90) return s.edge;
+    const back = this.roads.reverse(this.roads.spot(s.edge));
+    return back ? back.l.first + back.i : undefined;
+  }
+  private isTwoWay(e: number): boolean { const { l, i } = this.roads.spot(e); return l.back[i] > 0; }
+
+  /** The point of an edge closest to a spot. */
+  private nearestOn(road: Spot, lon: number, lat: number): Snap {
+    const edge = road.l.first + road.i, node = this.roads.start(road), { geomStart, geomCount, geomLon, geomLat } = road.l.cold;
+    // Meters per unit of the stored shape.
+    const kx = (Math.cos((lat * Math.PI) / 180) * 111320) / E6, ky = 110540 / E6;
+    // Distance from the spot to each point in turn.
+    let ax = (Math.round(node.l.nodeLon[node.i] / 10) - lon * E6) * kx, ay = (Math.round(node.l.nodeLat[node.i] / 10) - lat * E6) * ky;
+    let walked = 0, hit = 0, meters = Infinity, hx = 0, hy = 0, bearing = this.leaving(road);
+    for (let i = geomStart[road.i], end = i + geomCount[road.i]; i < end; i++) {
+      const dx = geomLon[i] * kx, dy = geomLat[i] * ky;
+      const len = Math.hypot(dx, dy);
+      const t = len > 0 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / (len * len))) : 0;
+      const x = ax + t * dx, y = ay + t * dy, d = Math.hypot(x, y);
+      if (d < meters) { meters = d; hit = walked + t * len; hx = x; hy = y; if (len > 0) bearing = ((Math.atan2(dx, dy) * 180) / Math.PI + 360) % 360; }
+      walked += len;
+      ax += dx; ay += dy;
+    }
+    return { edge, along: walked > 0 ? hit / walked : 0, lon: lon + hx / kx / E6, lat: lat + hy / ky / E6, meters, bearing };
+  }
+}
+
+/** How much further away, in meters, the front of a place may be than its rear: a lane by the parking lot, or a street. */
+const FRONT = { lane: 25, street: 10 };
+/** How much a route turns around one of its points, from 35 m before it to 35 m after. */
+function bendAt(points: [number, number][], at: number): number {
+  const away = (step: 1 | -1) => {
+    let i = at, meters = 0;
+    for (; points[i + step] && meters < 35; i += step) meters += metersBetween(...points[i], ...points[i + step]);
+    return i;
+  };
+  const a = away(-1), b = away(1);
+  if (a === at || b === at) return 0;
+  return turnAngle(bearing(...points[a], ...points[Math.min(a + 1, at)]), bearing(...points[Math.max(b - 1, at)], ...points[b]));
+}
+const isLink = ({ l, i }: Spot) => (l.flags[i] & Flag.link) !== 0;
+const classOf = ({ l, i }: Spot) => l.roadClass[i];
+/** Where the connector that starts at path[i] ends, and how long it is. */
+function connector(path: Spot[], i: number): { end: number; meters: number } {
+  let end = i, meters = 0;
+  for (; end < path.length && isLink(path[end]); end++) meters += path[end].l.meters[path[end].i];
+  return { end, meters };
+}
+
+/** The lane markings that suit a turn. */
+function laneWays(kind: Step['kind'], angle: number): string[] {
+  if (kind === 'u-turn') return ['reverse', 'left'];
+  if (kind === 'exit' || kind === 'ramp' || kind.startsWith('slight')) return angle < 0 ? ['slight_left', 'left'] : ['slight_right', 'right'];
+  if (kind.endsWith('left')) return ['left', 'sharp_left'];
+  if (kind.endsWith('right')) return ['right', 'sharp_right'];
+  return ['through'];
+}
+
+/** The part of a line between two fractions of its length. */
+function slice(pts: [number, number][], lo: number, hi: number): [number, number][] {
+  if (lo <= 0 && hi >= 1) return pts;
+  const len = pts.slice(1).map((p, i) => metersBetween(pts[i][0], pts[i][1], p[0], p[1]));
+  const total = len.reduce((x, y) => x + y, 0);
+  let walked = 0;
+  return pts.filter((_, i) => {
+    if (i > 0) walked += len[i - 1];
+    return walked >= lo * total && walked <= hi * total;
+  });
+}
+
+/** Binary heap of edge numbers, smallest key first. */
+class Heap {
+  private keys: number[] = [];
+  private items: number[] = [];
+  get size() { return this.items.length; }
+  topKey() { return this.keys[0]; }
+  push(item: number, key: number) {
+    const { keys, items } = this;
+    let i = items.length;
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (keys[p] <= key) break;
+      keys[i] = keys[p]; items[i] = items[p]; i = p;
+    }
+    keys[i] = key; items[i] = item;
+  }
+  pop(): number {
+    const { keys, items } = this;
+    const top = items[0], key = keys.pop()!, item = items.pop()!;
+    const n = items.length;
+    if (n > 0) {
+      let i = 0;
+      for (;;) {
+        let c = 2 * i + 1;
+        if (c >= n) break;
+        if (c + 1 < n && keys[c + 1] < keys[c]) c++;
+        if (keys[c] >= key) break;
+        keys[i] = keys[c]; items[i] = items[c]; i = c;
+      }
+      keys[i] = key; items[i] = item;
+    }
+    return top;
+  }
+}

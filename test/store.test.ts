@@ -1,0 +1,68 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { Place } from '../src/places.ts';
+import { Store } from '../src/store.ts';
+
+const place = (title: string): Place => ({ title, detail: '', lon: -97.7, lat: 30.3 });
+const shelf = (content: Record<string, string> = {}) =>
+  ({ getItem: (k: string) => content[k] ?? null, setItem: (k: string, v: string) => { content[k] = v; } });
+const store = (content?: Record<string, string>) => new Store(shelf(content), shelf());
+
+test('keeps recent places newest first, once each, without the live position', () => {
+  const s = store();
+  for (const t of ['A', 'B', 'A']) s.addRecent(place(t));
+  s.addRecent({ ...place('Your location'), live: true });
+  assert.deepEqual(s.recents.map((p) => p.title), ['A', 'B']);
+});
+test('has one home, any number of stars, and removes on a second press', () => {
+  const s = store();
+  for (const t of ['A', 'B']) { s.toggle(place(t), 'home'); s.toggle(place(t), 'star'); }
+  assert.equal(s.named('home')?.title, 'B');
+  assert.deepEqual(s.savedAs(place('A')), ['star']);
+  s.toggle(place('A'), 'star');
+  s.toggle(place('B'), 'home');
+  assert.deepEqual(s.saved.map((x) => `${x.as} ${x.place.title}`), ['star B']);
+});
+test('starts empty when the stored data is broken', () => {
+  const s = store({ 'maps.saved': '{oops' });
+  assert.deepEqual(s.saved, []);
+});
+test('two tabs share saved places but not the part of the map in view', () => {
+  const shared = shelf(), one = new Store(shared, shelf()), two = new Store(shared, shelf());
+  one.view = { lon: 1, lat: 2, zoom: 3 };
+  two.view = { lon: 4, lat: 5, zoom: 6 };
+  one.toggle(place('A'), 'home');
+  assert.equal(one.view?.lon, 1);
+  assert.equal(two.named('home')?.title, 'A');
+});
+
+test('avoids tolls unless told otherwise', () => {
+  const s = store();
+  assert.deepEqual(s.avoid, { tollRoad: true, highway: false });
+  s.avoid = { ...s.avoid, tollRoad: false };
+  assert.equal(s.avoid.tollRoad, false);
+});
+test('restores a backup, and refuses any other file', () => {
+  const one = store(), two = store();
+  one.toggle(place('A'), 'home');
+  one.avoid = { tollRoad: false, highway: true };
+  two.restore(one.backup());
+  assert.equal(two.named('home')?.title, 'A');
+  assert.deepEqual(two.avoid, one.avoid);
+  for (const bad of ['', '{}', '{"app":"maps","saved":[{"as":"home","place":{}}]}']) assert.throws(() => two.restore(bad), /not a backup/);
+  assert.equal(two.named('home')?.title, 'A');
+});
+test('keeps my own names, notes and lists with a saved place', () => {
+  const s = store(), two = store();
+  s.toggle(place('A'), 'star');
+  s.toggle(place('B'), 'star');
+  s.describe(place('A'), { name: 'Best tacos', note: 'Cash only', lists: ['Food', 'Austin'] });
+  s.describe(place('B'), { lists: ['Food'] });
+  assert.deepEqual(s.lists, ['Austin', 'Food']);
+  assert.equal(s.star(place('A'))?.note, 'Cash only');
+  s.units = 'km';
+  two.restore(s.backup());
+  assert.deepEqual([two.star(place('A'))?.name, two.units, two.theme], ['Best tacos', 'km', 'auto']);
+  s.toggle(place('A'), 'star');
+  assert.deepEqual(s.lists, ['Food']);
+});

@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <title>Maps</title>
+  <link rel="icon" href="data:,">
+  <script>
+    // Before anything is drawn, so that a dark page does not flash white.
+    const theme = JSON.parse(localStorage.getItem('maps.theme') ?? '"auto"');
+    document.documentElement.toggleAttribute('data-dark', theme === 'dark' || (theme === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches));
+  </script>
+  <link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+  <div id="map"></div>
+  <main id="panel">
+    <form id="explore" class="card" autocomplete="off" role="search">
+      <input id="query" placeholder="Search" aria-label="Search" spellcheck="false" enterkeyhint="search">
+      <button type="button" id="clear" class="icon" aria-label="Clear" hidden></button>
+      <button type="button" id="menu" class="icon" aria-label="Settings"></button>
+      <button type="button" id="go" class="icon" aria-label="Directions"></button>
+    </form>
+    <section id="settings" class="card" aria-label="Settings" hidden></section>
+    <form id="trip" class="card" autocomplete="off" hidden>
+      <button type="button" id="back" class="icon" aria-label="Close directions"></button>
+      <div><div id="stops"></div><button type="button" id="add" class="link" hidden></button></div>
+      <div class="side"><button type="button" id="tripMenu" class="icon" aria-label="Settings"></button>
+      <button type="button" id="swap" class="icon" aria-label="Swap start and destination"></button></div>
+    </form>
+    <ul id="suggestions" class="card" role="listbox" hidden></ul>
+    <section id="sheet" class="card" hidden>
+      <button type="button" id="handle" aria-label="Show less or more"></button>
+      <div id="content" aria-live="polite"></div>
+    </section>
+  </main>
+  <button type="button" id="area" class="card" hidden>Search this area</button>
+  <section id="measure" class="card" aria-label="Distance" hidden></section>
+  <section id="guide" aria-label="Guidance" hidden>
+    <div id="banner"></div>
+    <div id="after" hidden></div>
+    <div id="offer" role="alert" hidden></div>
+    <div id="controls" hidden></div>
+    <ol id="ahead" class="rows"></ol>
+    <div id="road" hidden></div>
+    <div id="speed" class="card" hidden></div>
+    <button type="button" id="recenter" class="card" hidden>Re-center</button>
+    <div id="progress" class="card"></div>
+  </section>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
