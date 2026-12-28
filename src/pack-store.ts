@@ -52,14 +52,16 @@ async function sweep(unwanted = '') {
 export const tidy = () => navigator.locks.request(LOCK, { ifAvailable: true }, async (lock) => { if (lock) await sweep(); });
 export const remove = (id: string) => navigator.locks.request(LOCK, () => sweep(id));
 
-/** Copies downloaded files into the browser. All are looked at before the first is copied. */
+const full = () => new Error('There is no room for more. The files added so far are kept.');
+/**
+ * Copies downloaded files into the browser. All are looked at before the first is copied. Whether they fit shows only while writing:
+ * browsers do not tell how much room there really is.
+ */
 export const add = (files: File[], progress: (bytes: number, of: number) => void) => navigator.locks.request(LOCK, { ifAvailable: true }, async (lock) => {
   if (!lock) throw new Error('Maps are already being added in another tab.');
   const dir = await root(), read = await Promise.all(files.map(async (file) => ({ file, ...await readLabel(file) })));
   const found = [...new Map(read.map((r) => [r.part.hash, r])).values()], there = await Promise.all(found.map((f) => isWhole(dir, f.part.hash)));
   const wanted = found.filter((_, i) => !there[i]), total = wanted.reduce((n, w) => n + partBytes(w.part), 0);
-  const { quota = Infinity, usage = 0 } = await navigator.storage.estimate();
-  if (total > quota - usage) throw new Error('There is not enough storage left in this browser for these maps.');
   for (const { pack } of found) await write(dir, `${buildOf(pack)}.json`, JSON.stringify(pack));
   let done = 0, told = 0;
   for (const { file, part, start } of wanted) {
@@ -71,7 +73,9 @@ export const add = (files: File[], progress: (bytes: number, of: number) => void
         out.truncate(0);
         for (let at = 0; at < bytes; at += CHUNK) {
           const chunk = new Uint8Array(await file.slice(from + at, from + Math.min(at + CHUNK, bytes)).arrayBuffer());
-          if (out.write(chunk, { at }) !== chunk.length) throw new Error('There is not enough storage left for this map.');
+          let wrote = 0;
+          try { wrote = out.write(chunk, { at }); } catch (e) { throw (e as Error).name === 'QuotaExceededError' ? full() : e; }
+          if (wrote !== chunk.length) throw full();
           done += chunk.length;
           if (performance.now() - told > 200) { told = performance.now(); progress(done, total); }
         }
