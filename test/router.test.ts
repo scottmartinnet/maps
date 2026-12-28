@@ -5,7 +5,7 @@ import { Corners } from '../src/corners.ts';
 import { Engine } from '../src/engine.ts';
 import { AVOID, EASY, NO_PREFERENCES, PREFERENCES, type Preferences, avoiding } from '../src/preferences.ts';
 import { Router } from '../src/router.ts';
-import { TIMING } from '../src/timing.ts';
+import { TIMING, cruising } from '../src/timing.ts';
 import { KX, KY, LAT, LON, listed, noPlaces, town } from './town.ts';
 
 function drive(g: ReturnType<typeof town>, from: string, to: string, prefs: Partial<Preferences> = {}) {
@@ -102,6 +102,12 @@ test('reads speed limits', () => {
   assert.throws(() => new Router(town(block), { ...NO_PREFERENCES, turn: -1 }));
 });
 
+test('takes traffic to move a little over low limits and under very high ones', () => {
+  assert.deepEqual([25, 30, 40, 55, 75, 85].map((v) => Math.round(cruising(v, false))), [25, 30, 43, 59, 67, 71]);
+  assert.deepEqual([55, 65, 70, 80, 85].map((v) => Math.round(cruising(v, true))), [60, 69, 71, 75, 77]);
+  // A higher limit is never slower.
+  for (let v = 4; v <= 90; v++) for (const freeway of [true, false]) assert.ok(cruising(v, freeway) > cruising(v - 1, freeway));
+});
 test('takes a limit that is not posted from similar roads nearby', () => {
   // Country highways far apart, enough of them posted at 70. The unposted one is as quick, and a street is not.
   const far = Array.from({ length: 12 }, (_, i): [string, string[], Tags] => [`Posted ${i}`, [`0,${i * 40}`, `200,${i * 40}`], { highway: 'primary', maxspeed: '70 mph' }]);

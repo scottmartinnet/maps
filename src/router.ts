@@ -1,7 +1,7 @@
 import { BEARING, E6, E7, Flag, RoadClass, bearing, metersBetween, turnAngle } from './graph.ts';
 import { ARRIVES, LAYERS, type Layer, LIGHT_STEP, ROOM, type Roads, type Spot, cellColumn, cellRow, tileOfCell } from './roads.ts';
 import { type Block, type Way, blockOf, cornerOf, WAYS } from './shortcuts.ts';
-import { BUSY, BUSY_ENOUGH, TIMING, openness } from './timing.ts';
+import { BUSY, BUSY_ENOUGH, TIMING, cruising, openness } from './timing.ts';
 import type { Preferences } from './preferences.ts';
 import type { TrafficMap } from './traffic.ts';
 import { plainStreet } from './words.ts';
@@ -70,7 +70,8 @@ export interface Route {
   explored: number;
 }
 
-const FASTEST_MPS = 85 * 0.44704;
+/** No road is driven faster than this. */
+const FASTEST_MPS = cruising(90, true) * 0.44704;
 const TURN = 45;
 /** A new name of a highway is worth a step when it lasts this many meters. */
 const LASTING = 5000;
@@ -113,7 +114,7 @@ export class Router {
     this.prefer(prefs);
     this.pace = Float64Array.from({ length: TIMING.speedFactor.length * 128 }, (_, i) => {
       const roadClass = i >> 7, mph = i % 128;
-      return 1 / (mph * 0.44704 * TIMING.speedFactor[roadClass]);
+      return 1 / (cruising(mph, roadClass === RoadClass.motorway) * 0.44704 * TIMING.speedFactor[roadClass]);
     });
   }
 
@@ -344,13 +345,13 @@ export class Router {
       }
       return N.ahead[node];
     };
-    // Far away, shortcuts across whole blocks take the place of roads. The search numbers their ways in from -2 downwards.
+    // Far away, shortcuts across whole blocks take the place of roads, unless there is slow traffic. The search numbers their ways in from -2 downwards.
     const blocks: Block[] = [], nearness = new Map<number, boolean>(), wasUsed = (n: number, junction: number) => used !== undefined && junction === 0 && used.has(n);
     const isFar = (block: number): boolean => {
       let far = nearness.get(block);
       if (far === undefined) {
         const [west, south] = cornerOf(block);
-        far = !everywhere && [start, end].every((p) => metersBetween(p.lon, p.lat, Math.max(west, Math.min(west + 1, p.lon)), Math.max(south, Math.min(south + 1, p.lat))) > FAR);
+        far = !everywhere && !this.traffic?.slowed.has(block) && [start, end].every((p) => metersBetween(p.lon, p.lat, Math.max(west, Math.min(west + 1, p.lon)), Math.max(south, Math.min(south + 1, p.lat))) > FAR);
         nearness.set(block, far);
       }
       return far;

@@ -9,6 +9,7 @@ import { PREFERENCES } from '../src/preferences.ts';
 import { Roads } from '../src/roads.ts';
 import { Router } from '../src/router.ts';
 import { bufferSource } from '../src/source.ts';
+import { CLOSED, TrafficMap } from '../src/traffic.ts';
 import { buildShortcuts, connectingRoads } from '../tools/build-shortcuts.ts';
 import type { Tags } from '../tools/graph-builder.ts';
 import { inside } from '../tools/state-line.ts';
@@ -85,6 +86,29 @@ test('uses a small street between two highways in the middle of a long trip', as
     const read = (p: string) => bufferSource(new Uint8Array(readFileSync(p)));
     assert.deepEqual(go(new Roads({ roads: read(path), shortcuts: read(`${path}s`) }), '50,0', '4950,3').names, ['One', 'Street', 'Two']);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+test('goes around a jam in the middle of a long trip', async () => {
+  // Two highways 500 km long, 30 km apart, joined every 50 km. The upper one is a little slower.
+  const xs = Array.from({ length: 11 }, (_, i) => i * 500), highway = (mph: number) => ({ highway: 'trunk', maxspeed: `${mph} mph` });
+  const streets: [string, string[], Tags?][] = [
+    ...xs.slice(1).flatMap((x): [string, string[], Tags][] => [['Low', [`${x - 500},0`, `${x},0`], highway(60)], ['High', [`${x - 500},300`, `${x},300`], highway(50)]]),
+    ...xs.map((x): [string, string[], Tags] => ['Rung', [`${x},0`, `${x},300`], highway(60)]),
+  ];
+  const dir = mkdtempSync(join(tmpdir(), 'maps-'));
+  try {
+    const path = join(dir, 'roads'), read = (p: string) => bufferSource(new Uint8Array(readFileSync(p)));
+    writeFileSync(path, Buffer.concat(file(streets)));
+    await buildShortcuts(path, `${path}s`);
+    const router = new Router(new Roads({ roads: read(path), shortcuts: read(`${path}s`) }), PREFERENCES), snap = (k: string) => { const p = at(k); return router.snap(p.lon, p.lat)!; };
+    const names = () => router.route(snap('50,0'), snap('4950,0'))!.edges.map((e) => router.label(e)).filter((n, i, all) => n !== all[i - 1]);
+    assert.deepEqual(names(), ['Low']);
+    // Closed for 60 km, 200 km from either end.
+    const line = Array.from({ length: 61 }, (_, i) => at(`${2200 + i * 10},0`)).map((p): [number, number] => [p.lon, p.lat]);
+    router.expect(new TrafficMap({ within: 30, lines: [{ level: CLOSED, points: line }] }));
+    assert.deepEqual(names(), ['Low', 'Rung', 'High', 'Rung', 'Low']);
+    router.expect(new TrafficMap({ within: 30, lines: [{ level: 1, points: line }] }));
+    assert.deepEqual(names(), ['Low']);
+  } finally { rmSync(dir, { recursive: true }); }
 });
 test('searches near first, and finds cities and landmarks in every state', () => {
   const place = (name: string, x: number, more: Partial<NamedPlace> = {}): NamedPlace => ({ name, address: '', area: '', city: '', aliases: '', known: 0, kind: '', phone: '', website: '', hours: '', ...at(`${x},0`), ...more });

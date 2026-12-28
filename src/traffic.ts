@@ -1,6 +1,7 @@
 /** Traffic from an optional source, matched to our own roads. */
 import { E7, Flag, bearing, metersBetween, turnAngle } from './graph.ts';
-import { type Layer, ROOM, type Roads } from './roads.ts';
+import { type Layer, ROOM, type Roads, tileAt } from './roads.ts';
+import { blockOf } from './shortcuts.ts';
 import { SLOWER } from './timing.ts';
 
 export const CLOSED = 5;
@@ -25,6 +26,8 @@ export class TrafficMap {
   private readonly size: number;
   private readonly cells = new Map<number, number[]>();
   private readonly stretches: Stretch[] = [];
+  /** Blocks of the map (see shortcuts.ts) where something is slow or closed, so that how long it usually takes to cross them does not hold. */
+  readonly slowed = new Set<number>();
 
   constructor({ within, lines }: Traffic) {
     this.within = within;
@@ -33,6 +36,7 @@ export class TrafficMap {
       for (let i = 1; i < points.length; i++) {
         const [a, b] = [points[i - 1], points[i]];
         if (a[0] === b[0] && a[1] === b[1]) continue;
+        if (level > 1) for (const [lon, lat] of [a, b]) this.slowed.add(blockOf(tileAt(lon * E7, lat * E7)));
         const id = stretches.push({ a, b, way: bearing(a[0], a[1], b[0], b[1]), level }) - 1;
         const parts = Math.ceil(Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])) / size) + 1, near = new Set<number>();
         for (let k = 0; k <= parts; k++) {

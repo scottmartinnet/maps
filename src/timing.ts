@@ -1,6 +1,6 @@
 /** Estimates of real driving time, in seconds unless noted. These do change the arrival time. */
 export const TIMING = {
-  /** Share of the speed limit actually driven on open road, by road class (see RoadClass). */
+  /** Share of the usual speed (see cruising) actually driven on open road, by road class (see RoadClass). */
   speedFactor: [1.0, 1.0, 0.98, 0.98, 0.82, 0.75, 0.65, 0.65, 0.65],
   /** Average wait at a traffic light, including the times it is green. */
   lightStraight: 16,
@@ -21,6 +21,15 @@ export const TIMING = {
   gapStraight: 3,
   gapLeft: 5,
 };
+
+/**
+ * How fast traffic moves on an open road, in mph. Drivers settle toward a speed that feels natural, one for freeways and one for
+ * other roads: a little over a low limit, though not on city streets, and under a very high one.
+ */
+export function cruising(limit: number, freeway: boolean): number {
+  const pull = 0.6 * ((freeway ? 72 : 62) - limit);
+  return limit + (pull > 0 ? Math.min(pull, 5, Math.max(0, (limit - 30) / 4)) : pull);
+}
 
 /**
  * With live traffic: how many times longer than usual a road takes, by level (see TrafficLine).
