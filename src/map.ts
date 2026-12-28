@@ -28,11 +28,11 @@ const NIGHT = { background: '#0b141c', earth: '#111d28', buildings: '#0d1720', p
 export const dark = () => document.documentElement.hasAttribute('data-dark');
 /** Without an installed map there is only an empty background. */
 function style(background: boolean): maplibre.StyleSpecification {
-  const here = location.origin, look = dark() ? 'dark' : 'light', flavor = { ...namedFlavor(look), ...(dark() ? NIGHT : DAY) };
+  const here = new URL('.', location.href).href, look = dark() ? 'dark' : 'light', flavor = { ...namedFlavor(look), ...(dark() ? NIGHT : DAY) };
   return {
     version: 8,
-    glyphs: `${here}/basemap/fonts/{fontstack}/{range}.pbf`,
-    sprite: `${here}/basemap/sprites/v4/${look}`,
+    glyphs: `${here}basemap/fonts/{fontstack}/{range}.pbf`,
+    sprite: `${here}basemap/sprites/v4/${look}`,
     sources: background ? { protomaps: { type: 'vector', tiles: ['installed://{z}/{x}/{y}'], maxzoom: 14, attribution: '© OpenStreetMap, Overture Maps Foundation' } } : {},
     layers: background ? layers('protomaps', flavor, { lang: 'en' }) : [{ id: 'background', type: 'background', paint: { 'background-color': flavor.earth } }],
   };

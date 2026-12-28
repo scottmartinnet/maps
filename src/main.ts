@@ -5,7 +5,7 @@ import { $, el, icon, type IconName } from './dom.ts';
 import { REASONS, distance, duration, mainRoad, setUnits, stepIcon, stepText } from './format.ts';
 import { Drive } from './drive.ts';
 import { type Trip, guiding, startDrive, startPreview, stopGuide } from './guide.ts';
-import { available, routesNow, trafficIn, underwayNow } from './live.ts';
+import { plugin, routesNow, trafficIn, underwayNow } from './live.ts';
 import { currentPlace, prepareLocation } from './location.ts';
 import { metersBetween } from './graph.ts';
 import { dark, drawMap, drawOutline, drawPlaces, drawRoutes, drawSlow, drawTraffic, chooseOther, fit, focus, hit, map, marker, onRouteDrag, prepareMap, setScale, showMenu, showRegion, viaMarker, visibleBox } from './map.ts';
@@ -111,7 +111,7 @@ else showRegion([west, south, east, north]);
 map.on('moveend', () => { const c = map.getCenter(); store.view = { lon: c.lng, lat: c.lat, zoom: map.getZoom() }; });
 
 // Traffic -----------------------------------------------------------------------------------------
-const trafficOn = () => available && store.traffic;
+const trafficOn = () => plugin !== null && store.traffic;
 /** Whether the routes shown count traffic. */
 let live = false, trafficAsked = 0;
 /** Draws the traffic in view, if wanted. */

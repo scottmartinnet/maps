@@ -1,21 +1,21 @@
-/** Traffic: asks the source, if this copy of the app was built with one, and routes with the answer. */
-import source from 'virtual:traffic';
+/** Traffic: asks the plugin, if there is one, and routes with the answer. */
 import { engine } from './client.ts';
 import { metersBetween } from './graph.ts';
 import type { Box, Place } from './places.ts';
+import { kept } from './plugins.ts';
 import type { Avoid } from './preferences.ts';
 import type { Route } from './router.ts';
 import type { Traffic } from './traffic.ts';
 
 const PATIENCE = 8000;
-/** Whether there is a source at all. */
-export const available = source !== null;
+/** The source of traffic, if one was added. */
+export const { plugin, broken } = await kept();
 
 /** Null without a connection, or if the source takes too long. */
 export async function trafficIn(areas: Box[]): Promise<Traffic | null> {
-  if (!source) return null;
+  if (!plugin) return null;
   const late = new Promise<null>((done) => { setTimeout(() => done(null), PATIENCE); });
-  return Promise.race([source(areas).catch((e) => { console.warn(e); return null; }), late]);
+  return Promise.race([plugin.traffic(areas).catch((e) => { console.warn(e); return null; }), late]);
 }
 
 /** Side of the squares traffic is asked for in, in degrees: about a kilometer. */

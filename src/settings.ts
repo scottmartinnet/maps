@@ -2,11 +2,13 @@
 import { engine, onProgress } from './client.ts';
 import { $, el, icon } from './dom.ts';
 import { type Catalog, FORMAT, type Pack, buildOf, packBytes } from './pack.ts';
-import { available } from './live.ts';
+import { broken, plugin } from './live.ts';
+import { add, remove } from './plugins.ts';
 import { AVOIDABLE, type Avoid } from './preferences.ts';
 import type { Store, Theme, Units } from './store.ts';
 
-const SOURCE = '/packs';
+/** Where maps are installed from. */
+const SOURCE: string = import.meta.env.VITE_PACKS ?? '/packs';
 const panel = $('#settings');
 const size = (bytes: number) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`);
 const day = (date: string) => new Date(`${date}T12:00`).toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' });
@@ -92,8 +94,24 @@ export function prepareSettings(store: Store, active: Pack[], changed: () => voi
       return el('label', {}, box, text);
     };
     list.append(option('easy', el('span', {}, 'Easy driving', el('small', { textContent: 'Ordinary streets with lights, and few turns. No highways, frontage roads or lefts across traffic without a light, unless there is no other way. Takes longer.' }))),
-      ...(Object.keys(AVOIDABLE) as (keyof typeof AVOIDABLE)[]).map((k) => option(k, AVOIDABLE[k], k === 'highway' && store.avoid.easy)), ...(available ? [drawTraffic()] : []));
+      ...(Object.keys(AVOIDABLE) as (keyof typeof AVOIDABLE)[]).map((k) => option(k, AVOIDABLE[k], k === 'highway' && store.avoid.easy)), ...(plugin ? [drawTraffic()] : []));
     return list;
+  }
+
+  const pluginNote = el('p', { className: 'note', role: 'status' });
+  const pluginFile = el('input', { type: 'file', accept: '.js,text/javascript', hidden: true });
+  pluginFile.onchange = async () => {
+    const file = pluginFile.files?.[0];
+    pluginFile.value = '';
+    if (!file) return;
+    try { await add(await file.text()); store.traffic = true; location.reload(); } catch (e) { pluginNote.textContent = (e as Error).message; }
+  };
+  function drawPlugin() {
+    const there = plugin || broken;
+    pluginNote.textContent = broken;
+    return el('div', { className: 'map' }, el('span', {}, plugin?.name ?? (broken ? 'Plugin' : 'None'), el('small', { textContent: plugin ? 'Live traffic' : broken ? 'does not work' : 'A plugin adds live traffic' })),
+      button(there ? 'Replace' : 'Add from a file', () => pluginFile.click()),
+      ...(there ? [button('Remove', () => { remove(); location.reload(); })] : []));
   }
 
   function backUp() {
@@ -125,6 +143,8 @@ export function prepareSettings(store: Store, active: Pack[], changed: () => voi
         select<Theme>('Appearance', [['auto', 'Same as this device'], ['light', 'Light'], ['dark', 'Dark']], store.theme, (v) => { store.theme = v; }),
         el('h2', { textContent: 'Maps' }), maps, note,
         el('p', { className: 'note', textContent: 'Maps are stored in this browser and work offline. All that are installed are used together.' }),
+        el('h2', { textContent: 'Plugin' }), drawPlugin(), pluginFile, pluginNote,
+        el('p', { className: 'note', textContent: 'Kept in this browser. A plugin can see everything in this app, so only add one you trust.' }),
         el('h2', { textContent: 'Places and settings' }),
         el('div', { className: 'row' }, button('Save a backup', backUp), button('Restore', () => choose.click()),
           button('Clear recent places', () => { store.clearRecents(); status.textContent = 'Cleared.'; })), choose, status),
