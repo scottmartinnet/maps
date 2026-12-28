@@ -36,31 +36,54 @@ function blocksOf(roads: Roads): Job[] {
   return [...blocks.values()].filter((b) => b.ins.length > 0 && b.outs.length > 0).sort((a, b) => a.block - b.block);
 }
 
+/** Connecting roads are looked for with and without tolls. Without highways, the main roads do. */
+const LOOKED_FOR = CHOICES.filter((c) => !c.highway);
+
 if (!isMainThread && workerData?.shortcuts) {
-  const roads = new Roads({ roads: fileSource(workerData.shortcuts) }), router = new Router(roads, PREFERENCES);
+  const roads = new Roads({ roads: fileSource(workerData.shortcuts) }), router = new Router(roads, PREFERENCES), small = workerData.small ? new Set<number>() : undefined;
   router.leaveZone();
   parentPort!.on('message', ({ block, ins, outs }: Job) => {
-    const costs = CHOICES.map((c) => {
-      router.prefer(avoiding(c, PREFERENCES));
+    small?.clear();
+    const costs = (small ? LOOKED_FOR : CHOICES).map((c) => {
+      router.prefer(avoiding({ ...c, easy: false }, PREFERENCES));
       const all = new Float32Array(ins.length * outs.length);
-      ins.forEach((w, i) => all.set(router.cross(block, w, outs).costs, i * outs.length));
+      ins.forEach((w, i) => all.set(router.cross(block, w, outs, false, small).costs, i * outs.length));
       return all;
     });
     roads.finish();
-    parentPort!.postMessage(costs);
+    parentPort!.postMessage(small ? Float64Array.from(small) : costs);
   });
 }
 
-export async function buildShortcuts(roadsPath: string, path: string) {
-  const jobs = blocksOf(new Roads({ roads: fileSource(roadsPath) })), done: Crossing[] = [], waiting = jobs.map((_, i) => i).sort((a, b) => jobs[b].ins.length - jobs[a].ins.length);
+/** The same work for every block, on all processors, the largest blocks first. */
+async function everyBlock<T>(jobs: Job[], roadsPath: string, small: boolean): Promise<T[]> {
+  const done: T[] = [], waiting = jobs.map((_, i) => i).sort((a, b) => jobs[b].ins.length * jobs[b].outs.length - jobs[a].ins.length * jobs[a].outs.length);
   await Promise.all(Array.from({ length: Math.min(waiting.length, 8, availableParallelism()) }, () => new Promise<void>((finish, fail) => {
-    const worker = new Worker(new URL(import.meta.url), { workerData: { shortcuts: roadsPath } });
+    const worker = new Worker(new URL(import.meta.url), { workerData: { shortcuts: roadsPath, small } });
     let mine = -1;
     const next = () => { mine = waiting.shift() ?? -1; if (mine < 0) { void worker.terminate(); finish(); } else worker.postMessage(jobs[mine]); };
     worker.on('error', fail);
-    worker.on('message', (costs: Float32Array[]) => { done[mine] = { ...jobs[mine], costs }; next(); });
+    worker.on('message', (result: T) => { done[mine] = result; next(); });
     next();
   })));
+  return done;
+}
+
+/**
+ * The smaller roads on the best ways across each block, such as a side street between two highways. Long trips need them as
+ * much as the main roads.
+ */
+export async function connectingRoads(roadsPath: string): Promise<Set<number>> {
+  const found = new Set<number>(), PIECE = 8;
+  // A few ways in at a time, so that a busy block is shared by all processors.
+  const jobs = blocksOf(new Roads({ roads: fileSource(roadsPath) })).flatMap((b) => Array.from({ length: Math.ceil(b.ins.length / PIECE) }, (_, i) => ({ ...b, ins: b.ins.slice(i * PIECE, (i + 1) * PIECE) })));
+  for (const list of await everyBlock<Float64Array>(jobs, roadsPath, true)) for (const n of list) found.add(n);
+  return found;
+}
+
+export async function buildShortcuts(roadsPath: string, path: string) {
+  const jobs = blocksOf(new Roads({ roads: fileSource(roadsPath) }));
+  const done: Crossing[] = (await everyBlock<Float32Array[]>(jobs, roadsPath, false)).map((costs, i) => ({ ...jobs[i], costs }));
   const file = openSync(path, 'w');
   for (const p of encodeShortcuts(done)) if (p.length > 0) writeSync(file, p);
   closeSync(file);

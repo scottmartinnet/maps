@@ -85,11 +85,15 @@ export function prepareSettings(store: Store, active: Pack[], changed: () => voi
     return el('label', { title: 'Needs a connection. The area of a trip and of the map in view is sent to the traffic source.' }, box, 'Use live traffic');
   }
   function drawAvoid() {
-    return el('div', { className: 'avoid' }, ...(Object.keys(AVOIDABLE) as (keyof Avoid)[]).map((k) => {
-      const box = el('input', { type: 'checkbox', checked: store.avoid[k] });
-      box.onchange = () => { store.avoid = { ...store.avoid, [k]: box.checked }; changed(); };
-      return el('label', {}, box, AVOIDABLE[k]);
-    }), ...(available ? [drawTraffic()] : []));
+    const list = el('div', { className: 'avoid' });
+    const option = (k: keyof Avoid, text: Node | string, fixed = false) => {
+      const box = el('input', { type: 'checkbox', checked: store.avoid[k] || fixed, disabled: fixed });
+      box.onchange = () => { store.avoid = { ...store.avoid, [k]: box.checked }; if (k === 'easy') list.replaceWith(drawAvoid()); changed(); };
+      return el('label', {}, box, text);
+    };
+    list.append(option('easy', el('span', {}, 'Easy driving', el('small', { textContent: 'Ordinary streets with lights, and few turns. No highways, frontage roads or lefts across traffic without a light, unless there is no other way. Takes longer.' }))),
+      ...(Object.keys(AVOIDABLE) as (keyof typeof AVOIDABLE)[]).map((k) => option(k, AVOIDABLE[k], k === 'highway' && store.avoid.easy)), ...(available ? [drawTraffic()] : []));
+    return list;
   }
 
   function backUp() {

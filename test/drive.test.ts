@@ -114,8 +114,8 @@ test('words a turn by its lights, stop signs, lanes and what follows', () => {
   assert.equal(atTurn(on({ name: 'A Street', lanes: lanes('x..') }), 1, false), 'Turn left to stay on A Street');
   assert.equal(atTurn(on({ name: 'B Street', lanes: lanes('xx.') }), 1, false), 'Use the left 2 lanes to turn left onto B Street');
   assert.equal(ahead(on({ kind: 'exit', exit: '237A', name: 'Airport Boulevard', lanes: lanes('...x') }), 1, 800, 0), 'In half a mile, use the right lane to take exit two thirty-seven-A for Airport Boulevard');
-  assert.deepEqual(['US 290', 'FM 1325', 'SH 130', 'US 183', 'FM 1100', 'RM 2000', 'CR 105', 'I 35', 'Loop 1', 'East 183rd Street', 'CR 300'].map(spoken),
-    ['U.S. two ninety', 'F M thirteen twenty-five', 'Highway one thirty', 'U.S. one eighty-three', 'F M eleven hundred', 'R M two thousand', 'C R one oh five', 'I-35', 'Loop 1', 'East 183rd Street', 'C R three hundred']);
+  assert.deepEqual(['US 290', 'FM 1325', 'SH 130', 'US 183', 'FM 1100', 'RM 2000', 'CR 105', 'I 35', 'Loop 1', 'East 183rd Street', 'CR 300', 'OK 3', 'NY 495'].map(spoken),
+    ['U.S. two ninety', 'F M thirteen twenty-five', 'Highway one thirty', 'U.S. one eighty-three', 'F M eleven hundred', 'R M two thousand', 'C R one oh five', 'I-35', 'Loop 1', 'East 183rd Street', 'C R three hundred', 'Highway 3', 'Highway four ninety-five']);
   const round = on({ kind: 'right' }, { kind: 'roundabout', nth: 2, name: 'B Street' });
   assert.equal(atTurn(round, 1, true), "Turn right. Then at the traffic circle, you'll take the second exit onto B Street");
   assert.equal(atTurn(on({ kind: 'arrive', side: 'left' }), 1, false), 'Your destination is on the left');

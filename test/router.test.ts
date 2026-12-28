@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { parseMph, type Tags } from '../tools/graph-builder.ts';
 import { Corners } from '../src/corners.ts';
 import { Engine } from '../src/engine.ts';
-import { AVOID, NO_PREFERENCES, PREFERENCES, type Preferences, avoiding } from '../src/preferences.ts';
+import { AVOID, EASY, NO_PREFERENCES, PREFERENCES, type Preferences, avoiding } from '../src/preferences.ts';
 import { Router } from '../src/router.ts';
 import { TIMING } from '../src/timing.ts';
 import { KX, KY, LAT, LON, listed, noPlaces, town } from './town.ts';
@@ -102,6 +102,16 @@ test('reads speed limits', () => {
   assert.throws(() => new Router(town(block), { ...NO_PREFERENCES, turn: -1 }));
 });
 
+test('takes a limit that is not posted from similar roads nearby', () => {
+  // Country highways far apart, enough of them posted at 70. The unposted one is as quick, and a street is not.
+  const far = Array.from({ length: 12 }, (_, i): [string, string[], Tags] => [`Posted ${i}`, [`0,${i * 40}`, `200,${i * 40}`], { highway: 'primary', maxspeed: '70 mph' }]);
+  const line = Array.from({ length: 12 }, (_, i): [string, string[]] => [`Link ${i}`, [`0,${i * 40}`, `0,${(i + 1) * 40}`]]);
+  const g = town([...far, ...line, ['Bare', ['0,480', '200,480'], { highway: 'primary' }]]);
+  const limits = new Map<string, number>();
+  for (const key of g.files[0].tileKeys()) for (const i of [0, 1, 2]) { const l = g.files[0].tile(key).layer(i); for (let k = 0; l && k < l.roads; k++) limits.set(g.label({ l, i: k })[0], l.mph[k]); }
+  assert.equal(limits.get('Bare'), 70);
+  assert.equal(limits.get('Link 0'), 25);
+});
 test('names a turnaround once', () => {
   const g = town([
     ['Out', ['0,0', '2,0', '4,0'], { oneway: 'yes', highway: 'secondary' }], ['Home', ['4,1', '2,1', '0,1'], { oneway: 'yes', highway: 'secondary' }],
@@ -289,4 +299,29 @@ test('notes lights and stop signs on the way, and counts the exits of a roundabo
   const r = router.route(at(0.2, 0), at(3.2, 1.5))!;
   assert.deepEqual(r.halts.map((h) => h.light), [true]);
   assert.equal(r.steps.find((s) => s.kind === 'roundabout')?.nth, 3);
+});
+
+test('drives easily: around by the light rather than left across traffic, and big roads are fine', () => {
+  const g = town(busy, { '6,0': { highway: 'traffic_signals' } });
+  // Also off a busy road, which the usual preferences do not mind.
+  const easy = drive(g, '4,-1', '1,0', EASY);
+  assert.deepEqual(easy.names, ['Side', 'Back', 'Lit', 'Main']);
+  assert.ok(easy.route!.penalties.every((p) => p.reason !== 'openLeft'));
+  // A quiet street next to a primary road is no reason to turn, but a freeway is.
+  const beside = town([['Main', ['0,0', '4,0', '150,0', '154,0'], { highway: 'primary', maxspeed: '45 mph' }], ['In', ['4,0', '4,-2']], ['Quiet', ['4,-2', '150,-2']], ['Out', ['150,-2', '150,0']]]);
+  assert.deepEqual(drive(beside, '1,0', '153,0', PREFERENCES).names, ['Main']);
+  assert.deepEqual(drive(beside, '1,0', '153,0', EASY).names, ['Main']);
+});
+test('lets a left onto a quiet street be', () => {
+  const easy = drive(town(block), '1,0', '2,1.5', EASY).route!;
+  assert.deepEqual(easy.penalties.map((p) => p.reason), ['turn']);
+});
+
+test('counts a sharp bend as a turn when driving easily', () => {
+  // Zigzag is a little shorter, but it bends four times. Neither has a junction on the way.
+  const g = town([['Start', ['-2,0', '0,0']], ['Zigzag', ['0,0', '3,0', '3,2', '6,2', '6,0', '9,0']], ['Around', ['0,0', '0,-3', '9,-3', '9,0']], ['End', ['9,0', '11,0']]]);
+  assert.deepEqual(drive(g, '-1,0', '10,0', PREFERENCES).names, ['Start', 'Zigzag', 'End']);
+  const bent = town([['Curve', ['0,0', '2,0', '2,2', '2,4']], ['Side', ['2,2', '4,2']]]);
+  assert.deepEqual(drive(bent, '0.5,0', '2,3.5', EASY).route!.penalties.map((p) => p.reason), ['bend']);
+  assert.deepEqual(drive(bent, '0.5,0', '2,3.5', PREFERENCES).route!.penalties, []);
 });

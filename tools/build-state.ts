@@ -1,9 +1,12 @@
-/** Builds the roads and places of one state from what was downloaded: node tools/build-state.ts texas */
-import { closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs';
+/**
+ * Builds the roads and places of one state from what was downloaded: node tools/build-state.ts texas
+ * With `roads` after it, the places stay as they were built before.
+ */
+import { closeSync, copyFileSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import { createOSMStream } from 'osm-pbf-parser-node';
 import { metersBetween } from '../src/graph.ts';
 import { type NamedPlace, type Street, encodePlaces } from '../src/places-file.ts';
-import { buildShortcuts } from './build-shortcuts.ts';
+import { buildShortcuts, connectingRoads } from './build-shortcuts.ts';
 import { buildGraph, classify, type OsmRelation, type OsmWay, type Tags } from './graph-builder.ts';
 import { type OverturePlace, cityName, mergeOverture, phoneNumber, readable, webAddress } from './merge-places.ts';
 import { type Ring, contains, joinRings, simplify } from './outlines.ts';
@@ -114,7 +117,7 @@ const write = (name: string, parts: Uint8Array[]) => {
   closeSync(file);
 };
 /** Its own function, so that the memory is free again before the places. */
-function buildRoads() {
+async function buildRoads() {
   const cut = cutRoads(ways, nodes, within);
   progress('roads cut');
   ways.length = 0;
@@ -122,10 +125,28 @@ function buildRoads() {
   relations.length = 0;
   progress('roads built');
   write('roads', encodeRoads(graph));
+  const connecting = await connectingRoads(`${part}/roads`);
+  progress('connecting roads found');
+  if (connecting.size > 0) write('roads', encodeRoads(graph, connecting));
   progress('roads written');
-  return { ...report, border: graph.border.length };
+  return { ...report, border: graph.border.length, connecting: connecting.size };
 }
-const report = buildRoads();
+const report = await buildRoads();
+/** Once everything else is written. */
+async function finish(counts: Record<string, number>) {
+  nodes.clear();
+  const shortcuts = await buildShortcuts(`${part}/roads`, `${part}/shortcuts`);
+  writeFileSync(`${part}/about.json`, JSON.stringify({ dataDate, bbox }));
+  rmSync(dir, { recursive: true, force: true });
+  renameSync(part, dir);
+  progress('done');
+  console.log({ ...report, ...shortcuts, ...counts, bbox, dataDate, peakMB: Math.round(process.resourceUsage().maxRSS / 1e3) });
+}
+if (process.argv[3] === 'roads') {
+  copyFileSync(`${dir}/places`, `${part}/places`);
+  await finish({});
+  process.exit();
+}
 
 // Places -------------------------------------------------------------------------------------------
 const median = (v: number[]) => v.sort((a, b) => a - b)[v.length >> 1];
@@ -224,10 +245,4 @@ progress('places written');
 const counts = { addresses: addresses.length, streets: streets.size, named: places.length };
 for (const list of [addresses, named, boundaries, located, places, listed]) list.length = 0;
 for (const map of [streets, same, settlements, doors]) map.clear();
-nodes.clear();
-const shortcuts = await buildShortcuts(`${part}/roads`, `${part}/shortcuts`);
-writeFileSync(`${part}/about.json`, JSON.stringify({ dataDate, bbox }));
-rmSync(dir, { recursive: true, force: true });
-renameSync(part, dir);
-progress('done');
-console.log({ ...report, ...shortcuts, ...counts, bbox, dataDate, peakMB: Math.round(process.resourceUsage().maxRSS / 1e3) });
+await finish(counts);

@@ -1,3 +1,4 @@
+import { STATES } from './states.ts';
 import type { IconName } from './dom.ts';
 import type { Lane, Reason, Route, Step } from './router.ts';
 import type { Units } from './store.ts';
@@ -5,6 +6,7 @@ import type { Units } from './store.ts';
 export const REASONS: Record<Reason, string> = {
   unprotectedLeft: 'Left with no light', turn: 'Turn', uTurn: 'Turning around', frontageRoad: 'Frontage road',
   tollRoad: 'Toll road', highway: 'Freeway', cutThrough: 'Cutting through', unpaved: 'Unpaved road', closedRoad: 'Closed road',
+  openLeft: 'Left across traffic, no light', openCrossing: 'Crossing traffic, no light', litLeft: 'Left at a light', bend: 'Sharp bend',
 };
 
 export function duration(seconds: number): string {
@@ -43,8 +45,10 @@ export const spokenNumber = (text: string) => text.replace(/(?<![\d,.])(\d{1,2})
   const end = rest ? ` ${rest < 10 ? 'oh ' : ''}${pair(rest)}` : head % 10 ? ' hundred' : '';
   return `${end || head < 10 ? pair(head) : `${pair(head / 10)} thousand`}${end}${letter && `-${letter}`}`;
 });
+/** Such as "OK 3" or "ME 9", which a voice would read as words. */
+const STATE_ROAD = new RegExp(`\\b(?:SH|SR|${Object.keys(STATES).join('|')}) (\\d)`, 'g');
 /** Road names as they are said. */
-export const spoken = (text: string) => spokenNumber(text.replace(/\bI (\d)/g, 'I-$1').replace(/\bUS (\d)/g, 'U.S. $1').replace(/\b(?:TX|SH) (\d)/g, 'Highway $1')
+export const spoken = (text: string) => spokenNumber(text.replace(/\bI (\d)/g, 'I-$1').replace(/\bUS (\d)/g, 'U.S. $1').replace(STATE_ROAD, 'Highway $1')
   .replace(/\b(FM|RM|CR) (\d)/g, (_, k: string, n: string) => `${k[0]} ${k[1]} ${n}`).replace(/ [\/&] /g, ' and '));
 
 const TURN_ICONS: Record<Step['kind'], IconName> = {
@@ -60,7 +64,7 @@ export const laneIcon = (l: Lane, kind: Step['kind']): IconName => {
   const mine = l.use ? l.ways.find((w) => w.replace('_', ' ') === kind || LANE_ICONS[w] === TURN_ICONS[kind]) : undefined;
   return LANE_ICONS[mine ?? l.ways[0]] ?? 'straight';
 };
-export const stepIcon = (s: Step) => TURN_ICONS[s.kind];
+export const stepIcon = (s: Step): IconName => (s.kind === 'arrive' && s.side ? (s.side === 'left' ? 'pinLeft' : 'pinRight') : TURN_ICONS[s.kind]);
 
 const ORDINALS = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth'];
 export const ordinal = (n: number) => ORDINALS[n - 1] ?? `${n}th`;

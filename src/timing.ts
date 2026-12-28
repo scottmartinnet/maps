@@ -33,3 +33,6 @@ export const BUSY = [4, 4, 4, 3, 2, 1, 0.5, 0.2, 0.2];
 
 /** A road at least this busy makes an unprotected left unpleasant. */
 export const BUSY_ENOUGH = 3;
+
+/** How much a left or a crossing with no light counts, by how busy the other road is (see BUSY): a quiet street does not. */
+export const openness = (busy: number) => (busy >= 3 ? 1 : busy >= 2 ? 0.3 : busy >= 1 ? 0.04 : 0);

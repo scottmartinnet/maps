@@ -12,12 +12,18 @@ const CLASS: Record<string, number> = {
 };
 /** Speeds assumed where no limit is recorded, in mph, by road class. */
 const DEFAULT_MPH = [65, 55, 45, 40, 35, 30, 25, 10, 12];
+/** The same for classes 0 to 5 by surroundings, from open country to a city (see BUILT_UP), for maps with too few posted limits to go by. */
+const USUAL_MPH = [[65, 65, 65, 65, 60, 55], [55, 55, 55, 55, 45, 45], [55, 55, 50, 45, 40, 35], [50, 50, 45, 45, 40, 35], [40, 40, 40, 40, 35, 30], [35, 35, 30, 30, 30, 25]];
+/** Surroundings are told apart by how many junctions there are per hundredth of a degree square, on average over the nine around a spot. */
+const BUILT_UP = [5, 10, 20, 40, 80, Infinity];
+/** It takes this many miles of roads with a posted limit to go by them. */
+const ENOUGH_MILES = 100;
 const DEFAULT_LINK_MPH = [45, 40, 30, 30, 25];
 const NO_THROUGH = new Set(['private', 'residents', 'delivery', 'military', 'customers', 'destination']);
 const LOTS = new Set(['parking_aisle', 'driveway', 'drive-through']);
 const UNPAVED = new Set(['unpaved', 'gravel', 'fine_gravel', 'dirt', 'ground', 'grass', 'sand', 'earth', 'compacted', 'pebblestone', 'mud']);
 
-interface Road { roadClass: number; flags: number; forward: boolean; backward: boolean; mph: [number, number] }
+interface Road { roadClass: number; flags: number; forward: boolean; backward: boolean; mph: [number, number]; /** Whether a limit is posted, by direction. */ posted: [boolean, boolean] }
 
 export function parseMph(v: string | undefined): number | null {
   const m = v?.match(/^(\d+(?:\.\d+)?)\s*(mph)?/);
@@ -53,10 +59,9 @@ export function classify(t: Tags): Road | null {
 
   const known = parseMph(t.maxspeed);
   const fallback = (link && DEFAULT_LINK_MPH[roadClass]) || DEFAULT_MPH[roadClass];
-  if (known === null) flags |= Flag.guessedSpeed;
+  const limits = [parseMph(t['maxspeed:forward']) ?? known, parseMph(t['maxspeed:backward']) ?? known];
   return {
-    roadClass, flags, forward, backward,
-    mph: [parseMph(t['maxspeed:forward']) ?? known ?? fallback, parseMph(t['maxspeed:backward']) ?? known ?? fallback],
+    roadClass, flags, forward, backward, mph: [limits[0] ?? fallback, limits[1] ?? fallback], posted: [limits[0] !== null, limits[1] !== null],
   };
 }
 
@@ -137,7 +142,7 @@ export function buildGraph(
       const make = (rev: boolean): Edge => ({
         from: nodeOf(refs[rev ? refs.length - 1 : 0]), to: nodeOf(refs[rev ? 0 : refs.length - 1]), way: w.id,
         refs: w.refs, first, back: rev, roadClass: road.roadClass,
-        flags: road.flags | (rev ? Flag.geomReversed : 0), mph: road.mph[rev ? 1 : 0],
+        flags: road.flags | (rev ? Flag.geomReversed : 0) | (road.posted[rev ? 1 : 0] ? 0 : Flag.guessedSpeed), mph: road.mph[rev ? 1 : 0],
         meters: Math.max(meters, 0.1), label, tags: w.tags, geom, steps, count: refs.length, twin: null, id: -1, mid: 0,
       });
       const f = road.forward ? make(false) : null, b = road.backward ? make(true) : null;
@@ -159,6 +164,8 @@ export function buildGraph(
   const into = (n: number) => Array.from(inEdges.subarray(firstIn[n], firstIn[n + 1]), (i) => edges[i]);
   /** Whether roads really meet here, rather than one road passing through. */
   const isJunction = (n: number) => new Set([...out(n).map((e) => e.to), ...into(n).map((e) => e.from)]).size > 2;
+
+  guessLimits(edges, nodeIds.map(pos));
 
   // A connector from a frontage road back to a frontage road is part of it.
   const leadsIn = new Set<number>(), leadsOut = new Set<number>();
@@ -313,6 +320,34 @@ export function buildGraph(
     graph,
     report: { nodes: nodeCount, edges: n, bans: pairs.length, chains: chains.length, skippedRestrictions: skipped, isolated: cutOff.length, lights: new Set(lit.map((x) => nodeSignal[x])).size },
   };
+}
+
+/**
+ * Most country roads have no limit recorded. They get the one usually posted on the same kind of road in surroundings like
+ * theirs, on the same map.
+ */
+function guessLimits(edges: { from: number; to: number; roadClass: number; flags: number; mph: number; meters: number }[], at: OsmNode[]) {
+  const cells = new Map<number, number>(), cellOf = (p: OsmNode) => Math.floor((p.lat + 90) * 100) * 36000 + Math.floor((p.lon + 180) * 100);
+  for (const p of at) { const c = cellOf(p); cells.set(c, (cells.get(c) ?? 0) + 1); }
+  const around = new Map<number, number>();
+  for (const c of cells.keys()) {
+    let n = 0;
+    for (const dy of [-36000, 0, 36000]) for (const dx of [-1, 0, 1]) n += cells.get(c + dy + dx) ?? 0;
+    around.set(c, n / 9);
+  }
+  const kindOf = (e: (typeof edges)[number]) => {
+    const n = (around.get(cellOf(at[e.from]))! + around.get(cellOf(at[e.to]))!) / 2;
+    return e.roadClass * BUILT_UP.length + BUILT_UP.findIndex((x) => n < x);
+  };
+  const counts = (e: (typeof edges)[number]) => e.roadClass < USUAL_MPH.length && !(e.flags & Flag.link);
+  const posted = USUAL_MPH.flatMap((row) => row.map(() => new Float64Array(100)));
+  for (const e of edges) if (counts(e) && !(e.flags & Flag.guessedSpeed)) posted[kindOf(e)][e.mph] += e.meters / 1609.344;
+  const usual = posted.map((miles, kind) => {
+    const all = miles.reduce((a, b) => a + b, 0);
+    let sum = 0;
+    return all < ENOUGH_MILES ? USUAL_MPH.flat()[kind] : miles.findIndex((m) => (sum += m) >= all / 2);
+  });
+  for (const e of edges) if (counts(e) && e.flags & Flag.guessedSpeed) e.mph = usual[kindOf(e)];
 }
 
 /** Groups points that lie close together. Group numbers start at 1. */

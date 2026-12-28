@@ -1,6 +1,7 @@
 import sirv from 'sirv';
-import { resolve } from 'node:path';
-import { type Connect, type Plugin, defineConfig, loadEnv } from 'vite';
+import { dirname, resolve } from 'node:path';
+import { VitePWA } from 'vite-plugin-pwa';
+import { type Plugin, defineConfig, loadEnv } from 'vite';
 
 /** Offers the packs built on this computer for installing. They are large, so they stay out of the built site. */
 const packs: Plugin = {
@@ -11,28 +12,33 @@ const packs: Plugin = {
 const serve = () => sirv('data/packs', { dev: true, onNoMatch: (_, res) => { res.statusCode = 404; res.end(); } });
 
 /**
- * An optional source of live traffic: a module named by TRAFFIC_SOURCE in .env.local.
+ * An optional source of live traffic, built into the app: a module named by TRAFFIC_SOURCE in .env.local.
  * It exports a function that takes areas, each as west, south, east, north, and gives Traffic (see src/traffic.ts).
  */
-function traffic(module: string | undefined): Plugin {
-  const answer: Connect.NextHandleFunction = async (req, res) => {
-    const reply = (status: number, body: unknown) => { res.statusCode = status; res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(body)); };
-    if (!module || req.method !== 'POST') { reply(200, { ready: Boolean(module) }); return; }
-    try {
-      const parts: Buffer[] = [];
-      for await (const part of req) parts.push(part as Buffer);
-      reply(200, await (await import(resolve(module))).default(JSON.parse(Buffer.concat(parts).toString())));
-    } catch (e) { console.error(e); reply(502, { error: String(e) }); }
-  };
-  return {
-    name: 'traffic',
-    configureServer: (server) => { server.middlewares.use('/traffic', answer); },
-    configurePreviewServer: (server) => { server.middlewares.use('/traffic', answer); },
-  };
-}
+const traffic = (module: string | undefined): Plugin => ({
+  name: 'traffic',
+  resolveId: (id) => (id !== 'virtual:traffic' ? undefined : module ? resolve(module) : '\0traffic'),
+  load: (id) => (id === '\0traffic' ? 'export default null;' : undefined),
+});
 
-export default defineConfig(({ mode }) => ({
-  plugins: [packs, traffic(loadEnv(mode, process.cwd(), 'TRAFFIC_').TRAFFIC_SOURCE)],
-  server: { watch: { ignored: ['**/data/**'] } },
-  worker: { format: 'es' },
-}));
+/**
+ * Keeps the app itself on the device, so that it opens without a connection. Maps are kept by the app. A new version is fetched
+ * in the background and used the next time the app is opened, never during a trip.
+ */
+const offline = VitePWA({
+  registerType: 'prompt', injectRegister: 'script-defer',
+  workbox: { globPatterns: ['**/*.{html,js,css,woff2,json,png,pbf}'], navigateFallbackDenylist: [/^\/packs\//] },
+  manifest: {
+    name: 'Maps', short_name: 'Maps', display: 'standalone', background_color: '#edf2f4', theme_color: '#edf2f4',
+    icons: [192, 512].map((n) => ({ src: `icon-${n}.png`, sizes: `${n}x${n}`, type: 'image/png', purpose: 'any' })),
+  },
+});
+
+export default defineConfig(({ mode }) => {
+  const source = loadEnv(mode, process.cwd(), 'TRAFFIC_').TRAFFIC_SOURCE;
+  return {
+    plugins: [packs, traffic(source), offline],
+    server: { watch: { ignored: ['**/data/**'] }, fs: { allow: ['.', ...(source ? [dirname(resolve(source))] : [])] } },
+    worker: { format: 'es' },
+  };
+});

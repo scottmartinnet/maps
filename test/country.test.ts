@@ -9,7 +9,7 @@ import { PREFERENCES } from '../src/preferences.ts';
 import { Roads } from '../src/roads.ts';
 import { Router } from '../src/router.ts';
 import { bufferSource } from '../src/source.ts';
-import { buildShortcuts } from '../tools/build-shortcuts.ts';
+import { buildShortcuts, connectingRoads } from '../tools/build-shortcuts.ts';
 import type { Tags } from '../tools/graph-builder.ts';
 import { inside } from '../tools/state-line.ts';
 import { KX, LON, at, file, listedBy, town, whole } from './town.ts';
@@ -66,6 +66,25 @@ test('finds the same way with shortcuts as without, also over a state line', asy
     }
     assert.ok(quick.files.every((f) => f.shortcuts!.held() > 0));
   } finally { rmSync(dir, { recursive: true }); }
+});
+test('uses a small street between two highways in the middle of a long trip', async () => {
+  // Two highways 250 km long, end to end but for a street of 300 m. The other way between them is 40 km around.
+  const highway = { highway: 'primary', maxspeed: '55 mph' }, xs = Array.from({ length: 25 }, (_, i) => i * 100);
+  const streets: [string, string[], Tags?][] = [
+    ...xs.map((x): [string, string[], Tags] => ['One', [`${x},0`, `${x + 100},0`], highway]), ...xs.map((x): [string, string[], Tags] => ['Two', [`${x + 2500},3`, `${x + 2600},3`], highway]),
+    ['Around', ['2500,0', '2500,-200', '2700,-200', '2700,3'], highway], ['Street', ['2500,0', '2500,3'], { highway: 'tertiary' }],
+  ];
+  const dir = mkdtempSync(join(tmpdir(), 'maps-'));
+  try {
+    const path = join(dir, 'roads');
+    writeFileSync(path, Buffer.concat(file(streets)));
+    const found = await connectingRoads(path);
+    assert.ok(!go(new Roads({ roads: whole(file(streets)) }), '50,0', '4950,3').names!.includes('Street'));
+    writeFileSync(path, Buffer.concat(file(streets, {}, [], undefined, found)));
+    await buildShortcuts(path, `${path}s`);
+    const read = (p: string) => bufferSource(new Uint8Array(readFileSync(p)));
+    assert.deepEqual(go(new Roads({ roads: read(path), shortcuts: read(`${path}s`) }), '50,0', '4950,3').names, ['One', 'Street', 'Two']);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 test('searches near first, and finds cities and landmarks in every state', () => {
   const place = (name: string, x: number, more: Partial<NamedPlace> = {}): NamedPlace => ({ name, address: '', area: '', city: '', aliases: '', known: 0, kind: '', phone: '', website: '', hours: '', ...at(`${x},0`), ...more });

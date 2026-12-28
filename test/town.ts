@@ -12,7 +12,7 @@ export const LON = -97.7, LAT = 30.3, KX = 100 / 96115, KY = 100 / 110860;
 type Streets = [string, string[], Tags?][];
 export const town = (streets: Streets, signs: Record<string, Tags> = {}, rules: [string, string, string, string][] = []) => new Roads({ roads: whole(file(streets, signs, rules)) });
 /** The same as a finished file. `within` keeps only one side of a state line. */
-export function file(streets: Streets, signs: Record<string, Tags> = {}, rules: [string, string, string, string][] = [], within?: Inside): Uint8Array[] {
+export function file(streets: Streets, signs: Record<string, Tags> = {}, rules: [string, string, string, string][] = [], within?: Inside, connecting?: Set<number>): Uint8Array[] {
   const ids = new Map<string, number>(), nodes = new Map<number, OsmNode>();
   const id = (k: string) => {
     if (!ids.has(k)) {
@@ -38,7 +38,7 @@ export function file(streets: Streets, signs: Record<string, Tags> = {}, rules: 
   for (const [i, n] of nodes) table.set(i, n);
   const cut = within ? cutRoads(ways, table, within) : { ways, border: new Set<number>() };
   const { graph } = buildGraph(cut.ways, table, relations, { source: 'test', dataDate: '', bbox: [LON - 0.05, LAT - 0.05, LON + 0.05, LAT + 0.05] }, cut.border);
-  return encodeRoads(graph);
+  return encodeRoads(graph, connecting);
 }
 /** Where a node of the town is. */
 export const at = (k: string) => { const [x, y] = k.split(',').map(Number); return { lon: LON + x * KX, lat: LAT + y * KY }; };

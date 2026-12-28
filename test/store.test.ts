@@ -38,14 +38,14 @@ test('two tabs share saved places but not the part of the map in view', () => {
 
 test('avoids tolls unless told otherwise', () => {
   const s = store();
-  assert.deepEqual(s.avoid, { tollRoad: true, highway: false });
+  assert.deepEqual(s.avoid, { tollRoad: true, highway: false, easy: false });
   s.avoid = { ...s.avoid, tollRoad: false };
   assert.equal(s.avoid.tollRoad, false);
 });
 test('restores a backup, and refuses any other file', () => {
   const one = store(), two = store();
   one.toggle(place('A'), 'home');
-  one.avoid = { tollRoad: false, highway: true };
+  one.avoid = { tollRoad: false, highway: true, easy: false };
   two.restore(one.backup());
   assert.equal(two.named('home')?.title, 'A');
   assert.deepEqual(two.avoid, one.avoid);

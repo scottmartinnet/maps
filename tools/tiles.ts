@@ -7,39 +7,52 @@ import type { Graph } from './network.ts';
 
 const TURN = 45;
 
-export function encodeRoads(g: Graph): Uint8Array[] {
-  const nodes = g.nodeLon.length, roads = g.to.length;
-  // A junction goes to the most important layer among its roads, and to the tile it is in. A road goes with the junction it leaves.
-  const nodeLayer = new Uint8Array(nodes).fill(3), nodeTile = new Int32Array(nodes);
-  for (let e = 0; e < roads; e++) {
-    const l = layerOf(g.roadClass[e]);
-    for (const n of [g.from[e], g.to[e]]) if (l < nodeLayer[n]) nodeLayer[n] = l;
-  }
-  for (let n = 0; n < nodes; n++) nodeTile[n] = tileAt(g.nodeLon[n], g.nodeLat[n]);
+/** Everything in one tile, by layer. */
+class Tile {
+  readonly key: number;
+  readonly nodes: number[][] = [[], [], []];
+  readonly roads: number[][] = [[], [], []];
+  readonly strays: number[][] = [[], [], []];
+  readonly cells: Map<number, number[]>[] = [new Map(), new Map(), new Map()];
+  constructor(key: number) { this.key = key; }
+}
 
-  /** Everything in one tile, by layer. */
-  class Tile {
-    readonly key: number;
-    readonly nodes: number[][] = [[], [], []];
-    readonly roads: number[][] = [[], [], []];
-    readonly strays: number[][] = [[], [], []];
-    readonly cells: Map<number, number[]>[] = [new Map(), new Map(), new Map()];
-    constructor(key: number) { this.key = key; }
-  }
-  const tiles = new Map<number, Tile>();
+/**
+ * Where everything goes. A junction goes to the most important layer among its roads, and to the tile it is in. A road goes
+ * with the junction it leaves.
+ */
+function arrange(g: Graph, roadLayer: Uint8Array) {
+  const nodes = g.nodeLon.length, roads = g.to.length, nodeLayer = new Uint8Array(nodes).fill(3), nodeTile = new Int32Array(nodes);
+  for (let e = 0; e < roads; e++) for (const n of [g.from[e], g.to[e]]) if (roadLayer[e] < nodeLayer[n]) nodeLayer[n] = roadLayer[e];
+  for (let n = 0; n < nodes; n++) nodeTile[n] = tileAt(g.nodeLon[n], g.nodeLat[n]);
+  const tiles = new Map<number, Tile>(), nodePlace = new Uint32Array(nodes), roadPlace = new Uint32Array(roads);
   const tile = (key: number) => { let t = tiles.get(key); if (!t) tiles.set(key, t = new Tile(key)); return t; };
-  const nodePlace = new Uint32Array(nodes), roadPlace = new Uint32Array(roads);
   for (let n = 0; n < nodes; n++) if (nodeLayer[n] < 3) nodePlace[n] = tile(nodeTile[n]).nodes[nodeLayer[n]].push(n) - 1;
   for (const t of tiles.values()) {
     for (const list of t.nodes) for (const n of list) for (let e = g.firstOut[n]; e < g.firstOut[n + 1]; e++) {
-      const to = t.roads[layerOf(g.roadClass[e])];
+      const to = t.roads[roadLayer[e]];
       roadPlace[e] = to.push(e) - 1;
       if (to.length >= ROOM) throw new Error('Too many roads in one tile');
     }
   }
+  return { nodeLayer, nodeTile, tiles, tile, nodePlace, roadPlace };
+}
+
+/** Roads in `connecting`, numbered as in the file made without them, go with the main roads whatever their class. */
+export function encodeRoads(g: Graph, connecting: Set<number> = new Set()): Uint8Array[] {
+  const roads = g.to.length, roadLayer = Uint8Array.from(g.roadClass, layerOf);
+  if (connecting.size > 0) {
+    const { nodeTile, roadPlace } = arrange(g, roadLayer), usual = roadLayer.slice();
+    for (let e = 0; e < roads; e++) {
+      if (!connecting.has((nodeTile[g.from[e]] * 4 + usual[e]) * ROOM + roadPlace[e])) continue;
+      roadLayer[e] = 0;
+      if (g.reverse[e] >= 0) roadLayer[g.reverse[e]] = 0;
+    }
+  }
+  const { nodeLayer, nodeTile, tiles, tile, nodePlace, roadPlace } = arrange(g, roadLayer);
   // The roads a trip can start or end on, by the cells they pass through.
   for (let e = 0; e < roads; e++) {
-    if (g.reverse[e] < 0 && g.flags[e] & (Flag.noThrough | Flag.cutThrough)) tile(nodeTile[g.to[e]]).strays[layerOf(g.roadClass[e])].push(e);
+    if (g.reverse[e] < 0 && g.flags[e] & (Flag.noThrough | Flag.cutThrough)) tile(nodeTile[g.to[e]]).strays[roadLayer[e]].push(e);
     if (g.flags[e] & (Flag.geomReversed | Flag.isolated) || g.roadClass[e] === RoadClass.motorway) continue;
     const cells = new Set<number>();
     let x = g.nodeLon[g.from[e]] / 10, y = g.nodeLat[g.from[e]] / 10;
@@ -49,7 +62,7 @@ export function encodeRoads(g: Graph): Uint8Array[] {
       x += dx; y += dy;
     }
     for (const c of cells) {
-      const cx = c % 36000, cy = Math.floor(c / 36000), map = tile(tileOfCell(cx, cy)).cells[layerOf(g.roadClass[e])], key = (cy % 10) * 10 + (cx % 10), list = map.get(key);
+      const cx = c % 36000, cy = Math.floor(c / 36000), map = tile(tileOfCell(cx, cy)).cells[roadLayer[e]], key = (cy % 10) * 10 + (cx % 10), list = map.get(key);
       if (list) list.push(e); else map.set(key, [e]);
     }
   }
@@ -89,14 +102,14 @@ export function encodeRoads(g: Graph): Uint8Array[] {
       const near = [t.key], nearIndex = new Map([[t.key, 0]]);
       const inTile = (key: number) => { let i = nearIndex.get(key); if (i === undefined) nearIndex.set(key, i = near.push(key) - 1); return i; };
       const junction = (n: number) => refer(inTile(nodeTile[n]), nodeLayer[n], nodePlace[n]);
-      const road = (e: number) => refer(inTile(nodeTile[g.from[e]]), layerOf(g.roadClass[e]), roadPlace[e]);
+      const road = (e: number) => refer(inTile(nodeTile[g.from[e]]), roadLayer[e], roadPlace[e]);
       const leavingFrom = t.nodes.slice(0, layer + 1).flat(), above = leavingFrom.length - own.length;
       const base = [0, t.nodes[0].length, t.nodes[0].length + t.nodes[1].length];
 
       const firstOut = new Uint32Array(leavingFrom.length + 1);
       leavingFrom.forEach((n, i) => {
         let count = 0;
-        for (let e = g.firstOut[n]; e < g.firstOut[n + 1]; e++) if (layerOf(g.roadClass[e]) === layer) count++;
+        for (let e = g.firstOut[n]; e < g.firstOut[n + 1]; e++) if (roadLayer[e] === layer) count++;
         firstOut[i + 1] = firstOut[i] + count;
       });
       const arrivalStart = new Uint32Array(own.length + 1), arrivalBearing: number[] = [], arrivalKind: number[] = [];
@@ -119,8 +132,8 @@ export function encodeRoads(g: Graph): Uint8Array[] {
         const r = g.reverse[e];
         if (r < 0) return 0;
         let which = 1;
-        for (let k = g.firstOut[g.to[e]]; k < r; k++) if (layerOf(g.roadClass[k]) === layer) which++;
-        if (which > 255 || layerOf(g.roadClass[r]) !== layer) throw new Error('A road and its other direction are too far apart');
+        for (let k = g.firstOut[g.to[e]]; k < r; k++) if (roadLayer[k] === layer) which++;
+        if (which > 255 || roadLayer[r] !== layer) throw new Error('A road and its other direction are too far apart');
         return which;
       });
       const listed = [...Array(100).keys()].map((c) => (cells.get(c) ?? []).map(road)), cellStart = new Uint32Array(101);

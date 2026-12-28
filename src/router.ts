@@ -1,7 +1,7 @@
 import { BEARING, E6, E7, Flag, RoadClass, bearing, metersBetween, turnAngle } from './graph.ts';
 import { ARRIVES, LAYERS, type Layer, LIGHT_STEP, ROOM, type Roads, type Spot, cellColumn, cellRow, tileOfCell } from './roads.ts';
 import { type Block, type Way, blockOf, cornerOf, WAYS } from './shortcuts.ts';
-import { BUSY, BUSY_ENOUGH, TIMING } from './timing.ts';
+import { BUSY, BUSY_ENOUGH, TIMING, openness } from './timing.ts';
 import type { Preferences } from './preferences.ts';
 import type { TrafficMap } from './traffic.ts';
 import { plainStreet } from './words.ts';
@@ -74,6 +74,8 @@ const FASTEST_MPS = 85 * 0.44704;
 const TURN = 45;
 /** A new name of a highway is worth a step when it lasts this many meters. */
 const LASTING = 5000;
+/** A bend within this many meters is as good as a turn. */
+const SHARP = 300;
 /**
  * Minor roads far from both ends of a trip are left out of the search: nobody crosses the state on side streets.
  * For each road class, how far from the nearer end it still counts, in meters. Short trips are not affected.
@@ -99,6 +101,7 @@ export class Router {
   // Results of the last call to move(), kept here so the search allocates nothing.
   private moveSeconds = 0;
   private movePenalty = 0;
+  private bends = false;
   /** How busy the cross traffic was in the last call to conflict(), leaving out oncoming traffic. */
   private crossed = 0;
   private readonly why: [Reason, number][] = [];
@@ -108,7 +111,10 @@ export class Router {
   constructor(roads: Roads, prefs: Preferences) {
     this.roads = roads;
     this.prefer(prefs);
-    this.pace = Float64Array.from({ length: TIMING.speedFactor.length * 128 }, (_, i) => 1 / ((i % 128) * 0.44704 * TIMING.speedFactor[i >> 7]));
+    this.pace = Float64Array.from({ length: TIMING.speedFactor.length * 128 }, (_, i) => {
+      const roadClass = i >> 7, mph = i % 128;
+      return 1 / (mph * 0.44704 * TIMING.speedFactor[roadClass]);
+    });
   }
 
   /** Driving time along an edge. Traffic only ever makes it longer, so the search stays exact. */
@@ -122,8 +128,13 @@ export class Router {
   prefer(prefs: Preferences) {
     for (const [k, v] of Object.entries(prefs)) if (!(v >= 0)) throw new Error(`Preference ${k} must be zero or more`);
     this.prefs = prefs;
+    this.bends = prefs.bend > 0;
   }
-
+  /** For an unsure driver a road that bends sharply is a turn as well. A wide curve counts less the longer it is. */
+  private bend(l: Layer, e: number): number {
+    const size = Math.abs(turnAngle(l.bearingStart[e] * BEARING, l.bearingEnd[e] * BEARING));
+    return size > TURN ? this.prefs.bend * Math.min(1, SHARP / l.meters[e]) : 0;
+  }
   /** Uses this traffic for the routes from here on, or none. */
   expect(traffic: TrafficMap | null) { this.traffic = traffic; }
   /** Works out the traffic in a layer, unless that was done already. */
@@ -137,8 +148,8 @@ export class Router {
   }
   private edge(number: number): Spot { const s = this.roads.spot(number); this.ready(s.l); return s; }
 
-  private penalize(reason: Reason, explain: boolean) {
-    const s = this.prefs[reason];
+  private penalize(reason: Reason, explain: boolean, share = 1) {
+    const s = Math.round(this.prefs[reason] * share);
     this.movePenalty += s;
     if (explain && s > 0) this.why.push([reason, s]);
   }
@@ -164,7 +175,7 @@ export class Router {
       this.penalize('uTurn', explain);
     } else if ((left || right) && !sameRoundabout) {
       this.moveSeconds += TIMING.turnSlowdown;
-      if (this.arms(N, n) > 2) this.penalize('turn', explain);
+      if (this.bends || this.arms(N, n) > 2) this.penalize('turn', explain);
     }
 
     if (N.lit[n]) {
@@ -172,6 +183,7 @@ export class Router {
       if (!(flagsA & Flag.insideLight)) {
         const since = A.sinceLight[a] * LIGHT_STEP, linked = since > 0 && since <= TIMING.linkedLights;
         this.moveSeconds += (left ? TIMING.lightLeft : right ? TIMING.lightRight : TIMING.lightStraight) * (linked ? TIMING.linkedShare : 1);
+        if (left) this.penalize('litLeft', explain);
       } else if (left) this.moveSeconds += TIMING.lightLeft - TIMING.lightStraight;
     } else if (!sameRoundabout) {
       if (flagsA & Flag.stop) this.moveSeconds += TIMING.stopSign;
@@ -179,6 +191,7 @@ export class Router {
       if (busy > 0) {
         this.moveSeconds += busy * (left ? TIMING.gapLeft : right ? TIMING.gapRight : TIMING.gapStraight);
         if (left && this.crossed >= BUSY_ENOUGH) this.penalize('unprotectedLeft', explain);
+        if (left) this.penalize('openLeft', explain, openness(busy)); else if (!right) this.penalize('openCrossing', explain, openness(this.crossed));
       }
     }
 
@@ -214,7 +227,7 @@ export class Router {
   /** How busy the traffic is that this move has to give way to, with no light. */
   private conflict(A: Layer, a: number, N: Layer, n: number, angle: number): number {
     const left = angle < -TURN, right = angle > TURN, mine = A.roadClass[a], came = A.bearingEnd[a] * BEARING;
-    const mustYield = (A.flags[a] & (Flag.stop | Flag.yield)) !== 0;
+    const mustYield = (A.flags[a] & (Flag.stop | Flag.yield)) !== 0, link = (A.flags[a] & Flag.link) !== 0;
     let worst = 0;
     this.crossed = 0;
     for (let i = N.arrivalStart[n], end = N.arrivalStart[n + 1]; i < end; i++) {
@@ -227,7 +240,8 @@ export class Router {
       if (headOn) gives = left;
       else if (Math.abs(side) > 135) gives = false; // running alongside, or this very road
       else {
-        const iYield = mustYield || theirs < mine;
+        // A link, such as through the median of a highway, gives way to the road it leads to.
+        const iYield = mustYield || theirs < mine || (link && theirs === mine);
         gives = iYield && (side < 0 || !right);
       }
       if (!gives) continue;
@@ -368,7 +382,7 @@ export class Router {
         }
       }
     };
-    const drive = (l: Layer, e: number) => this.time(l, e) * (l.marked !== null && l.marked[e] ? 1.6 : 1);
+    const drive = (l: Layer, e: number) => (this.time(l, e) + (this.bends ? this.bend(l, e) : 0)) * (l.marked !== null && l.marked[e] ? 1.6 : 1);
 
     // The same spot seen from both directions of a two-way road.
     const sides = (s: Snap): { l: Layer; i: number; along: number }[] => {
@@ -408,7 +422,7 @@ export class Router {
           const at = B.base[N.index] + node;
           for (let b = B.firstOut[at], last = B.firstOut[at + 1]; b < last; b++) {
             const goal = goal1.i === b && goal1.l === B ? goal1 : goal2.i === b && goal2.l === B ? goal2 : null;
-            if (goal === null && (B.done[b] || B.roadClass[b] > minor)) continue;
+            if (goal === null && (B.done[b] || (k > 0 && B.roadClass[b] > minor))) continue;
             if (!this.move(A, a, N, node, B, b)) continue;
             if (B.flags[b] & Flag.endsChain && this.inBannedChain(from, B, b)) continue;
             const base = came + this.moveSeconds + this.movePenalty, time = drive(B, b);
@@ -469,8 +483,11 @@ export class Router {
     const from: Way = { number: b.ins[way], junction: b.inJunction[way] > 0, lon: 0, lat: 0, to: 0 };
     return this.cross(b.block, from, [{ number: out, junction, lon: 0, lat: 0, to: 0 }], true).edges;
   }
-  /** The cost of getting from a way into a block to each way out, on main roads inside the block. With `edges`, the roads to the first of them. */
-  cross(block: number, from: Way, outs: Way[], wantEdges = false): { costs: Float32Array; edges: number[] } {
+  /**
+   * The cost of getting from a way into a block to each way out, on main roads inside the block. With `wantEdges`, the roads to the first of them.
+   * With `small`, middle roads count too, and those on the best ways are added to it.
+   */
+  cross(block: number, from: Way, outs: Way[], wantEdges = false, small?: Set<number>): { costs: Float32Array; edges: number[] } {
     const { roads, slots } = this, heap = new Heap(), costs = new Float32Array(outs.length).fill(Infinity), edges: number[] = [];
     const ends: [Map<number, number>, Map<number, number>] = [new Map(), new Map()];
     outs.forEach((o, k) => ends[o.junction ? 1 : 0].set(o.number, k));
@@ -488,13 +505,22 @@ export class Router {
       heap.push(l.slot * ROOM + i, cost);
     };
     const first = roads.spot(from.number);
-    if (from.junction) for (let b = first.l.firstOut[first.i]; b < first.l.firstOut[first.i + 1]; b++) { if (!(first.l.flags[b] & Flag.noThrough)) put(first.l, b, this.time(first.l, b), -1); }
+    const layers = small ? 2 : 1, walked = new Set<number>();
+    if (from.junction) for (let k = 0; k < layers; k++) {
+      const l = first.l.tile.layer(k);
+      if (l) for (let b = l.firstOut[first.i]; b < l.firstOut[first.i + 1]; b++) if (!(l.flags[b] & Flag.noThrough)) put(l, b, this.time(l, b), -1);
+    }
     else put(first.l, first.i, 0, -1);
     /** Whether that was the last thing to find. */
     const found = (k: number | undefined, cost: number, e: number): boolean => {
       if (k === undefined || costs[k] < Infinity) return false;
       costs[k] = cost;
       if (wantEdges) for (let x = e; x >= 0; x = slots[Math.floor(x / ROOM)].prev[x % ROOM]) edges.push(slots[Math.floor(x / ROOM)].first + (x % ROOM));
+      if (small) for (let x = e; x >= 0 && !walked.has(x); x = slots[Math.floor(x / ROOM)].prev[x % ROOM]) {
+        const l = slots[Math.floor(x / ROOM)];
+        walked.add(x);
+        if (l.index > 0) small.add(l.first + (x % ROOM));
+      }
       return --missing === 0;
     };
     while (heap.size > 0) {
@@ -505,11 +531,15 @@ export class Router {
       if (A.prev[a] >= 0 || !(A === first.l && a === first.i)) { if (found(ends[0].get(A.first + a), cost, from)) break; }
       if (blockOf(N.tile.key) !== block) continue;
       if (found(ends[1].get(N.first + node), cost, from)) break;
-      const B = N.tile.layer(0)!;
-      enter(B);
-      for (let b = B.firstOut[node], last = B.firstOut[node + 1]; b < last; b++) {
-        if (B.done[b] || !this.move(A, a, N, node, B, b) || (B.flags[b] & Flag.endsChain && this.inBannedChain(from, B, b))) continue;
-        put(B, b, cost + this.moveSeconds + this.movePenalty + this.time(B, b), from);
+      for (let k = N.index; k < layers; k++) {
+        const B = N.tile.layer(k);
+        if (B === null) continue;
+        enter(B);
+        const at = B.base[N.index] + node;
+        for (let b = B.firstOut[at], last = B.firstOut[at + 1]; b < last; b++) {
+          if (B.done[b] || !this.move(A, a, N, node, B, b) || (B.flags[b] & Flag.endsChain && this.inBannedChain(from, B, b))) continue;
+          put(B, b, cost + this.moveSeconds + this.movePenalty + this.time(B, b), from);
+        }
       }
     }
     this.letGo();
@@ -521,13 +551,19 @@ export class Router {
 
   /** What this router's preferences add up to along any given edges, such as another router's route. */
   price(edges: number[]): Penalty[] {
-    const list: Penalty[] = [], path = edges.map((e) => this.edge(e));
+    const { roads } = this, list: Penalty[] = [], path = edges.map((e) => this.edge(e));
     this.zone = this.zoneAround([edges[0], edges[edges.length - 1]]);
     for (let i = 1; i < path.length; i++) {
       const n = this.between(path[i - 1], path[i], true);
       for (const [reason, seconds] of this.why) list.push({ reason, seconds, lon: this.roads.lon(n), lat: this.roads.lat(n), onto: this.nameOf(path[i]) });
     }
-    return list;
+    if (!this.bends) return list;
+    path.forEach((e, i) => {
+      const seconds = this.bend(e.l, e.i), from = i === 0 ? roads.start(e) : roads.end(path[i - 1]);
+      if (seconds > 0) list.push({ reason: 'bend', seconds, lon: roads.lon(from), lat: roads.lat(from), onto: this.nameOf(e) });
+    });
+    for (const p of list) p.seconds = Math.round(p.seconds);
+    return list.filter((p) => p.seconds > 0);
   }
   /** Works out the move from one edge to the next, and gives the junction between them. */
   private between(a: Spot, b: Spot, explain = false): Spot {

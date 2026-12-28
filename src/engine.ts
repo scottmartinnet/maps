@@ -1,9 +1,10 @@
 import { Corners } from './corners.ts';
 import { sideOf } from './graph.ts';
 import { type Box, type Details, type Place, PlaceSearch } from './places.ts';
-import { type Avoid, NO_PREFERENCES, PREFERENCES, avoiding } from './preferences.ts';
+import { type Avoid, EASY, NO_PREFERENCES, PREFERENCES, avoiding } from './preferences.ts';
 import type { Roads } from './roads.ts';
 import { type Route, Router, type Snap } from './router.ts';
+import { openness } from './timing.ts';
 import { type Traffic, TrafficMap } from './traffic.ts';
 
 export interface Choice { route: Route; note: string }
@@ -95,7 +96,7 @@ export class Engine {
       legs.push(leg);
     }
     const count = stops.filter((p) => !p.via).length - 1;
-    const choices: Choice[] = [{ route: join(legs, stops), note: count > 1 ? `Best for you · ${count} stops` : '' }];
+    const choices: Choice[] = [{ route: join(legs, stops), note: count > 1 ? `${avoid.easy ? 'Easiest' : 'Best for you'} · ${count} stops` : '' }];
     // A dragged route is the one that was asked for, and someone already driving needs one answer.
     if (heading !== undefined || stops.some((p) => p.via)) return choices;
     // Another way for one of the legs, whichever costs the least.
@@ -135,13 +136,17 @@ export class Engine {
   private between(from: Place, to: Place, avoid: Avoid): Choice[] {
     const { router } = this, a = this.spot(from), b = this.spot(to);
     if (!a || !b) return [];
-    const mine = avoiding(avoid, PREFERENCES), plain = avoiding(avoid, NO_PREFERENCES);
+    const mine = avoiding(avoid, PREFERENCES), plain = avoiding({ ...avoid, easy: false }, NO_PREFERENCES);
     router.prefer(mine);
     const best = router.route(a, b);
     if (!best) return [];
     router.prefer(plain);
     const quick = router.route(a, b)!;
     router.prefer(mine);
+    if (avoid.easy) {
+      const other = router.alternative(a, b, [best]), longer = Math.round((best.seconds - quick.seconds) / 60);
+      return [best, ...(other ? [other] : [])].map((route, i) => ({ route, note: [i === 0 ? 'Easiest' : '', openLefts(route), i === 0 && longer > 0 ? `${longer} min longer than the fastest` : ''].filter(Boolean).join(' · ') }));
+    }
     const same = best.edges.join() === quick.edges.join();
     const choices: Choice[] = [{ route: best, note: same ? 'Fastest, and best for you' : 'Best for you' }];
     if (!same) choices.push({ route: { ...quick, penalties: router.price(quick.edges) }, note: 'Fastest' });
@@ -161,6 +166,12 @@ function arriving(route: Route, stops: Place[]): Route {
     return place ? { ...s, name: place.title, side: sideOf(route.points.slice(Math.max(0, s.at - 20), s.at + 1), place.lon, place.lat) } : s;
   });
   return { ...route, steps };
+}
+
+/** What is left of the lefts that an unsure driver dreads. Those over a quiet street do not count. */
+function openLefts(r: Route): string {
+  const n = r.penalties.filter((p) => p.reason === 'openLeft' && p.seconds >= EASY.openLeft * openness(2)).length;
+  return n === 0 ? 'no lefts across traffic without a light' : `${n} left${n > 1 ? 's' : ''} across traffic without a light`;
 }
 
 const total = (r: Route) => r.seconds + r.penaltySeconds;

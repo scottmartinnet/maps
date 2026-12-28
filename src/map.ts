@@ -55,7 +55,15 @@ type Shape = { type: 'Feature'; properties: Record<string, unknown>; geometry: {
 const drawn = new Map<string, Shape[]>();
 export function setData(id: string, features: Shape[]) {
   drawn.set(id, features);
+  if (id === 'chosen') placeNames();
   (map.getSource(id) as maplibre.GeoJSONSource | undefined)?.setData({ type: 'FeatureCollection', features });
+}
+
+const STREET_NAMES = ['roads_labels_minor', 'roads_labels_major'];
+/** With a route on the map, the names of streets go beside them: on the route they would be hard to read, and cut it into pieces. */
+function placeNames() {
+  const beside = (drawn.get('chosen') ?? []).length > 0;
+  for (const id of STREET_NAMES) if (map.getLayer(id)) map.setLayoutProperty(id, 'text-offset', beside ? [0, 1.05] : [0, 0]);
 }
 
 /** Draws the background maps, if there are any, and gets ready for routes and places on top. */
@@ -72,8 +80,9 @@ export async function drawMap() {
   map.setStyle(style(backgrounds.length > 0), { diff: false });
   await new Promise<void>((done) => { map.once('style.load', () => done()); });
   const labels = map.getStyle().layers.find((l) => l.type === 'symbol')?.id, night = dark();
-  // The route goes over the names of streets, whose dark edges would cut it into pieces, but under everything else that is named.
-  const names = map.getLayer('pois') ? 'pois' : labels;
+  // The route goes under the names of streets.
+  const names = map.getLayer(STREET_NAMES[0]) ? STREET_NAMES[0] : labels;
+  placeNames();
   const source = (id: string) => map.addSource(id, { type: 'geojson', data: { type: 'FeatureCollection', features: drawn.get(id) ?? [] } });
   source('outline');
   map.addLayer({ id: 'outline-fill', type: 'fill', source: 'outline', paint: { 'fill-color': '#ea5b0c', 'fill-opacity': 0.06 } }, labels);

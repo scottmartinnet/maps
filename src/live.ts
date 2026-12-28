@@ -1,4 +1,5 @@
-/** The page's side of traffic: asks the source, if this copy of the app has one, and routes with the answer. */
+/** Traffic: asks the source, if this copy of the app was built with one, and routes with the answer. */
+import source from 'virtual:traffic';
 import { engine } from './client.ts';
 import { metersBetween } from './graph.ts';
 import type { Box, Place } from './places.ts';
@@ -8,11 +9,13 @@ import type { Traffic } from './traffic.ts';
 
 const PATIENCE = 8000;
 /** Whether there is a source at all. */
-export const available: boolean = await fetch('/traffic', { signal: AbortSignal.timeout(3000) }).then(async (r) => (await r.json()).ready === true).catch(() => false);
+export const available = source !== null;
 
+/** Null without a connection, or if the source takes too long. */
 export async function trafficIn(areas: Box[]): Promise<Traffic | null> {
-  const answer = await fetch('/traffic', { method: 'POST', body: JSON.stringify(areas), signal: AbortSignal.timeout(PATIENCE) }).catch(() => null);
-  return answer?.ok ? answer.json() as Promise<Traffic> : null;
+  if (!source) return null;
+  const late = new Promise<null>((done) => { setTimeout(() => done(null), PATIENCE); });
+  return Promise.race([source(areas).catch((e) => { console.warn(e); return null; }), late]);
 }
 
 /** Side of the squares traffic is asked for in, in degrees: about a kilometer. */

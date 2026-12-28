@@ -25,6 +25,14 @@ export interface Preferences {
   uTurn: number;
   /** Getting onto a road that is closed right now. */
   closedRoad: number;
+  /** Any left with no light that has to wait for others, also off a busy road. This much if the traffic is heavy, less if it is light. */
+  openLeft: number;
+  /** Driving straight across a road with no light, by how busy it is. */
+  openCrossing: number;
+  /** A left at a light, since the map does not tell which ones have their own green arrow. */
+  litLeft: number;
+  /** A sharp bend in the road itself. */
+  bend: number;
 }
 
 /** So much that it only happens when there is no other way at all. */
@@ -41,15 +49,41 @@ export const PREFERENCES: Preferences = {
   turn: 20,
   uTurn: 300,
   closedRoad: NEVER,
+  openLeft: 0,
+  openCrossing: 0,
+  litLeft: 0,
+  bend: 0,
+};
+/**
+ * For someone who is only at ease in a small town. Any road with lights or crossroads is fine, large or small. Freeways and
+ * what goes with them are not, nor are lefts across traffic without a light, and there should be few turns.
+ */
+export const EASY: Preferences = {
+  tollRoad: 0,
+  highway: NEVER,
+  frontageRoad: 1800,
+  unprotectedLeft: 0,
+  unpaved: 300,
+  cutThrough: 600,
+  turn: 200,
+  uTurn: 900,
+  closedRoad: NEVER,
+  openLeft: 3000,
+  openCrossing: 900,
+  litLeft: 45,
+  bend: 160,
 };
 export const NO_PREFERENCES: Preferences = {
   tollRoad: 0, highway: 0, frontageRoad: 0, unprotectedLeft: 0, unpaved: 0, cutThrough: 0, turn: 0, uTurn: 0, closedRoad: NEVER,
+  openLeft: 0, openCrossing: 0, litLeft: 0, bend: 0,
 };
 
 /** What the settings screen offers to avoid. */
 export const AVOIDABLE = { tollRoad: 'Avoid tolls', highway: 'Avoid highways' } as const;
-export type Avoid = Record<keyof typeof AVOIDABLE, boolean>;
-export const AVOID: Avoid = { tollRoad: true, highway: false };
+/** `easy` is the mode for an unsure driver. */
+export type Avoid = Record<keyof typeof AVOIDABLE | 'easy', boolean>;
+export const AVOID: Avoid = { tollRoad: true, highway: false, easy: false };
 export function avoiding(avoid: Avoid, prefs: Preferences): Preferences {
+  if (avoid.easy) prefs = EASY;
   return { ...prefs, tollRoad: avoid.tollRoad ? NEVER : prefs.tollRoad, highway: avoid.highway ? NEVER : prefs.highway };
 }
