@@ -14,6 +14,8 @@ export interface Place {
   heading?: number;
   /** A point the route was dragged through. It is not a stop. */
   via?: boolean;
+  /** The home of whoever drives there. */
+  home?: boolean;
 }
 export interface Details { phone: string; website: string; hours: string; outline: [number, number][][] }
 const FILLERS = new Set(['at', 'in', 'near', 'the', 'and', 'of']), SETTLED = new Set(['City', 'Town', 'Village', 'Hamlet', 'Suburb', 'Neighbourhood', 'Neighborhood']), TOWNS = new Set(['City', 'Town', 'Village']);

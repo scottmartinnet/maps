@@ -208,7 +208,8 @@ export function startDrive(first: Route, store: Store, trip: Trip, simulated = f
   const showNext = () => {
     if (!latest) return;
     const { steps } = drive.route, i = peeking ?? latest.next, s = steps[i];
-    showStep(s, latest.arrived ? '' : peeking === null ? distance(latest.toNext) : distance(steps[i - 1]?.meters ?? 0), peeking !== null || latest.toNext < 900);
+    if (latest.arrived && s.home) banner.replaceChildren(icon('home'), el('div', {}, el('span', { textContent: 'Welcome home' })));
+    else showStep(s, latest.arrived ? '' : peeking === null ? distance(latest.toNext) : distance(steps[i - 1]?.meters ?? 0), peeking !== null || latest.toNext < 900);
     banner.classList.toggle('peeking', peeking !== null && peeking !== latest.next);
     // The turn right after, when there is little time between the two.
     const then = steps[i + 1], close = peeking === null && !latest.arrived && s.kind !== 'arrive' && s.meters < 400 && then;
@@ -368,7 +369,8 @@ export function startDrive(first: Route, store: Store, trip: Trip, simulated = f
     const { steps } = drive.route, last = steps[steps.length - 1], keep = el('button', { type: 'button', className: 'plain' }, icon('parking'), 'Save parking spot');
     keep.onclick = () => { trip.park(latest!.lon, latest!.lat); keep.textContent = 'Saved as “Parked car”'; keep.disabled = true; };
     offer.replaceChildren(el('div', {}, el('strong', { textContent: last.name || 'You have arrived' }), el('span', { textContent: last.side ? `On the ${last.side}` : '' })), keep);
-    offer.hidden = false;
+    // Nobody loses the car at home.
+    offer.hidden = last.home === true;
     others = [];
     showOthers();
   }

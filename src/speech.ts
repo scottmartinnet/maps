@@ -53,6 +53,7 @@ function withLanes(route: Route, i: number, short = false): string {
 /** What kind of stop there is right before a turn, if any. */
 const haltAt = (s: Step) => (['exit', 'ramp', 'merge', 'roundabout', 'arrive'].includes(s.kind) ? null : s.light ? 'light' : s.stop ? 'stop sign' : null);
 const destination = (s: Step, will: boolean) => {
+  if (s.home) return will ? 'you will be home' : 'welcome home';
   const what = s.name ? road(s.name) : 'your destination';
   return s.side ? `${what} ${will ? 'will be' : 'is'} on the ${s.side}` : will ? `you will arrive at ${what}` : `you have arrived at ${what}`;
 };

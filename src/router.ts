@@ -33,6 +33,8 @@ export interface Step {
   at: number;
   /** When arriving: the side of the road the place is on. */
   side?: 'left' | 'right';
+  /** When arriving: this is home, where nobody needs to be told the address. */
+  home?: boolean;
 }
 
 export interface Leg { edges: number[]; start: Snap; end: Snap }

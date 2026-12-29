@@ -185,7 +185,10 @@ async function showTraffic(again = true) {
 let settled = 0;
 map.on('moveend', () => { clearTimeout(settled); settled = window.setTimeout(() => void showTraffic(false), 400); });
 setInterval(() => { if (trafficOn() && document.visibilityState === 'visible') void showTraffic(); }, 120_000);
-async function findRoutes(stops: Place[], tell: (share: number) => void): Promise<Choice[]> {
+/** Marks the one that is home. */
+const withHome = (stops: Place[]) => stops.map((p) => (store.savedAs(p).includes('home') ? { ...p, home: true } : p));
+async function findRoutes(places: Place[], tell: (share: number) => void): Promise<Choice[]> {
+  const stops = withHome(places);
   const answer = trafficOn() ? await routesNow(stops, store.avoid, tell) : { found: await routesWatched(tell, stops, store.avoid, null), live: false, traffic: null };
   ({ live, traffic: counted } = answer);
   recorder.note('routes', null, { stops, avoid: store.avoid, choices: answer.found, traffic: counted });
@@ -657,7 +660,7 @@ async function newWay(from: Place, later: (Place | null)[]): Promise<Choice | nu
 const underway: Trip = {
   reroute: (from, passed) => newWay(from, ends.slice(1 + passed)),
   async look(from, passed, route) {
-    const stops = [from, ...ends.slice(1 + passed)] as Place[];
+    const stops = withHome([from, ...ends.slice(1 + passed)] as Place[]);
     const { found, live, traffic } = trafficOn() ? await underwayNow(stops, route, passed, store.avoid)
       : { found: await engine.underway(stops, route, passed, store.avoid, null), live: false, traffic: null };
     // The traffic of every minute would be a lot to send. How it slows this route says most of it.

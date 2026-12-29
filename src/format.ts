@@ -78,7 +78,7 @@ export function stepText(s: Step): string {
   const road = s.name || 'an unnamed road';
   switch (s.kind) {
     case 'start': return `Start on ${road}`;
-    case 'arrive': return s.name ? `Arrive at ${s.name}` : 'Arrive';
+    case 'arrive': return s.home ? 'Arrive home' : s.name ? `Arrive at ${s.name}` : 'Arrive';
     case 'straight': return `Continue onto ${road}`;
     case 'exit': case 'ramp': {
       // Signs can list many places. The first two will do.

@@ -171,13 +171,14 @@ export class Engine {
   }
 }
 
-/** Says on arrival which place it is, and on which side of the road. */
+/** Says on arrival which place it is, and on which side of the road. Not at home: that is known. */
 function arriving(route: Route, stops: Place[]): Route {
   const places = stops.slice(1).filter((p) => !p.via);
   let next = 0;
   const steps = route.steps.map((s) => {
     if (s.kind !== 'arrive') return s;
     const place = places[next++];
+    if (place?.home) return { ...s, name: place.title, home: true };
     return place ? { ...s, name: place.title, side: sideOf(route.points.slice(Math.max(0, s.at - 20), s.at + 1), place.lon, place.lat) } : s;
   });
   return { ...route, steps };

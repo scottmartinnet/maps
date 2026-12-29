@@ -144,4 +144,7 @@ test('words a turn by its lights, stop signs, lanes and what follows', () => {
   const round = on({ kind: 'right' }, { kind: 'roundabout', nth: 2, name: 'B Street' });
   assert.equal(atTurn(round, 1, true), "Turn right. Then at the traffic circle, you'll take the second exit onto B Street");
   assert.equal(atTurn(on({ kind: 'arrive', side: 'left' }), 1, false), 'Your destination is on the left');
+  const home = on({ kind: 'arrive', name: '12 Elm Street', home: true });
+  assert.equal(atTurn(home, 1, false), 'Welcome home');
+  assert.equal(ahead(home, 1, 800, 0), 'In half a mile, you will be home');
 });
