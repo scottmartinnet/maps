@@ -26,6 +26,8 @@ export function prepareMaps(active: Pack[]): () => void {
   let busy = false, message = '';
   /** The region the device is in. */
   let here: string | null = null;
+  /** The list is on the screen. */
+  let drawn = false;
 
   async function drawMaps() {
     const have = await engine.stored(), catalog = await fetch('maps.json', { cache: 'no-store' })
@@ -114,14 +116,18 @@ export function prepareMaps(active: Pack[]): () => void {
     const { lon, lat } = await currentPlace(), rows = (await import('./region-rows.json')).default, found = regionAt(rows, lon, lat);
     if (found === here) return;
     here = found;
+    if (!drawn) return;
     await drawMaps();
+    // The rows have moved: a press right now was meant for another one.
+    maps.inert = true;
+    setTimeout(() => { maps.inert = false; }, 800);
   }
   return () => {
-    // Without a position, they are only in order of name.
-    void findRegion().catch(() => {});
+    // Without a position, they are only in order of name. The list waits a moment for it, so that it does not change under the pointer.
+    const found = findRegion().catch(() => {}), moment = new Promise((done) => { setTimeout(done, drawn ? 0 : 2000); });
     box.showModal();
     message = '';
     note.textContent = 'Checking for newer maps…';
-    void drawMaps().catch((e) => { note.textContent = (e as Error).message; });
+    void Promise.race([found, moment]).then(() => { drawn = true; return drawMaps(); }).catch((e) => { note.textContent = (e as Error).message; });
   };
 }
