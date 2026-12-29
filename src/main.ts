@@ -18,6 +18,8 @@ import type { Route } from './router.ts';
 import { prepareSettings } from './settings.ts';
 import { type Saved, Store } from './store.ts';
 import { isNight } from './sun.ts';
+import type { Traffic } from './traffic.ts';
+import { canReport, openReport, prepareUsage, recorder } from './usage.ts';
 
 const store = new Store(localStorage, sessionStorage);
 const content = $('#content'), sheet = $('#sheet');
@@ -113,6 +115,8 @@ map.on('moveend', () => { const c = map.getCenter(); store.view = { lon: c.lng, 
 const trafficOn = () => plugin !== null && store.traffic;
 /** Whether the routes shown count traffic. */
 let live = false, trafficAsked = 0;
+/** The traffic the last routes were worked out with. */
+let counted: Traffic | null = null;
 /** Draws the traffic in view, if wanted. */
 async function showTraffic() {
   const mine = ++trafficAsked;
@@ -124,9 +128,9 @@ let settled = 0;
 map.on('moveend', () => { clearTimeout(settled); settled = window.setTimeout(showTraffic, 400); });
 setInterval(() => { if (trafficOn() && document.visibilityState === 'visible') void showTraffic(); }, 120_000);
 async function findRoutes(stops: Place[]): Promise<Choice[]> {
-  if (!trafficOn()) { live = false; return engine.routes(stops, store.avoid, null); }
-  const answer = await routesNow(stops, store.avoid);
-  live = answer.live;
+  const answer = trafficOn() ? await routesNow(stops, store.avoid) : { found: await engine.routes(stops, store.avoid, null), live: false, traffic: null };
+  ({ live, traffic: counted } = answer);
+  recorder.note('routes', null, { stops, avoid: store.avoid, choices: answer.found, traffic: counted });
   return answer.found;
 }
 
@@ -489,12 +493,18 @@ function tools(r: Route): Node {
     b.onclick = act;
     return b;
   };
+  const drive = (simulated: boolean) => () => {
+    recorder.pretend = simulated;
+    recorder.note('drive', { stops: ends, avoid: store.avoid, chosen, choices, traffic: counted });
+    startDrive(r, store, underway, simulated);
+  };
   const guide = (start: () => void) => () => { history.pushState({ at: 'trip', ends, guiding: true }, ''); start(); look(); };
   return el('div', { className: 'tools' },
-    ...(ends[0]?.live ? [button('locate', 'Start', guide(() => startDrive(r, store, underway)), 'plain main')] : []),
+    ...(ends[0]?.live ? [button('locate', 'Start', guide(drive(false)), 'plain main')] : []),
     button('list', 'Steps', guide(() => startPreview(r, underway.leave))),
-    button('play', 'Simulate', guide(() => startDrive(r, store, underway, true))),
-    ...(ends.filter((p) => !p?.via).length < 10 ? [button('search', 'Add a stop on the way', () => showAlong(r))] : []));
+    button('play', 'Simulate', guide(drive(true))),
+    ...(ends.filter((p) => !p?.via).length < 10 ? [button('search', 'Add a stop on the way', () => showAlong(r))] : []),
+    ...(canReport ? [button('report', 'Report a problem', openReport)] : []));
 }
 /** Goes on from a position on the way, along a route to the stops still ahead. */
 function goOn(from: Place, later: (Place | null)[], choice: Choice) {
@@ -507,6 +517,7 @@ function goOn(from: Place, later: (Place | null)[], choice: Choice) {
 async function newWay(from: Place, later: (Place | null)[]): Promise<Choice | null> {
   const [best] = await findRoutes([from, ...later] as Place[]);
   if (!best) return null;
+  recorder.note('new route', { stops: [from, ...later], avoid: store.avoid, choice: best, traffic: counted });
   goOn(from, later, best);
   return best;
 }
@@ -515,11 +526,16 @@ const underway: Trip = {
   reroute: (from, passed) => newWay(from, ends.slice(1 + passed)),
   async look(from, passed, route) {
     const stops = [from, ...ends.slice(1 + passed)] as Place[];
-    if (!trafficOn()) return { ...await engine.underway(stops, route, passed, store.avoid, null), live: false };
-    const { found, live } = await underwayNow(stops, route, passed, store.avoid);
+    const { found, live, traffic } = trafficOn() ? await underwayNow(stops, route, passed, store.avoid)
+      : { found: await engine.underway(stops, route, passed, store.avoid, null), live: false, traffic: null };
+    // The traffic of every minute would be a lot to send. How it slows this route says most of it.
+    recorder.note('look', { live, seconds: found.same.seconds, delay: found.same.delay, stretches: found.same.stretches, others: found.others.map(({ route: { seconds, meters }, note }) => ({ seconds, meters, note })) }, { stops, others: found.others, traffic });
     return { ...found, live };
   },
-  take: (other, from, passed) => goOn(from, ends.slice(1 + passed), other),
+  take(other, from, passed) {
+    recorder.note('take', { from, choice: other });
+    goOn(from, ends.slice(1 + passed), other);
+  },
   // With the stop go the points the route was dragged through to get there.
   skip(from, passed) { const later = ends.slice(1 + passed); return newWay(from, later.slice(later.findIndex((p) => !p?.via) + 1)); },
   park(lon, lat) {
@@ -629,6 +645,10 @@ addEventListener('storage', (e: StorageEvent) => {
   if (e.key === 'maps.map' && e.newValue !== JSON.stringify(packs.map(buildOf).join())) location.reload();
 });
 void showTraffic();
+prepareUsage(store, () => ({ app: __BUILD__, maps: store.map, device: navigator.userAgent, settings: { avoid: store.avoid, units: store.units, voice: store.voice, traffic: trafficOn() } }), () => {
+  const { lng, lat } = map.getCenter();
+  return { view, ends, chosen, live, guiding: guiding(), text: content.innerText.slice(0, 2000), map: { lon: lng, lat, zoom: map.getZoom() }, screen: [innerWidth, innerHeight] };
+});
 void prepareLocation((e) => show(e.message));
 apply(view, !last || view.at === 'trip');
 ends.forEach((p, i) => { if (p?.live) void useLocation(i); });

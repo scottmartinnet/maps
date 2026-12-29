@@ -8,6 +8,7 @@ import { chase, drawAhead, drawNear, drawOthers, drawSlow, drawTurn, drawTurns, 
 import type { Place } from './places.ts';
 import type { Route, Step } from './router.ts';
 import type { Store, Voice } from './store.ts';
+import { canReport, openReport, recorder } from './usage.ts';
 
 const guide = $('#guide'), banner = $('#banner'), after = $('#after'), offer = $('#offer'), ahead = $('#ahead'), controls = $('#controls'), bar = $('#progress'), speedometer = $('#speed'), road = $('#road'), recenter = $('#recenter');
 /** How often to look for faster ways and new traffic, in seconds. */
@@ -123,6 +124,7 @@ export function startDrive(first: Route, store: Store, trip: Trip, simulated = f
 
   // Voice
   const say = (text: string, alert = false) => {
+    recorder.note('say', { text });
     if (store.voice === 'off' || (store.voice === 'alerts' && !alert)) return;
     const u = new SpeechSynthesisUtterance(text);
     u.lang = 'en-US';
@@ -233,6 +235,8 @@ export function startDrive(first: Route, store: Store, trip: Trip, simulated = f
     speedometer.replaceChildren(...(limit ? [el('div', { className: 'limit', ariaLabel: `Speed limit ${limit}` }, el('small', { textContent: 'Limit' }), String(limit))] : []),
       el('div', { ariaLabel: `Speed ${fast}` }, String(fast), el('small', { textContent: speedUnit() })));
   };
+  const reporting = button('report', 'Report a problem', openReport);
+  reporting.append(el('span', { textContent: 'Report' }));
   const VOICES: Record<Voice, [IconName, string]> = { all: ['sound', 'Voice on'], alerts: ['alerts', 'Only alerts'], off: ['quiet', 'Voice off'] };
   function drawControls() {
     const voices = Object.keys(VOICES) as Voice[];
@@ -251,7 +255,8 @@ export function startDrive(first: Route, store: Store, trip: Trip, simulated = f
     voice.removeAttribute('aria-pressed');
     controls.replaceChildren(voice,
       toggle('overview', 'Whole route', 'Whole route', view === 'overview', () => look(view === 'overview' ? 'follow' : 'overview')),
-      toggle('compass', 'Keep north up', 'North up', store.northUp, () => { store.northUp = !store.northUp; if (view === 'follow') center(); drawControls(); }));
+      toggle('compass', 'Keep north up', 'North up', store.northUp, () => { store.northUp = !store.northUp; if (view === 'follow') center(); drawControls(); }),
+      ...(canReport ? [reporting] : []));
   }
 
   // Other ways
@@ -285,7 +290,8 @@ export function startDrive(first: Route, store: Store, trip: Trip, simulated = f
     if (!offer.hidden) return;
     const yes = el('button', { type: 'button', className: 'plain main', textContent: 'Take it' }), no = el('button', { type: 'button', className: 'plain', textContent: 'No thanks' });
     yes.onclick = () => take(other);
-    no.onclick = () => { offer.hidden = true; refused = performance.now(); };
+    recorder.note('offer', { saves });
+    no.onclick = () => { recorder.note('refuse', {}); offer.hidden = true; refused = performance.now(); };
     offer.replaceChildren(el('div', {}, el('strong', { textContent: `Save ${duration(saves)}` }), el('span', { textContent: 'There is a faster way now.' })), yes, no);
     offer.hidden = false;
     say(`There is a faster way now. It saves ${duration(saves).replace('min', 'minutes').replace(/^1 minutes/, 'a minute')}.`, true);
@@ -324,7 +330,7 @@ export function startDrive(first: Route, store: Store, trip: Trip, simulated = f
     const found = await act(here(), latest.passed).catch(() => null);
     looking = false;
     if (stopped) return;
-    if (found) follow(found.route); else message('No route from here');
+    if (found) follow(found.route); else { recorder.note('no route', {}); message('No route from here'); }
   }
 
   function show(p: Progress) {
@@ -343,7 +349,7 @@ export function startDrive(first: Route, store: Store, trip: Trip, simulated = f
     if (p.lost) { void change((from, n) => trip.reroute(from, n)); return; }
     if (looking && banner.querySelector('strong') === null) return;
     showNext();
-    if (p.arrived && !arrived) finish();
+    if (p.arrived && !arrived) { recorder.note('arrive', {}); finish(); }
     arrived = p.arrived;
   }
   function finish() {
@@ -354,7 +360,11 @@ export function startDrive(first: Route, store: Store, trip: Trip, simulated = f
     others = [];
     showOthers();
   }
-  const moved = (at: Fix) => { fix = at; heardAt = performance.now(); bar.classList.remove('deaf'); show(drive.move(at)); };
+  const moved = (at: Fix) => { fix = at; heardAt = performance.now(); bar.classList.remove('deaf');
+    const p = drive.move(at);
+    recorder.note('fix', { ...at, along: p.along, next: p.next, lost: p.lost, left: p.seconds });
+    show(p);
+  };
 
   // A made-up car, for trying out a route without driving it.
   let car = { along: 0 }, hurry = 1;
@@ -383,6 +393,9 @@ export function startDrive(first: Route, store: Store, trip: Trip, simulated = f
   let ending = () => {};
   open(() => {
     stopped = true;
+    recorder.note('end', { arrived });
+    recorder.pretend = false;
+    void recorder.flush().then(() => recorder.send()).catch((e) => console.warn(e));
     ending();
     clearInterval(timer);
     cancelAnimationFrame(gliding);

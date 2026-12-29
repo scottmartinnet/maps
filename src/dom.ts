@@ -36,6 +36,7 @@ const ICONS = {
   compass: 'M12 3l4.5 17-4.5-3-4.5 3z',
   play: 'M8 5l11 7-11 7z',
   up: 'M5 15l7-7 7 7',
+  report: 'M5 21V4.5c5-3 9 3 14 0v9.5c-5 3-9-3-14 0',
   parking: 'M5 3.5h14v17H5zM10 17V7.5h3a2.7 2.7 0 0 1 0 5.4h-3',
   next: 'M9 5l7 7-7 7',
   previous: 'M15 5l-7 7 7 7',

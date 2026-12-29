@@ -259,3 +259,13 @@ body.guiding .me i::after { content: ''; position: absolute; inset: 7px 9px 9px;
   .guiding .maplibregl-ctrl-bottom-right .maplibregl-ctrl-group { display: none; }
   body.guiding { --covered: 78px !important; }
 }
+
+/* Reporting a problem */
+.report { width: min(420px, calc(100vw - 32px)); padding: 18px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); color: var(--text); }
+.report::backdrop { background: #14304a66; }
+.report h2 { margin: 0 0 10px; font-size: 17px; font-weight: 600; }
+.report textarea { width: 100%; box-sizing: border-box; padding: 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--soft); color: inherit; font: inherit; font-size: 16px; resize: vertical; }
+.report .note { margin: 8px 0 14px; color: var(--dim); font-size: 13px; }
+.report .row { display: flex; justify-content: flex-end; gap: 8px; }
+.report .main { background: var(--fill); color: #fff; }
+.report .main:disabled { opacity: .5; }

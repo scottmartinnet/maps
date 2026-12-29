@@ -6,6 +6,7 @@ import { broken, plugin } from './live.ts';
 import { add, remove } from './plugins.ts';
 import { AVOIDABLE, type Avoid } from './preferences.ts';
 import type { Store, Theme, Units } from './store.ts';
+import { canReport, openReport, recorder } from './usage.ts';
 
 const panel = $('#settings');
 const size = (bytes: number) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`);
@@ -126,6 +127,22 @@ export function prepareSettings(store: Store, active: Pack[], changed: () => voi
       ...(there ? [button('Remove', () => { remove(); location.reload(); })] : []));
   }
 
+  const usageNote = el('p', { className: 'note', role: 'status' });
+  async function tellUsage() {
+    const n = await recorder.waiting();
+    usageNote.textContent = [n > 0 ? `${n} ${n === 1 ? 'file' : 'files'} waiting to be sent.` : '', recorder.problem].filter(Boolean).join(' ');
+  }
+  function drawUsage(): Node[] {
+    if (!canReport) return [];
+    const box = el('input', { type: 'checkbox', checked: store.record });
+    box.onchange = () => { store.record = box.checked; };
+    return [el('h2', { textContent: 'Help improve this app' }),
+      el('div', { className: 'avoid' }, el('label', {}, box, el('span', {}, 'Record usage data',
+        el('small', { textContent: 'Sends the trips you drive to the makers of this app: where you went and when, the routes, the traffic and what was said. Your name is not asked for, but trips can show where you live.' })))),
+      el('div', { className: 'row' }, button('Report a problem', openReport)), usageNote,
+      el('p', { className: 'note', textContent: `This browser is known as ${store.device}.` })];
+  }
+
   function backUp() {
     const url = URL.createObjectURL(new Blob([store.backup()], { type: 'application/json' }));
     el('a', { href: url, download: `maps-${new Date().toLocaleDateString('sv')}.json` }).click();
@@ -157,10 +174,12 @@ export function prepareSettings(store: Store, active: Pack[], changed: () => voi
         el('p', { className: 'note', textContent: 'Download a map, then add its files here. They are copied into this browser and work offline, so the downloads can be deleted. All maps are used together.' }),
         el('h2', { textContent: 'Plugin' }), drawPlugin(), pluginFile, pluginNote,
         el('p', { className: 'note', textContent: 'Kept in this browser. A plugin can see everything in this app, so only add one you trust.' }),
+        ...drawUsage(),
         el('h2', { textContent: 'Places and settings' }),
         el('div', { className: 'row' }, button('Save a backup', backUp), button('Restore', () => choose.click()),
           button('Clear recent places', () => { store.clearRecents(); status.textContent = 'Cleared.'; })), choose, status),
     );
+    void tellUsage();
     void drawMaps().catch((e) => { note.textContent = (e as Error).message; });
   }
   panel.addEventListener('keydown', (e) => { if (e.key === 'Escape') panel.hidden = true; });

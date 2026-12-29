@@ -51,8 +51,8 @@ function begin(line: [number, number][]): [number, number][] {
 /** Roads whose traffic is not known look free, so a new route is checked in turn, at most this many times. */
 const ROUNDS = 4;
 /** Asks for routes with the traffic along them, and again for as long as the answer goes where the traffic was not known. */
-async function settle<T>(first: T, ask: (now: Traffic) => Promise<T>, lines: (found: T) => [number, number][][]): Promise<{ found: T; live: boolean }> {
-  let found = first, live = false;
+async function settle<T>(first: T, ask: (now: Traffic) => Promise<T>, lines: (found: T) => [number, number][][]): Promise<{ found: T; live: boolean; traffic: Traffic | null }> {
+  let found = first, live = false, traffic: Traffic | null = null;
   const known = new Set<string>(), ahead = () => lines(found).map(begin);
   for (let round = 0; round < ROUNDS; round++) {
     if ([...squaresAlong(ahead(), 0)].every((s) => known.has(s))) break;
@@ -60,9 +60,10 @@ async function settle<T>(first: T, ask: (now: Traffic) => Promise<T>, lines: (fo
     const now = await trafficIn(boxes(known));
     if (!now) break;
     found = await ask(now);
+    traffic = now;
     live = true;
   }
-  return { found, live };
+  return { found, live, traffic };
 }
 /** Routes with traffic. `live` says whether the traffic was known. */
 export const routesNow = async (stops: Place[], avoid: Avoid) =>

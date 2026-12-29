@@ -47,6 +47,17 @@ export class Store {
   /** Only matters where there is a source of traffic. */
   get traffic(): boolean { return this.read('traffic', false); }
   set traffic(traffic: boolean) { this.write('traffic', traffic); }
+  /** Whether to record how the app is used. Only if asked to: it is where someone drives. */
+  get record(): boolean { return this.read('record', false); }
+  set record(record: boolean) { this.write('record', record); }
+  /** A made-up name for this browser, which says nothing about who uses it. */
+  get device(): string {
+    const known = this.read('device', '');
+    if (known) return known;
+    const made = Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) => b.toString(16).padStart(2, '0')).join('');
+    this.write('device', made);
+    return made;
+  }
   get voice(): Voice { return this.read('voice', 'all'); }
   set voice(voice: Voice) { this.write('voice', voice); }
   /** While being guided, keep north at the top instead of the road ahead. */

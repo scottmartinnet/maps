@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import sirv from 'sirv';
 import { VitePWA } from 'vite-plugin-pwa';
@@ -27,6 +28,7 @@ const offline = VitePWA({
 export default defineConfig({
   // Works at any address, such as a folder of a site.
   base: './',
+  define: { __BUILD__: JSON.stringify(execFileSync('git', ['describe', '--always', '--dirty'], { encoding: 'utf8' }).trim()) },
   plugins: [packs, offline],
   server: { watch: { ignored: ['**/data/**'] } },
   worker: { format: 'es' },
