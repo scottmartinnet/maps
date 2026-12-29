@@ -261,13 +261,13 @@ export function visibleBox(): Box {
   return [Math.min(a.lng, b.lng), Math.min(a.lat, b.lat), Math.max(a.lng, b.lng), Math.max(a.lat, b.lat)];
 }
 /** Keeps a moving car in the lower part of the map, so that more of the road ahead is in view. */
-export function chase(lon: number, lat: number, bearing: number, zoom: number) {
-  map.easeTo({ center: [lon, lat], bearing, zoom, offset: [0, map.getContainer().clientHeight * 0.2], duration: 1100, easing: (t) => t });
+export function chase(lon: number, lat: number, bearing: number, zoom: number, animate = true) {
+  map.easeTo({ center: [lon, lat], bearing, zoom, offset: [0, map.getContainer().clientHeight * 0.2], duration: 1100, easing: (t) => t, animate });
 }
 /** `by` is the press that asked for it, which makes it count as moving the map by hand. `north` also turns the map north. */
-export function focus(lon: number, lat: number, zoom = Math.max(map.getZoom(), 15), { by, north }: { by?: Event; north?: boolean } = {}) {
+export function focus(lon: number, lat: number, zoom = Math.max(map.getZoom(), 15), { by, north, animate = true }: { by?: Event; north?: boolean; animate?: boolean } = {}) {
   const p = padding();
-  map.easeTo({ center: [lon, lat], zoom, ...(north && { bearing: 0 }), offset: [((p.left ?? 0) - (p.right ?? 0)) / 2, ((p.top ?? 0) - (p.bottom ?? 0)) / 2] }, by && { originalEvent: by });
+  map.easeTo({ center: [lon, lat], zoom, ...(north && { bearing: 0 }), animate, offset: [((p.left ?? 0) - (p.right ?? 0)) / 2, ((p.top ?? 0) - (p.bottom ?? 0)) / 2] }, by && { originalEvent: by });
 }
 /** What part of the map is in view, and how. */
 export interface Camera { lon: number; lat: number; zoom: number; bearing: number }

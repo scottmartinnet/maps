@@ -4,7 +4,7 @@ import { $, el, icon, type IconName } from './dom.ts';
 import { type Fix, type Progress, Drive, MOVING, around } from './drive.ts';
 import { arrival, distance, duration, laneIcon, speed, speedUnit, stepIcon, stepText } from './format.ts';
 import { onMove, placeDot, releaseDot } from './location.ts';
-import { chase, drawAhead, drawNear, drawOthers, drawSlow, drawTurn, drawTurns, fit, focus, map } from './map.ts';
+import { appear, chase, drawAhead, drawNear, drawOthers, drawSlow, drawTurn, drawTurns, fit, focus, map } from './map.ts';
 import type { Place } from './places.ts';
 import type { Route, Step } from './router.ts';
 import type { Store, Voice } from './store.ts';
@@ -79,7 +79,7 @@ function onSwipe(act: (by: 1 | -1) => void) {
 /** Looks through the steps of a route, one by one. */
 export function startPreview(route: Route, leave: () => void) {
   open(() => {});
-  let i = 0;
+  let i = 0, shown = false;
   const go = (to: number) => {
     if (to < 0 || to >= route.steps.length) return;
     i = to;
@@ -87,7 +87,8 @@ export function startPreview(route: Route, leave: () => void) {
     showStep(s, i === 0 ? '' : distance(route.steps[i - 1].meters));
     drawTurn(around(route.points, s.at));
     listSteps(route.steps, 0, i, go);
-    focus(s.lon, s.lat, 17);
+    if (shown) focus(s.lon, s.lat, 17); else void appear(() => focus(s.lon, s.lat, 17, { animate: false }));
+    shown = true;
     const back = button('previous', 'Previous step', () => go(i - 1)), on = button('next', 'Next step', () => go(i + 1)), out = button('close', 'Close', leave);
     back.disabled = i === 0;
     on.disabled = i === route.steps.length - 1;
@@ -138,7 +139,14 @@ export function startDrive(first: Route, store: Store, trip: Trip, simulated = f
     const v = fix?.speed ?? 0, usual = v > 25 ? 15.3 : v > 13 ? 16.2 : 17;
     return latest && latest.toNext < 180 && !latest.lost ? Math.max(usual, 17) : usual;
   };
-  const center = () => { if (latest) chase(latest.lon, latest.lat, store.northUp ? 0 : latest.bearing, zoom()); };
+  /** The map is at the car. From the whole route it goes there at once, and from then on it moves along. */
+  let near = false;
+  const center = () => {
+    if (!latest) return;
+    const { lon, lat, bearing } = latest, go = () => chase(lon, lat, store.northUp ? 0 : bearing, zoom(), near);
+    if (near) go(); else void appear(go);
+    near = true;
+  };
   const rest = () => (latest ? [[latest.lon, latest.lat] as [number, number], ...drive.route.points.slice(drive.spot(latest.along).i + 1)] : drive.route.points);
   const look = (to: typeof view) => {
     view = to;
