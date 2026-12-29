@@ -18,7 +18,7 @@ const CATALOG = 'data/packs/catalog.json';
  */
 const offline = VitePWA({
   registerType: 'prompt', injectRegister: 'script-defer',
-  workbox: { globPatterns: ['**/*.{html,js,css,woff2,json,png,pbf,pmtiles}'], maximumFileSizeToCacheInBytes: 16e6, globIgnores: ['maps.json'], navigateFallbackDenylist: [/\/packs\//] },
+  workbox: { globPatterns: ['**/*.{html,js,css,woff2,json,png,svg,pbf,pmtiles}'], maximumFileSizeToCacheInBytes: 16e6, globIgnores: ['maps.json'], navigateFallbackDenylist: [/\/packs\//] },
   manifest: {
     name: 'Maps', short_name: 'Maps', display: 'standalone', background_color: '#edf2f4', theme_color: '#edf2f4',
     icons: [192, 512].map((n) => ({ src: `icon-${n}.png`, sizes: `${n}x${n}`, type: 'image/png', purpose: 'any' })),

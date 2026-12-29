@@ -9,7 +9,7 @@ import { plugin, routesNow, trafficIn, underwayNow } from './live.ts';
 import { closing } from './hours.ts';
 import { currentPlace, lastPosition, onPosition, prepareLocation } from './location.ts';
 import { metersBetween } from './graph.ts';
-import { type Camera, camera, dark, drawMap, drawOutline, drawPlaces, drawRoutes, drawSlow, drawTraffic, chooseOther, fit, focus, goTo, hit, map, marker, onRouteDrag, prepareMap, sees, setScale, showMenu, showRegion, viaMarker, visibleBox } from './map.ts';
+import { type Camera, type End, camera, dark, drawMap, drawOutline, drawPlaces, drawRoutes, drawSlow, drawTraffic, chooseOther, fit, focus, goTo, hit, map, marker, onRouteDrag, prepareMap, sees, setScale, showMenu, showRegion, viaMarker, visibleBox } from './map.ts';
 import { prepareMaps } from './maps-window.ts';
 import { addPoint, measuring, stopMeasuring } from './measure.ts';
 import { buildOf } from './pack.ts';
@@ -328,6 +328,7 @@ $('#clear').onclick = () => { close(); query.focus(); };
 $('#go').onclick = () => { if (view.at === 'place') void directionsTo(view.place); else void directionsTo(null); };
 
 // Directions ---------------------------------------------------------------------------------------
+function endAt(i: number): End { return i === 0 ? 'from' : i === ends.length - 1 ? 'to' : 'stop'; }
 const viaPoint = (lon: number, lat: number): Place => ({ title: 'Via point', detail: '', lon, lat, via: true });
 let markers: ReturnType<typeof marker>[] = [];
 function drawMarkers() {
@@ -341,7 +342,7 @@ function drawMarkers() {
       m.getElement().onclick = (e) => { e.stopPropagation(); change(); };
       return [m];
     }
-    const m = marker(i === 0 ? 'from' : 'to', true).setLngLat([p.lon, p.lat]).addTo(map);
+    const m = marker(endAt(i), true).setLngLat([p.lon, p.lat]).addTo(map);
     m.on('dragend', async () => { const at = m.getLngLat(); setEnd(i, await engine.pointAt(at.lng, at.lat)); });
     return [m];
   }) : [];
@@ -455,7 +456,7 @@ function drawStops() {
   const rows = shown.map((i, place) => {
     const name = i === 0 ? 'Start' : many ? `Destination ${place}` : 'Destination';
     const input = el('input', { placeholder: i === 0 ? 'Choose start' : 'Choose destination', ariaLabel: name, spellcheck: false });
-    const row = el('div', { className: 'field' }, el('i', { className: `dot ${i === 0 ? 'from' : 'to'}` }), input);
+    const row = el('div', { className: 'field' }, el('i', { className: `dot ${endAt(i)}` }), input);
     combobox(input, (text) => stopOptions(i, input, text), () => { if (input.value !== 'Finding your location…') input.value = ends[i]?.title ?? ''; });
     if (many) {
       const remove = el('button', { type: 'button', className: 'icon', ariaLabel: `Remove ${name.toLowerCase()}` }, icon('close'));

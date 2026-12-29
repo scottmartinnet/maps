@@ -255,7 +255,9 @@ export function sees({ lon, lat, zoom, bearing }: Camera, at: { lon: number; lat
   const x = w / 2 + dx * Math.cos(turn) + dy * Math.sin(turn), y = h / 2 - dx * Math.sin(turn) + dy * Math.cos(turn);
   return x > (p.left ?? 0) && x < w - (p.right ?? 0) && y > (p.top ?? 0) && y < h - (p.bottom ?? 0);
 }
-export const marker = (end: 'from' | 'to', draggable = false) => new maplibre.Marker({ element: el('div', { className: `pin ${end}` }), anchor: 'bottom', draggable });
+/** The first place of a trip, the last, or one in between. They look like the ends of the route in the app's icon. */
+export type End = 'from' | 'stop' | 'to';
+export const marker = (end: End, draggable = false) => new maplibre.Marker({ element: el('div', { className: `pin ${end}` }), draggable });
 
 let menu: maplibre.Popup | null = null;
 export function showMenu(at: maplibre.LngLat, items: [string, () => void][]) {
