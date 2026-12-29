@@ -1,25 +1,19 @@
 /// <reference lib="webworker" />
 import { Engine } from './engine.ts';
 import { BACKGROUND, type Pack, STATE_FILES } from './pack.ts';
-import { add, packFile, remove, stored, tidy } from './pack-store.ts';
+import { add, packFile, packSource, remove, stored, tidy } from './pack-store.ts';
 import { type Box, type Place, PlaceSearch } from './places.ts';
 import { PlacesFile } from './places-file.ts';
 import type { Avoid } from './preferences.ts';
 import { Roads } from './roads.ts';
 import type { Route } from './router.ts';
-import type { Source } from './source.ts';
 import type { Traffic } from './traffic.ts';
 
 let ready: Promise<Engine> | null = null;
 const open = () => { if (!ready) throw new Error('No map is installed'); return ready; };
-/** Reads parts of a file at once, which only a worker can do, so that a search can go on without waiting for its turn. */
-function fileSource(file: File): Source {
-  const reader = new FileReaderSync();
-  return { read: (from, to) => new Uint8Array(reader.readAsArrayBuffer(file.slice(from, to))) };
-}
 async function load(packs: Pack[]): Promise<Engine> {
   const states = await Promise.all(packs.flatMap((p) => p.states.map(async (state) => {
-    const [roads, shortcuts, places] = await Promise.all(STATE_FILES.map(async (f) => fileSource(await packFile(p, `${state}.${f}`))));
+    const [roads, shortcuts, places] = await Promise.all(STATE_FILES.map(async (f) => packSource(p, `${state}.${f}`)));
     return { roads, shortcuts, places };
   })));
   // Large, and not needed to begin with.

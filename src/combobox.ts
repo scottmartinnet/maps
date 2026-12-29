@@ -3,7 +3,7 @@ import { $, el, icon, type IconName } from './dom.ts';
 export interface Option { icon: IconName; title: string; detail: string; pick: () => void }
 
 const list = $('#suggestions');
-let options: Option[] = [], current = 0, latest = 0, pending: Promise<void> = Promise.resolve(), owner: HTMLInputElement | null = null;
+let options: Option[] = [], current = 0, latest = 0, pending: Promise<void> | null = null, owner: HTMLInputElement | null = null;
 
 export function closeSuggestions() { list.hidden = true; owner = null; latest++; }
 
@@ -26,16 +26,26 @@ function choose(i: number) {
 
 /** Shows suggestions under an input. `reset` puts back its text when nothing was picked. `submit` takes the text itself on Enter, unless a suggestion is marked. */
 export function combobox(input: HTMLInputElement, suggest: (query: string) => Promise<Option[]>, reset: () => void, submit?: (query: string) => void) {
-  const open = (query: string) => {
-    owner = input;
-    const mine = ++latest;
-    pending = suggest(query).then((found) => {
+  let wanted: string | null = null;
+  /** One search at a time: what was typed while one was running is looked for next, and all before that never. */
+  async function look() {
+    while (wanted !== null && owner === input) {
+      const text = wanted, mine = latest;
+      wanted = null;
+      const found = await suggest(text);
       // Typing went on, or the list was closed, in the meantime.
-      if (mine !== latest) return;
+      if (mine !== latest) continue;
       options = found;
       current = submit ? -1 : 0;
       render();
-    });
+    }
+  }
+  const open = (query: string) => {
+    owner = input;
+    latest++;
+    wanted = query;
+    // One that belongs to another field ends by itself.
+    pending ??= look().finally(() => { pending = null; });
   };
   input.addEventListener('input', () => open(input.value.trim()));
   input.addEventListener('focus', () => { input.select(); open(''); });
@@ -45,7 +55,7 @@ export function combobox(input: HTMLInputElement, suggest: (query: string) => Pr
     if (e.key === 'Enter') { e.preventDefault(); 
       const text = input.value.trim(), marked = owner === input && !list.hidden && current >= 0;
       if (submit && !marked) { if (text) { closeSuggestions(); submit(text); } return; }
-      void pending.then(() => { if (owner === input && !list.hidden) choose(current); });
+      void Promise.resolve(pending).then(() => { if (owner === input && !list.hidden) choose(current); });
     }
     if (list.hidden || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
     e.preventDefault();

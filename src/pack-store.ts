@@ -1,5 +1,6 @@
 /** Maps kept in the browser's private file storage. Runs in the worker. */
 import { FORMAT, type Pack, buildOf, partBytes, readLabel } from './pack.ts';
+import type { Source } from './source.ts';
 
 /**
  * Each build of a map is described by a file such as "texas@20261227.json". Each part has a folder named by its hash, so that
@@ -32,10 +33,26 @@ export async function stored(): Promise<Stored[]> {
   }));
   return list.sort((a, b) => a.pack.name.localeCompare(b.pack.name));
 }
-export async function packFile(p: Pack, name: string): Promise<File> {
+async function handleOf(p: Pack, name: string): Promise<FileSystemFileHandle> {
   const part = p.parts.find((x) => x.files.some((f) => f.name === name));
   if (!part) throw new Error(`The map of ${p.name} has no ${name}`);
-  return (await (await (await root()).getDirectoryHandle(part.hash)).getFileHandle(name)).getFile();
+  return (await (await root()).getDirectoryHandle(part.hash)).getFileHandle(name);
+}
+export const packFile = async (p: Pack, name: string): Promise<File> => (await handleOf(p, name)).getFile();
+/** For reading parts of a file at once, which only a worker can do, so that a search can go on without waiting for its turn. */
+export async function packSource(p: Pack, name: string): Promise<Source> {
+  const file = await handleOf(p, name);
+  try {
+    // About ten times as fast as the other way. Browsers that do not know this mode open a file for one tab only.
+    const open = await (file.createSyncAccessHandle as (how: { mode: string }) => Promise<FileSystemSyncAccessHandle>).call(file, { mode: 'read-only' });
+    return { read(from, to) {
+      const bytes = new Uint8Array(to - from), got = open.read(bytes, { at: from });
+      return got === bytes.length ? bytes : bytes.slice(0, got);
+    } };
+  } catch {
+    const whole = await file.getFile(), reader = new FileReaderSync();
+    return { read: (from, to) => new Uint8Array(reader.readAsArrayBuffer(whole.slice(from, to))) };
+  }
 }
 
 /** Of each map, keeps the newest build that is complete and the newest one of all, which may still be waiting for a part. */
@@ -45,8 +62,11 @@ async function sweep(unwanted = '') {
     if (builds[0].pack.id !== unwanted) for (const p of [newest(builds.filter((b) => b.missing.length === 0)), newest(builds)]) if (p) kept.push(p);
   }
   const keep = new Set(kept.flatMap((p) => [`${buildOf(p)}.json`, ...p.parts.map((part) => part.hash)]));
-  // One that another tab still has open goes the next time.
-  for (const n of await names(dir)) if (!keep.has(n)) await dir.removeEntry(n, { recursive: true }).catch(() => {});
+  for (const n of await names(dir)) if (!keep.has(n)) {
+    // One that is still open goes the next time. Until then it is not whole, whatever is left of it.
+    if (!n.endsWith('.json')) await dir.getDirectoryHandle(n).then((d) => d.removeEntry(WHOLE)).catch(() => {});
+    await dir.removeEntry(n, { recursive: true }).catch(() => {});
+  }
 }
 /** Removes what is no longer needed, unless another tab is busy with the maps. */
 export const tidy = () => navigator.locks.request(LOCK, { ifAvailable: true }, async (lock) => { if (lock) await sweep(); });
