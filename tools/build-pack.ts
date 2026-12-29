@@ -31,7 +31,8 @@ async function buildPack(region: Region) {
   for (const g of groups) if (g.reduce((n, f) => n + f.bytes, 0) > LARGEST) throw new Error(`${region.name}: ${g.map((f) => f.name).join(', ')} is too large for one file on GitHub`);
 
   const parts = await Promise.all(groups.map(async (group, i): Promise<Part> => {
-    const sum = createHash('sha256');
+    // With the format, as a file for an older version of the app is not the same, even with the same map in it.
+    const sum = createHash('sha256').update(`${FORMAT}\n`);
     for (const f of group) { sum.update(`${f.name} ${f.bytes}\n`); for await (const chunk of createReadStream(f.path, { highWaterMark: 1 << 22 })) sum.update(chunk); }
     const hash = sum.digest('hex').slice(0, 16), last = i === groups.length - 1, number = groups.length > 2 ? ` ${i + 1}` : '';
     return {

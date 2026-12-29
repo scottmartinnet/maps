@@ -12,7 +12,7 @@ Once a map is installed, it works without a connection.
 
 ## Install a map
 
-The country comes in eight regions, from about 1 to 3.6 GB each. Everything together is 18 GB.
+The country comes in eight regions, from about 1 to 3.7 GB each. Everything together is 19 GB.
 
 1. Open **Settings → Maps** and download a region. On a computer, **Everything** downloads them all; allow the browser to
    download multiple files if it asks.
