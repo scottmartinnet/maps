@@ -43,9 +43,14 @@ A plugin that you add can see everything in the app, so only add one you trust.
 `npm test` runs the tests. Pushing to `main` runs them and deploys to GitHub Pages. To record usage data or take reports,
 a copy of this app needs [a store of its own](tools/usage-store): change or empty the address in `.env`.
 
-`npm run pack south-central` builds the map of a region from the sources below; the regions are listed in
-`tools/regions.ts`. It needs a lot of disk space and up to 11 GB of memory. `npm run publish-maps` uploads the maps that
+`npm run pack` builds the maps of all regions from the sources below, starting from nothing. Downloads are kept in `data`,
+and so are finished states, so running it again only does what is left. States are built as many at once as there are cores
+and memory for: the largest takes about 8 GB. `npm run pack south-central` builds one region; they are listed in
+`tools/regions.ts`. `npm run publish-maps` uploads the maps that
 are built to a GitHub release, and writes the list of them that the site offers to `public/maps.json`.
+
+`public/world.pmtiles` is the coarse map of the world that shows where no map is installed. `node tools/build-world.ts`
+makes it anew.
 
 ## Credits
 

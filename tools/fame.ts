@@ -3,11 +3,10 @@
  * them, and how much Overture makes of a town. All of it is kept in data/fame.
  */
 import { createReadStream, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
 import { createGunzip } from 'node:zlib';
 import { metersBetween } from '../src/graph.ts';
 import { words } from '../src/words.ts';
-import { overtureRows } from './fetch-region.ts';
+import { download, overtureRows, save } from './fetch-region.ts';
 
 const DIR = 'data/fame', QRANK = `${DIR}/qrank`, TOWNS = `${DIR}/towns.json`;
 /** Page views are stored as their logarithm in this many parts, next to the number of the entry. */
@@ -16,13 +15,14 @@ const PARTS = 1000, ROOM = 2 ** 14;
 export async function fetchFame() {
   mkdirSync(DIR, { recursive: true });
   if (!existsSync(TOWNS)) {
-    writeFileSync(TOWNS, JSON.stringify(await overtureRows((release) => `
+    console.log(`Downloading ${TOWNS}`);
+    save(TOWNS, JSON.stringify(await overtureRows((release) => `
       SELECT names."primary" AS name, replace(region, 'US-', '') AS state, wikidata, cartography.prominence AS prominence,
         round((bbox.xmin + bbox.xmax) / 2, 4) AS lon, round((bbox.ymin + bbox.ymax) / 2, 4) AS lat
       FROM read_parquet('${release}/theme=divisions/type=division/*') WHERE country = 'US' AND subtype = 'locality' AND cartography.prominence >= 10`)));
   }
   if (existsSync(QRANK)) return;
-  if (!existsSync(`${QRANK}.csv.gz`)) execFileSync('curl', ['-fL', '--retry', '3', '-o', `${QRANK}.csv.gz`, 'https://qrank.toolforge.org/download/qrank.csv.gz'], { stdio: 'inherit' });
+  if (!existsSync(`${QRANK}.csv.gz`)) await download('https://qrank.toolforge.org/download/qrank.csv.gz', `${QRANK}.csv.gz`);
   // 34 million lines such as "Q9202,3476272" become a sorted list of numbers.
   let list = new Float64Array(2 ** 26), n = 0, id = 0, views = 0, part = 0;
   for await (const chunk of createReadStream(`${QRANK}.csv.gz`).pipe(createGunzip()) as AsyncIterable<Buffer>) {
@@ -49,7 +49,7 @@ export async function factsAbout(state: string, ids: string[]): Promise<Map<stri
     for (const [q, fact] of await ask(some)) known.set(q, fact);
     // Also those that are gone, so that they are not asked for again.
     for (const q of some) if (!known.has(q)) known.set(q, { label: '', also: [] });
-    if (i % (SOME * 25) === 0 || i + SOME >= missing.length) writeFileSync(path, JSON.stringify(Object.fromEntries(known)));
+    if (i % (SOME * 25) === 0 || i + SOME >= missing.length) save(path, JSON.stringify(Object.fromEntries(known)));
   }
   return known;
 }

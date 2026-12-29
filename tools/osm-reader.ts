@@ -103,7 +103,7 @@ export class OsmReader {
     while (lo < hi) { const mid = (lo + hi) >> 1; if ((parse(unpack(file, all[mid]), { withTags: false }) as any[])[0].type === 'node') lo = mid + 1; else hi = mid; }
     closeSync(file);
     this.nodeBlocks = all.slice(0, lo); this.otherBlocks = all.slice(lo);
-    this.workers = Array.from({ length: Math.min(8, availableParallelism()) }, () => new Worker(new URL(import.meta.url), { workerData: { path } }));
+    this.workers = Array.from({ length: Number(process.env.READERS) || Math.min(8, availableParallelism()) }, () => new Worker(new URL(import.meta.url), { workerData: { path } }));
   }
   /** Has the workers go through the blocks, a few at a time, and gives the answers in the order of the file. */
   private async *each<T>(spans: Span[], nodes?: SharedNodes): AsyncGenerator<T> {

@@ -2,9 +2,10 @@
  * Builds the roads and places of one state from what was downloaded: node tools/build-state.ts texas
  * With `roads` after it, the places stay as they were built before, and with `places` the roads do.
  */
-import { closeSync, constants, copyFileSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs';
+import { closeSync, constants, copyFileSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import { createOSMStream } from 'osm-pbf-parser-node';
 import { metersBetween } from '../src/graph.ts';
+import { FORMAT } from '../src/pack.ts';
 import { type NamedPlace, type Street, encodePlaces } from '../src/places-file.ts';
 import { buildShortcuts, connectingRoads } from './build-shortcuts.ts';
 import { buildGraph, classify, thingAt, type OsmRelation, type OsmWay, type Tags } from './graph-builder.ts';
@@ -139,7 +140,9 @@ async function finish(counts: Record<string, number>) {
   nodes.clear();
   if (only === 'places') for (const f of ['roads', 'shortcuts']) copyFileSync(`${dir}/${f}`, `${part}/${f}`, constants.COPYFILE_FICLONE);
   const shortcuts = only === 'places' ? {} : await buildShortcuts(`${part}/roads`, `${part}/shortcuts`);
-  writeFileSync(`${part}/about.json`, JSON.stringify({ dataDate, bbox }));
+  writeFileSync(`${part}/about.json`, JSON.stringify({ dataDate, bbox, format: FORMAT }));
+  // All of it on the disk before it counts as built, even if the power goes out.
+  for (const f of readdirSync(part)) { const file = openSync(`${part}/${f}`, 'r+'); fsyncSync(file); closeSync(file); }
   rmSync(dir, { recursive: true, force: true });
   renameSync(part, dir);
   progress('done');

@@ -1,8 +1,8 @@
 /** Which spots are in which state, by the outlines from Overture. */
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import type { OsmWay } from './graph-builder.ts';
 import type { NodeTable } from './node-table.ts';
-import { overtureRows, polygons } from './fetch-region.ts';
+import { overtureRows, polygons, save } from './fetch-region.ts';
 import { NORTH, type State } from './regions.ts';
 
 export const OUTLINES = 'data/divisions/states.json';
@@ -71,7 +71,7 @@ export function cutRoads(ways: OsmWay[], nodes: NodeTable, within: Inside): { wa
 /** Downloads the outlines of all states. */
 export async function fetchOutlines() {
   if (existsSync(OUTLINES)) return;
-  mkdirSync('data/divisions', { recursive: true });
+  console.log(`Downloading ${OUTLINES}`);
   const rows = await overtureRows((release) => `SELECT region, class, ST_AsGeoJSON(geometry) AS shape FROM read_parquet('${release}/theme=divisions/type=division_area/*') WHERE country = 'US' AND subtype = 'region'`);
-  writeFileSync(OUTLINES, JSON.stringify(rows.map((r) => ({ state: r.region.replace('US-', ''), kind: r.class, geometry: JSON.parse(r.shape) }))));
+  save(OUTLINES, JSON.stringify(rows.map((r) => ({ state: r.region.replace('US-', ''), kind: r.class, geometry: JSON.parse(r.shape) }))));
 }

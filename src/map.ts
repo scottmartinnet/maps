@@ -16,8 +16,15 @@ maplibre.setWorkerUrl(mapWorker);
 let backgrounds: PMTiles[] = [];
 maplibre.addProtocol('installed', async ({ url }) => {
   const [z, x, y] = url.split('/').slice(-3).map(Number);
-  for (const b of backgrounds) { const tile = await b.getZxy(z, x, y); if (tile) return { data: new Uint8Array(tile.data) }; }
+  // From far away it is the same everywhere, so that the edges of the installed maps do not show.
+  for (const b of [...(z <= WORLD_ZOOM ? [await world] : []), ...backgrounds]) { const tile = await b?.getZxy(z, x, y); if (tile) return { data: new Uint8Array(tile.data) }; }
   return { data: new Uint8Array() };
+});
+/** A coarse map of the whole world that comes with the app (see tools/build-world.ts), for wherever no map is installed. */
+const WORLD_ZOOM = 5, world = fetch('world.pmtiles').then(async (r) => (r.ok ? new PMTiles(new FileSource(new File([await r.blob()], 'world'))) : null)).catch(() => null);
+maplibre.addProtocol('world', async ({ url }) => {
+  const [z, x, y] = url.split('/').slice(-3).map(Number), tile = await (await world)?.getZxy(z, x, y);
+  return { data: tile ? new Uint8Array(tile.data) : new Uint8Array() };
 });
 /** Our own colors for the background map: pale and cool by day, deep blue by night. */
 const DAY = {
@@ -26,19 +33,25 @@ const DAY = {
 };
 const NIGHT = { background: '#0b141c', earth: '#111d28', buildings: '#0d1720', park_a: '#13272a', park_b: '#16302f', water: '#1f3f5c', highway: '#3f566a', bridges_highway: '#3f566a' };
 export const dark = () => document.documentElement.hasAttribute('data-dark');
-/** Without an installed map there is only an empty background. */
-function style(background: boolean): maplibre.StyleSpecification {
+function style(): maplibre.StyleSpecification {
   const here = new URL('.', location.href).href, look = dark() ? 'dark' : 'light', flavor = { ...namedFlavor(look), ...(dark() ? NIGHT : DAY) };
+  const [ground, ...near] = layers('protomaps', flavor, { lang: 'en' });
+  // Closer up, the world is only seen where nothing is drawn over it. Its names there give way to those of an installed map.
+  const far = layers('world', flavor, { lang: 'en' }).slice(1).filter((l) => (l.maxzoom ?? 24) > WORLD_ZOOM + 1)
+    .map((l) => ({ ...l, id: `world_${l.id}`, minzoom: Math.max(l.minzoom ?? 0, WORLD_ZOOM + 1) }));
   return {
     version: 8,
     glyphs: `${here}basemap/fonts/{fontstack}/{range}.pbf`,
     sprite: `${here}basemap/sprites/v4/${look}`,
-    sources: background ? { protomaps: { type: 'vector', tiles: ['installed://{z}/{x}/{y}'], maxzoom: 14, attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a>, <a href="https://docs.overturemaps.org/attribution/" target="_blank">Overture Maps Foundation</a>' } } : {},
-    layers: background ? layers('protomaps', flavor, { lang: 'en' }) : [{ id: 'background', type: 'background', paint: { 'background-color': flavor.earth } }],
+    sources: {
+      protomaps: { type: 'vector', tiles: ['installed://{z}/{x}/{y}'], maxzoom: 14, attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a>, <a href="https://docs.overturemaps.org/attribution/" target="_blank">Overture Maps Foundation</a>' },
+      world: { type: 'vector', tiles: ['world://{z}/{x}/{y}'], maxzoom: WORLD_ZOOM },
+    },
+    layers: [ground, ...far, ...near],
   };
 }
 export const map = new maplibre.Map({
-  container: 'map', center: [-98, 39], zoom: 3.5, attributionControl: false, style: style(false),
+  container: 'map', center: [-98, 39], zoom: 3.5, attributionControl: false, style: style(),
 });
 map.addControl(new maplibre.AttributionControl({ compact: false }), 'bottom-right');
 const scale = new maplibre.ScaleControl({ unit: 'imperial' });
@@ -66,7 +79,7 @@ function placeNames() {
   for (const id of STREET_NAMES) if (map.getLayer(id)) map.setLayoutProperty(id, 'text-offset', beside ? [0, 1.05] : [0, 0]);
 }
 
-/** Draws the background maps, if there are any, and gets ready for routes and places on top. */
+/** Draws the background maps and gets ready for routes and places on top. */
 export async function prepareMap(files: File[]) {
   backgrounds = files.map((f) => new PMTiles(new FileSource(f)));
   for (const id of ['saved', 'results', 'others', 'pois', 'chosen']) {
@@ -77,9 +90,9 @@ export async function prepareMap(files: File[]) {
 }
 /** Draws everything, in light or dark colors. */
 export async function drawMap() {
-  map.setStyle(style(backgrounds.length > 0), { diff: false });
+  map.setStyle(style(), { diff: false });
   await new Promise<void>((done) => { map.once('style.load', () => done()); });
-  const labels = map.getStyle().layers.find((l) => l.type === 'symbol')?.id, night = dark();
+  const labels = map.getStyle().layers.find((l) => l.type === 'symbol' && l.source === 'protomaps')?.id, night = dark();
   // The route goes under the names of streets.
   const names = map.getLayer(STREET_NAMES[0]) ? STREET_NAMES[0] : labels;
   placeNames();
