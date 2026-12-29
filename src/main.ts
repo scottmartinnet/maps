@@ -7,9 +7,9 @@ import { Drive } from './drive.ts';
 import { type Trip, guiding, startDrive, startPreview, stopGuide } from './guide.ts';
 import { plugin, routesNow, trafficIn, underwayNow } from './live.ts';
 import { closing } from './hours.ts';
-import { currentPlace, lastPosition, onPosition, prepareLocation } from './location.ts';
+import { currentPlace, follow, lastPosition, onPosition, prepareLocation } from './location.ts';
 import { metersBetween } from './graph.ts';
-import { type Camera, type End, appear, camera, dark, drawOutline, drawPlaces, drawRoutes, drawSlow, drawTraffic, chooseOther, fit, focus, goTo, hit, map, marker, onRouteDrag, prepareMap, recolor, sees, setScale, showMenu, showRegion, viaMarker, visibleBox } from './map.ts';
+import { type Camera, type End, appear, camera, dark, drawOutline, drawPlaces, drawRoutes, drawSlow, drawTraffic, chooseOther, fit, focus, goTo, hit, include, map, marker, onRouteDrag, prepareMap, recolor, sees, setScale, showMenu, showRegion, viaMarker, visibleBox } from './map.ts';
 import { prepareMaps } from './maps-window.ts';
 import { addPoint, measuring, stopMeasuring } from './measure.ts';
 import { buildOf } from './pack.ts';
@@ -84,6 +84,8 @@ function go(to: View, replace = false, move = true) {
   const next = { ...to, ...past(to.at) };
   if (!replace) history.replaceState({ ...view, camera: camera() }, '');
   panned = false;
+  // The map now shows something else than where the device is.
+  if (to.at !== 'start') follow(false);
   if (replace) history.replaceState(next, ''); else history.pushState(next, '');
   apply(next, move);
 }
@@ -393,7 +395,7 @@ async function useLocation(i: number): Promise<boolean> {
   } catch (e) {
     locating = false;
     if (ends[i] !== before) return true;
-    setEnd(i, null);
+    setEnd(i, null, true);
     show((e as Error).message);
     return false;
   }
@@ -434,7 +436,7 @@ async function directionsTo(p: Place | null) {
 function leaveDirections() {
   const to = ends[ends.length - 1], { before } = view, place = to && !to.live ? to : null;
   go(place ? { at: 'place', place } : { at: 'start' }, false, false);
-  if (before && (!place || sees(before, place))) goTo(before); else if (place) focus(place.lon, place.lat, 15);
+  if (before && (!place || sees(before, place))) goTo(before); else if (place) focus(place.lon, place.lat, before && before.zoom > 11 ? before.zoom : 15);
 }
 $('#back').onclick = leaveDirections;
 $('#swap').onclick = () => setStops(ends.toReversed(), true);
@@ -520,7 +522,10 @@ async function stopOptions(i: number, input: HTMLInputElement, text: string): Pr
 }
 
 /** Brings all routes into view. */
-const showAll = (atOnce = false) => fit([...choices.flatMap((c) => c.route.points), ...ends.flatMap((p): [number, number][] => (p ? [[p.lon, p.lat]] : []))], atOnce);
+function showAll(atOnce = false) {
+  const points = [...choices.flatMap((c) => c.route.points), ...ends.flatMap((p): [number, number][] => (p ? [[p.lon, p.lat]] : []))];
+  if (atOnce) fit(points, true); else include(points);
+}
 /** Works out the routes for the current ends. */
 async function update(move = false) {
   drawMarkers();
@@ -543,7 +548,8 @@ async function update(move = false) {
   }
   if (setOff && working === false && choices.length > 0) { setOff = false; guide(drive(choices[chosen].route, false), false); return; }
   if (!move || !trip) return;
-  if (choices.length > 0) showAll(); else if (stops[0]) focus(stops[0].lon, stops[0].lat, 14);
+  // With the position still to come, the routes follow in a moment, and the map moves once, for them.
+  if (choices.length > 0) showAll(); else if (stops[0] && !locating && !sees(camera(), stops[0])) focus(stops[0].lon, stops[0].lat, 14);
 }
 
 function render() {

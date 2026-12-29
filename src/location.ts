@@ -53,7 +53,8 @@ export function placeDot(lon: number, lat: number, heading: number) {
 }
 /** Puts the dot back where the device is, or takes it away if that is not known. */
 export function releaseDot() { dot.classList.remove('facing'); if (latest) moved(latest); else marker.remove(); }
-function follow(on: boolean) {
+/** Whether the map stays on the device's position. */
+export function follow(on: boolean) {
   following = on;
   button.classList.toggle('on', on);
 }

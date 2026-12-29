@@ -254,6 +254,16 @@ export function fit(points: Point[], atOnce = false) {
   for (const p of points) box.extend(p);
   map.fitBounds(box, { padding: padding(), maxZoom: 16, ...(atOnce && { bearing: 0, linear: true, animate: false }) });
 }
+/** Brings all of it into view in one steady move, or leaves the map alone if it is there already and not small. */
+export function include(points: Point[]) {
+  const box = new maplibre.LngLatBounds();
+  for (const p of points) box.extend(p);
+  const best = map.cameraForBounds(box, { padding: padding(), maxZoom: 16 }), now = camera();
+  if (best?.zoom !== undefined && best.zoom - now.zoom < 1.5 && points.every(([lon, lat]) => sees(now, { lon, lat }))) return;
+  // From elsewhere, the map first zooms out to show the way there.
+  const seen = map.getBounds(), apart = box.getWest() > seen.getEast() || box.getEast() < seen.getWest() || box.getSouth() > seen.getNorth() || box.getNorth() < seen.getSouth();
+  map.fitBounds(box, { padding: padding(), maxZoom: 16, bearing: map.getBearing(), linear: !apart });
+}
 /** The part of the map in view that the panel does not cover. */
 export function visibleBox(): Box {
   const p = padding(), { clientWidth: w, clientHeight: h } = map.getContainer();
