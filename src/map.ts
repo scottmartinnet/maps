@@ -13,14 +13,31 @@ type Point = [number, number];
 type Line = { points: Point[]; label: string };
 
 maplibre.setWorkerUrl(mapWorker);
+// By itself it often prepares the tiles one after another, and they show up like that too.
+maplibre.setWorkerCount(Math.max(1, Math.min(4, navigator.hardwareConcurrency - 1 || 1)));
 /** The background maps of all installed regions. Where two have the same tile, it is the same in both. */
 let backgrounds: PMTiles[] = [];
 maplibre.addProtocol('installed', async ({ url }) => {
   const [z, x, y] = url.split('/').slice(-3).map(Number);
   // From far away it is the same everywhere, so that the edges of the installed maps do not show.
   for (const b of [...(z <= WORLD_ZOOM ? [await world] : []), ...backgrounds]) { const tile = await b?.getZxy(z, x, y); if (tile) return { data: new Uint8Array(tile.data) }; }
+  if (backgrounds.length > 0) { missing.add(`${z}/${x}/${y}`); showWorld(); }
   return { data: new Uint8Array() };
 });
+/** Tiles that no installed map has. */
+const missing = new Set<string>();
+let worldShown = true;
+/** Closer up, shows the coarse map of the world only if some of what is in view is not on an installed map. Elsewhere it would be seen for a moment before the real one. */
+function showWorld() {
+  if (!map.getSource('world')) return;
+  const z = Math.min(14, Math.floor(map.getZoom())), n = 2 ** z, b = map.getBounds();
+  const a = maplibre.MercatorCoordinate.fromLngLat(b.getNorthWest()), c = maplibre.MercatorCoordinate.fromLngLat(b.getSouthEast());
+  let wanted = backgrounds.length === 0 || z <= WORLD_ZOOM;
+  for (let x = Math.floor(a.x * n); x <= c.x * n && !wanted; x++) for (let y = Math.floor(a.y * n); y <= c.y * n && !wanted; y++) wanted = missing.has(`${z}/${((x % n) + n) % n}/${y}`);
+  if (wanted === worldShown) return;
+  worldShown = wanted;
+  for (const id of map.getLayersOrder()) if (id.startsWith('world_')) map.setLayoutProperty(id, 'visibility', wanted ? 'visible' : 'none');
+}
 /** A coarse map of the whole world that comes with the app (see tools/build-world.ts), for wherever no map is installed. */
 const WORLD_ZOOM = 5, world = fetch('world.pmtiles').then(async (r) => (r.ok ? new PMTiles(new FileSource(new File([await r.blob()], 'world'))) : null)).catch(() => null);
 maplibre.addProtocol('world', async ({ url }) => {
@@ -39,7 +56,7 @@ function style(): maplibre.StyleSpecification {
   const [ground, ...near] = layers('protomaps', flavor, { lang: 'en' });
   // Closer up, the world is only seen where nothing is drawn over it. Its names there give way to those of an installed map.
   const far = layers('world', flavor, { lang: 'en' }).slice(1).filter((l) => (l.maxzoom ?? 24) > WORLD_ZOOM + 1)
-    .map((l) => ({ ...l, id: `world_${l.id}`, minzoom: Math.max(l.minzoom ?? 0, WORLD_ZOOM + 1) }));
+    .map((l) => ({ ...l, id: `world_${l.id}`, minzoom: Math.max(l.minzoom ?? 0, WORLD_ZOOM + 1), layout: { ...l.layout, visibility: worldShown ? 'visible' : 'none' } }) as typeof l);
   return {
     version: 8,
     glyphs: `${here}basemap/fonts/{fontstack}/{range}.pbf`,
@@ -52,8 +69,9 @@ function style(): maplibre.StyleSpecification {
   };
 }
 export const map = new maplibre.Map({
-  container: 'map', center: [-98, 39], zoom: 3.5, attributionControl: false, style: style(),
+  container: 'map', center: [-98, 39], zoom: 3.5, attributionControl: false, style: { version: 8, sources: {}, layers: [] },
 });
+map.on('move', showWorld);
 map.addControl(new maplibre.AttributionControl({ compact: false }), 'bottom-right');
 const scale = new maplibre.ScaleControl({ unit: 'imperial' });
 map.addControl(scale, 'bottom-right');
@@ -83,6 +101,7 @@ function placeNames() {
 /** Draws the background maps and gets ready for routes and places on top. */
 export async function prepareMap(files: File[]) {
   backgrounds = files.map((f) => new PMTiles(new FileSource(f)));
+  worldShown = files.length === 0 || map.getZoom() < WORLD_ZOOM + 1;
   for (const id of ['saved', 'results', 'others', 'pois', 'chosen']) {
     map.on('mouseenter', id, () => { if (!map.getCanvas().style.cursor) map.getCanvas().style.cursor = 'pointer'; });
     map.on('mouseleave', id, () => { if (map.getCanvas().style.cursor === 'pointer') map.getCanvas().style.cursor = ''; });
@@ -249,8 +268,11 @@ export async function drawTraffic(now: Traffic | null) {
   const mine = traffic;
   // The map is never idle while it follows a car.
   while (!map.areTilesLoaded()) { await new Promise((next) => { setTimeout(next, 100); }); if (traffic !== mine) return; }
+  const first = !drawn.get('traffic')?.length, fade = (to: number, duration: number) => PAINTED.forEach(({ id }) => { map.setPaintProperty(`traffic-${id}`, 'line-opacity-transition', { duration }); map.setPaintProperty(`traffic-${id}`, 'line-opacity', to); });
+  if (first) fade(0, 0);
   const pixel = (78271.5 * Math.cos((map.getCenter().lat * Math.PI) / 180)) / 2 ** map.getZoom();
   setData('traffic', paint(roadsInView(), mine.on, pixel).map(({ points, ...properties }: Painted) => ({ type: 'Feature', properties, geometry: { type: 'LineString', coordinates: points } })));
+  if (first) setTimeout(() => fade(1, 400), 100);
 }
 export const drawPlaces = (id: 'saved' | 'results', places: Place[]) => setData(id, places.map(placeFeature));
 export const drawOutline = (rings: Point[][]) =>
@@ -317,11 +339,11 @@ export interface Camera { lon: number; lat: number; zoom: number; bearing: numbe
 export function camera(): Camera { const { lng, lat } = map.getCenter(); return { lon: lng, lat, zoom: map.getZoom(), bearing: map.getBearing() }; }
 export const goTo = ({ lon, lat, zoom, bearing }: Camera, animate = true) => { map.easeTo({ center: [lon, lat], zoom, bearing, animate }); };
 /** Goes to a very different part of the map, or one much larger: on the way there most of it would be empty. So it fades in as soon as it is drawn. */
-export async function appear(go: () => void) {
+export async function appear(go: () => void, patience = 600) {
   const { classList } = map.getContainer(), began = performance.now();
   classList.add('away');
   go();
-  do await new Promise((next) => { setTimeout(next, 40); }); while (!map.areTilesLoaded() && performance.now() - began < 600);
+  do await new Promise((next) => { setTimeout(next, 40); }); while (!map.areTilesLoaded() && performance.now() - began < patience);
   classList.remove('away');
 }
 /** Whether a spot would be in view, and not under the panel. */

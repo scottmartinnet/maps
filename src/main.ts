@@ -150,12 +150,14 @@ setScale(store.units);
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', look);
 $('#menu').onclick = $('#tripMenu').onclick = openSettings;
 if (pack) engine.open(packs).catch(failed);
-await prepareMap(await engine.background(packs).catch(failed));
-// Older builds of the maps in use are no longer needed.
-void engine.tidy().catch(() => {});
 const last = store.view, [west, south, east, north] = pack && packs.every((p) => p.bbox[2] < -60) ? [0, 1, 2, 3].map((k) => (k < 2 ? Math.min : Math.max)(...packs.map((p) => p.bbox[k]))) : [-125, 24, -66, 50];
 if (last && last.lon > west && last.lon < east && last.lat > south && last.lat < north) map.jumpTo({ center: [last.lon, last.lat], zoom: last.zoom });
 else showRegion([west, south, east, north]);
+await prepareMap(await engine.background(packs).catch(failed));
+// It comes into view in one piece.
+void appear(() => {}, 2500);
+// Older builds of the maps in use are no longer needed.
+void engine.tidy().catch(() => {});
 map.on('moveend', (e) => { if (e.originalEvent) panned = true; });
 map.on('moveend', () => { const c = map.getCenter(); store.view = { lon: c.lng, lat: c.lat, zoom: map.getZoom() }; });
 
