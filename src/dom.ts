@@ -50,7 +50,8 @@ const ICONS = {
   sharpLeft: 'M16 21V6L6 16M6 9v7h7',
   sharpRight: 'M8 21V6l10 10M18 9v7h-7',
   turnaround: 'M17 21V9a5 5 0 0 0-10 0v9M3 14l4 4 4-4',
-  merge: 'M12 21v-6L6 9M12 15V4M7 8.5L12 4l5 4.5',
+  /** Two roads become one. */
+  merge: 'M12 13V4M7.5 8.5L12 4l4.5 4.5M12 13c0 4.5-5.5 3.5-5.5 8M12 13c0 4.5 5.5 3.5 5.5 8',
   roundabout: 'M12 21v-5M12 6a5 5 0 1 0 0 10 5 5 0 0 0 0-10zM16 7l4-4M15 3h5v5',
 };
 export type IconName = keyof typeof ICONS;

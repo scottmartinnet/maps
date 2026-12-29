@@ -1,9 +1,11 @@
 /** Guidance on the road, and looking through the steps beforehand. Both show one step at a time over the map. */
 import type { Choice } from './engine.ts';
 import { opened } from './back.ts';
+import { chime } from './chime.ts';
 import { $, el, icon, type IconName } from './dom.ts';
 import { type Fix, type Progress, Drive, MOVING, around } from './drive.ts';
 import { arrival, distance, duration, laneIcon, speed, speedUnit, stepIcon, stepText } from './format.ts';
+import { metersBetween } from './graph.ts';
 import { onMove, placeDot, releaseDot } from './location.ts';
 import { appear, chase, drawAhead, drawNear, drawOthers, drawSlow, drawTurn, drawTurns, fit, focus, map } from './map.ts';
 import type { Place } from './places.ts';
@@ -20,6 +22,8 @@ const WORTH = 120, WORTH_SHARE = 0.05;
 const TOLERANCE = 5;
 /** Without a new position for this long, in seconds, the car is assumed to go on along the route. */
 const SILENCE = 2.5;
+/** A position this good, in meters, tells where the car really stands. Further than `off` from the start of the route, it needs another one. */
+const SURE = { accuracy: 25, off: 40 };
 /** The arrow over a turn begins this many meters before it, and ends this many after. */
 const BEFORE = 40, AFTER = 55;
 
@@ -118,12 +122,14 @@ export interface Trip {
 }
 
 /** Guides along a route. With `simulated`, a made-up car drives it instead of following the device. */
-export function startDrive(first: Route, store: Store, trip: Trip, simulated = false) {
+export function startDrive(first: Route, store: Store, trip: Trip, start: [lon: number, lat: number], simulated = false) {
   let drive = new Drive(first), latest: Progress | null = null, fix: Fix | null = null, listed: Step | null = null;
   let others: { choice: Choice; /** Where it leaves this route, in meters from the start, and in its own points. */ until: number; leaves: number; from: Place; passed: number }[] = [];
   /** The step being looked at instead of the next one. */
   let peeking: number | null = null;
   let view: 'follow' | 'overview' | 'free' = 'follow', looking = false, lookedAt = 0, heardAt = performance.now(), arrived = false, turned = '';
+  /** When the car set off, and how long the trip was to take. A made-up drive does not take real time. */
+  let began = 0, expected = first.seconds, took = '';
   let awake: WakeLockSentinel | null = null, stopped = false;
 
   // Voice
@@ -234,7 +240,7 @@ export function startDrive(first: Route, store: Store, trip: Trip, simulated = f
     unlist();
     focus(steps[i].lon, steps[i].lat, 16.5);
   };
-  const list = () => { if (latest) listSteps(drive.route.steps, latest.next, -1, peek, () => void change((from, passed) => trip.skip(from, passed))); };
+  const list = () => { if (latest) listSteps(drive.route.steps, latest.next, -1, peek, () => void change((from, passed) => trip.skip(from, passed), true)); };
   /** The road being driven, under the car. */
   const showRoad = () => {
     road.textContent = latest ? drive.route.steps[latest.next - 1]?.name ?? '' : '';
@@ -244,7 +250,7 @@ export function startDrive(first: Route, store: Store, trip: Trip, simulated = f
     if (!latest) return;
     const p = latest, late = drive.route.stretches.length > 0 && drive.route.delay > 60 && !p.arrived;
     summary.replaceChildren(el('strong', { className: late ? 'late' : '', textContent: p.arrived ? 'Arrived' : duration(p.seconds) }),
-      el('small', { textContent: p.arrived ? '' : `${distance(p.meters)} · ${arrival(p.seconds)}` }));
+      el('small', { textContent: p.arrived ? took : `${distance(p.meters)} · ${arrival(p.seconds)}` }));
     const { fast, limit } = { fast: speed((fix?.speed ?? 0) * 2.23694), limit: p.mph ? speed(p.mph) : 0 };
     speedometer.hidden = fix?.speed == null || p.arrived;
     speedometer.classList.toggle('over', limit > 0 && fast > limit + speed(TOLERANCE));
@@ -340,20 +346,23 @@ export function startDrive(first: Route, store: Store, trip: Trip, simulated = f
     if (found.live && saves > Math.max(WORTH, left * WORTH_SHARE) && performance.now() - refused > 600_000) suggest(best, saves);
   }
   /** Changes the trip on the way, such as after leaving the route. */
-  async function change(act: (from: Place, passed: number) => Promise<Choice | null>, note = 'Finding a new route…') {
+  async function change(act: (from: Place, passed: number) => Promise<Choice | null>, anew = false) {
     if (looking || !fix || !latest) return;
     looking = true;
-    banner.replaceChildren(el('div', {}, el('span', { textContent: note })));
+    banner.replaceChildren(el('div', {}, el('span', { textContent: 'Finding a new route…' })));
     after.hidden = offer.hidden = true;
     const found = await act(here(), latest.passed).catch(() => null);
     looking = false;
     if (stopped) return;
+    // Another trip than before, so it takes another time.
+    if (found && anew) expected = (began ? (Date.now() - began) / 1000 : 0) + found.route.seconds;
     if (found) follow(found.route); else { recorder.note('no route', {}); message('No route from here'); }
   }
 
   function show(p: Progress) {
     const before = latest;
     latest = p;
+    if (p.arrived && !arrived && began && !simulated) took = `${duration((Date.now() - began) / 1000)}, expected ${duration(expected)}`;
     glide(before, p);
     if (view === 'follow') center();
     const s = drive.route.steps[p.next];
@@ -367,7 +376,7 @@ export function startDrive(first: Route, store: Store, trip: Trip, simulated = f
     if (p.lost) { void change((from, n) => trip.reroute(from, n)); return; }
     if (looking && banner.querySelector('strong') === null) return;
     showNext();
-    if (p.arrived && !arrived) { recorder.note('arrive', {}); trip.arrived(); finish(); }
+    if (p.arrived && !arrived) { recorder.note('arrive', { expected, ...(began ? { seconds: (Date.now() - began) / 1000 } : {}) }); trip.arrived(); if (store.voice !== 'off') chime(); finish(); }
     arrived = p.arrived;
   }
   function finish() {
@@ -379,8 +388,15 @@ export function startDrive(first: Route, store: Store, trip: Trip, simulated = f
     others = [];
     showOthers();
   }
+  /** Where the route in use was asked for from, until the car sets off. */
+  let from = start;
   const moved = (at: Fix) => { fix = at; heardAt = performance.now(); bar.classList.remove('deaf');
     const p = drive.move(at);
+    if (!began && at.accuracy <= SURE.accuracy) {
+      if ((at.speed ?? 0) > MOVING) began = Date.now();
+      // The route was made from a rough position, or the car is parked somewhere else than where it was asked for.
+      else if (!simulated && !looking && metersBetween(at.lon, at.lat, ...from) > SURE.off) { from = [at.lon, at.lat]; latest ??= p; void change((place, passed) => trip.reroute(place, passed), true); }
+    }
     recorder.note('fix', { ...at, along: p.along, next: p.next, lost: p.lost, left: p.seconds });
     show(p);
   };

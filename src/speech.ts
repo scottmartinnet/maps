@@ -35,6 +35,7 @@ export function maneuver(route: Route, i: number, short = false): string {
     case 'start': return '';
     case 'arrive': return '';
     case 'straight': return `continue${onto}`;
+    case 'keep left': case 'keep right': return `${s.kind}${s.deck ? ` for the ${s.deck} deck of ${road(s.name)}` : onto}${toward}`;
     case 'merge': return `merge${onto || ' onto the freeway'}`;
     case 'exit': return s.exit ? `take exit ${spokenNumber(s.exit)}${toward || (short || !s.name ? '' : ` for ${road(s.name)}`)}` : `take the exit${toward || (signs ? ` toward ${signs.split(' and ')[0]}` : onto)}`;
     case 'ramp': return `take the ramp${signs ? ` toward ${short ? signs.split(' and ')[0] : signs}` : onto}`;
@@ -47,6 +48,8 @@ export function maneuver(route: Route, i: number, short = false): string {
 /** The turn with the lanes for it, if they need saying. */
 function withLanes(route: Route, i: number, short = false): string {
   const lanes = lanesFor(route.steps[i]), what = maneuver(route, i, short);
+  // At a fork, the lanes say which way to keep.
+  if (lanes && /^keep \w+ (for|to stay)/.test(what)) return `use ${lanes} ${what.replace(/^keep \w+ /, '')}`;
   return lanes && !what.startsWith('at the') ? `use ${lanes} to ${what}` : what;
 }
 
@@ -57,6 +60,8 @@ const destination = (s: Step, will: boolean) => {
   const what = s.name ? road(s.name) : 'your destination';
   return s.side ? `${what} ${will ? 'will be' : 'is'} on the ${s.side}` : will ? `you will arrive at ${what}` : `you have arrived at ${what}`;
 };
+
+export const arrivedAt = (s: Step) => (s.home ? 'Welcome home' : `You have arrived at ${s.name ? road(s.name) : 'your destination'}`);
 
 /** Ahead of a turn. `passed` is how many of the same kind of stop, a light or a stop sign, come before the one at the turn. */
 export function ahead(route: Route, i: number, meters: number, passed: number): string {
@@ -86,11 +91,11 @@ function after(route: Route, i: number): string {
 }
 
 const COMPASS = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'];
-/** On setting off. */
-export function setOff(route: Route, then: boolean): string {
+/** On setting off. `turn` is the way to turn from beside the road, such as out of a parking lot. */
+export function setOff(route: Route, then: boolean, turn?: 'left' | 'right'): string {
   const { points, steps: [s] } = route, to = points.find((p) => p[0] !== points[0][0] || p[1] !== points[0][1]);
   const way = to ? ` ${COMPASS[Math.round(bearing(points[0], to) / 45) % 8]}` : '';
-  const text = `Head${way}${s.name ? ` on ${road(s.name)}` : ''}`;
+  const text = turn && s.name ? `Turn ${turn} onto ${road(s.name)}` : `Head${way}${s.name ? ` on ${road(s.name)}` : ''}`;
   return then ? `${text}. ${after(route, 1)}` : text;
 }
 /** At the beginning of a long stretch. */

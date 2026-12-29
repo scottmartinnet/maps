@@ -8,6 +8,8 @@ import { Drive } from './drive.ts';
 import { type Trip, guiding, startDrive, startPreview, stopGuide } from './guide.ts';
 import { plugin, routesNow, trafficIn, underwayNow } from './live.ts';
 import { closing } from './hours.ts';
+import { readyChime } from './chime.ts';
+import type { MapMouseEvent } from 'maplibre-gl';
 import { currentPlace, follow, lastPosition, onPosition, prepareLocation } from './location.ts';
 import { metersBetween } from './graph.ts';
 import { type Camera, type End, appear, camera, dark, drawOutline, drawPlaces, drawRoutes, drawSlow, drawTraffic, chooseOther, fit, focus, goTo, hit, include, map, marker, onRouteDrag, prepareMap, recolor, sees, setScale, showMenu, showRegion, tilesOf, viaMarker, visibleBox } from './map.ts';
@@ -246,7 +248,7 @@ let results: Place[] = [], pickResult = (_i: number) => {};
 /** Search around this place instead of the middle of the map. */
 let around: Place | null = null;
 
-const drawSaved = () => drawPlaces('saved', store.saved.map((s) => ({ ...s.place, title: savedTitle(s) })));
+const drawSaved = () => { drawPlaces('saved', store.saved.map((s) => ({ ...s.place, title: savedTitle(s) }))); if (view.at === 'start') drawShortcuts(); };
 function drawResults(found: Place[], pick: (i: number) => void) {
   results = found;
   pickResult = pick;
@@ -264,6 +266,8 @@ function apply(next: View, move: boolean, still = false) {
   searchNear(null);
   setOff = false;
   if (!(next.at === 'place' && next.found)) drawResults([], () => {});
+  shortcuts.hidden = !pack || next.at !== 'start';
+  if (!shortcuts.hidden) drawShortcuts();
   $('#clear').hidden = next.at === 'start' || next.at === 'trip';
   query.value = next.at === 'place' ? next.place.title : next.at === 'results' ? next.query : '';
   if (next.at === 'trip') {
@@ -335,23 +339,40 @@ function searchNear(p: Place | null) {
 }
 /** Closer than this, in meters, is being there. */
 const THERE = 300;
-/** Home and work, except where the device is now. */
-function headings(): Saved[] {
+/** Home, work and the other saved places, except where the device is now. */
+function headings(kinds: Saved['as'][] = ['home', 'work']): Saved[] {
   const at = lastPosition();
-  return (['home', 'work'] as const).flatMap((as) => store.saved.filter((s) => s.as === as && !(at && metersBetween(at.lon, at.lat, s.place.lon, s.place.lat) < THERE)));
+  return kinds.flatMap((as) => store.saved.filter((s) => s.as === as && !(at && metersBetween(at.lon, at.lat, s.place.lon, s.place.lat) < THERE)));
 }
 /** The ones listed on the main screen. */
 let headed = '';
-const heading = () => headings().map((s) => s.as).join();
-onPosition(() => { if (pack && view.at === 'start' && heading() !== headed) render(); });
-/** With nothing chosen: the places most likely to be wanted. Choosing home or work drives there at once. */
-function showHome() {
+const quick = () => headings(['home', 'work', 'star']), heading = () => quick().map((s) => `${s.as} ${savedTitle(s)}`).join();
+onPosition(() => { if (view.at === 'start' && heading() !== headed) drawShortcuts(); });
+const shortcuts = $('#shortcuts');
+/** Buttons over the map that drive to a saved place at once: as many as fit in two rows. */
+function drawShortcuts() {
   headed = heading();
+  shortcuts.replaceChildren(...quick().map((s) => {
+    const b = el('button', { type: 'button', className: 'card' }, icon(s.as), el('span', { textContent: savedTitle(s) }));
+    b.onclick = () => void driveTo(s.place);
+    return b;
+  }));
+  fitShortcuts();
+}
+function fitShortcuts() {
+  const all = [...shortcuts.children] as HTMLElement[], rows = new Set<number>();
+  for (const b of all) b.hidden = false;
+  // Read first, as hiding one moves the others.
+  const tops = all.map((b) => b.offsetTop);
+  all.forEach((b, i) => { rows.add(tops[i]); b.hidden = rows.size > 2; });
+}
+addEventListener('resize', fitShortcuts);
+/** With nothing chosen: the places most likely to be wanted. */
+function showHome() {
   const row = (p: Place, name: IconName, title: string) => { const b = placeRow(p, name, title); b.onclick = () => openPlace(p); return el('li', {}, b); };
   const group = (title: string, rows: Node[]) => (rows.length > 0 ? [el('h2', { textContent: title }), el('ol', { className: 'rows found' }, ...rows)] : []);
   const known = new Set(store.saved.map((s) => s.place.title));
-  const drives = headings().map((s) => { const b = placeRow(s.place, s.as as 'home' | 'work', savedTitle(s)); b.onclick = () => void driveTo(s.place); return el('li', { className: 'drive' }, b); });
-  const home = el('div', { className: 'home' }, ...group('Saved', [...drives, ...store.saved.filter((s) => s.as === 'star').map((s) => row(s.place, 'star', savedTitle(s)))]),
+  const home = el('div', { className: 'home' }, ...group('Saved', store.saved.map((s) => row(s.place, s.as, savedTitle(s)))),
     ...group('Recent', store.recents.filter((p) => !known.has(p.title)).slice(0, 8).map((p) => row(p, 'clock', p.title))));
   if (home.childElementCount === 0) home.append(el('p', { textContent: 'Search for a place, or click the map.' }));
   show(home);
@@ -475,6 +496,7 @@ let setOff = false;
 async function driveTo(p: Place) {
   // Browsers only let a page speak that has spoken on a press, and the route takes a moment.
   speechSynthesis.speak(new SpeechSynthesisUtterance(''));
+  readyChime();
   go({ at: 'trip', ends: [null, p] });
   setOff = true;
   if (!await useLocation(0)) setOff = false;
@@ -656,11 +678,13 @@ const drive = (r: Route, simulated: boolean) => () => {
   recorder.pretend = simulated;
   driven = !simulated;
   recorder.note('drive', { stops: ends, avoid: store.avoid, chosen, choices, traffic: counted });
-  startDrive(r, store, underway, simulated);
+  const { lon, lat } = ends[0]!;
+  startDrive(r, store, underway, [lon, lat], simulated);
 };
 /** How everything was when guidance began. */
 let setting: { /** Null if the routes were never shown. */ camera: Camera | null; ends: typeof ends; choices: Choice[]; chosen: number; live: boolean; counted: Traffic | null; from: { lon: number; lat: number } | null };
 function guide(start: () => void, seen = true) {
+  readyChime();
   driven = there = false;
   setting = { camera: seen ? camera() : null, ends, choices, chosen, live, counted, from: lastPosition() };
   closeAll();
@@ -778,6 +802,8 @@ function details(r: Route): Node[] {
   ];
 }
 
+/** Two presses within this many milliseconds are one double press. */
+const TWICE = 300;
 // Map clicks ---------------------------------------------------------------------------------------
 async function placeUnder(point: { x: number; y: number }, lon: number, lat: number): Promise<Place | null> {
   const h = hit([point.x, point.y]);
@@ -786,7 +812,16 @@ async function placeUnder(point: { x: number; y: number }, lon: number, lat: num
   if (h?.layer === 'pois' && h.title) return await engine.namedAt(h.title, h.lon, h.lat) ?? { title: h.title, detail: '', lon: h.lon, lat: h.lat };
   return trip ? engine.pointAt(lon, lat) : null;
 }
-map.on('click', async (e) => {
+/** A press counts once it is clear that it is not the first of two, which zoom. */
+let press = { timer: 0, at: 0, point: { x: 0, y: 0 } };
+map.on('click', (e) => {
+  const { point } = e, now = Date.now(), again = now - press.at < TWICE && Math.hypot(point.x - press.point.x, point.y - press.point.y) < 40;
+  if (again) clearTimeout(press.timer);
+  press = { at: now, point, timer: again ? 0 : window.setTimeout(() => void pressed(e), TWICE) };
+});
+// The second one may also be held and dragged.
+map.on('zoomstart', (e) => { if (e.originalEvent) clearTimeout(press.timer); });
+async function pressed(e: MapMouseEvent) {
   if (!pack) return;
   const { lng, lat } = e.lngLat, h = hit(e.point);
   if (guiding()) { if (h?.layer === 'others') chooseOther(h.index); return; }
@@ -801,7 +836,7 @@ map.on('click', async (e) => {
   if (p) openPlace(p, false);
   else if (view.at === 'place') close();
   else openPlace(await engine.pointAt(lng, lat), false);
-});
+}
 map.on('contextmenu', (e) => {
   if (!pack || guiding()) return;
   const { lng, lat } = e.lngLat, at = () => engine.pointAt(lng, lat);

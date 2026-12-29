@@ -34,7 +34,7 @@ export interface Note {
   things?: Record<string, number[]>;
   /** Exit number, such as "234B". */
   exit?: string;
-  /** Where a ramp leads, according to its sign. */
+  /** Where a ramp or a branch of a freeway leads, according to its sign. */
   toward?: string;
   /** What each lane is for at the end of the road, from the left, in OpenStreetMap's words, such as "through;right". */
   lanes?: string[];

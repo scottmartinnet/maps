@@ -4,6 +4,7 @@ import { ARRIVES, COLUMNS, LAYERS, type Layer, LIGHT_STEP, ROOM, type Roads, typ
 import { type Block, type Way, blockOf, cornerOf, WAYS } from './shortcuts.ts';
 import { BUSY, BUSY_ENOUGH, TIMING, cruising, openness } from './timing.ts';
 import type { Rules } from './clock.ts';
+import { metersToStretch } from './places.ts';
 import type { Preferences } from './preferences.ts';
 import type { TrafficMap } from './traffic.ts';
 import { plainStreet } from './words.ts';
@@ -19,7 +20,7 @@ export interface Lane { ways: string[]; use: boolean }
 
 export interface Step {
   kind: 'start' | 'left' | 'right' | 'slight left' | 'slight right' | 'sharp left' | 'sharp right'
-    | 'straight' | 'u-turn' | 'exit' | 'ramp' | 'merge' | 'roundabout' | 'turnaround' | 'arrive';
+    | 'straight' | 'keep left' | 'keep right' | 'u-turn' | 'exit' | 'ramp' | 'merge' | 'roundabout' | 'turnaround' | 'arrive';
   name: string; meters: number; seconds: number; lon: number; lat: number; light: boolean;
   /** There is a stop sign before the turn. */
   stop?: boolean;
@@ -27,6 +28,8 @@ export interface Step {
   nth?: number;
   /** Exit number, and where the sign says it goes. */
   exit?: string; toward?: string;
+  /** Which of two decks of a freeway to take. */
+  deck?: 'upper' | 'lower';
   /** The lanes before the turn, from the left, and whether each one is right for it. */
   lanes?: Lane[];
   /** Where in the route's points this step begins. */
@@ -51,6 +54,9 @@ export interface Stretch {
 
 export interface Halt { at: number; light: boolean }
 
+/** A street that leaves the route to one side. */
+export interface Corner { at: number; side: 'left' | 'right' }
+
 export interface Route {
   edges: number[];
   points: [number, number][];
@@ -66,6 +72,8 @@ export interface Route {
   stretches: Stretch[];
   /** The traffic lights and stop signs on the way, and where in the route's points each one is. */
   halts: Halt[];
+  /** The side streets close to the end, but no driveways or parking lots. */
+  corners: Corner[];
   /** What each leg is made of, to work out its times again later. */
   legs: Leg[];
   /** Where in `points` each leg between stops ends, when there are several. */
@@ -656,7 +664,9 @@ export class Router {
     const points: [number, number][] = [[start.lon, start.lat]];
     const penalties = this.price(edges, start);
     const penaltySeconds = penalties.reduce((t, p) => t + p.seconds, 0);
-    const steps: Step[] = [], stretches: Stretch[] = [], halts: Halt[] = [];
+    const steps: Step[] = [], stretches: Stretch[] = [], halts: Halt[] = [], corners: Corner[] = [];
+    let close = path.length;
+    for (let m = 0; close > 0 && m < CLOSE; ) { const { l, i } = path[--close]; m += l.meters[i]; }
     let meters = 0, seconds = 0, delay = 0;
 
     let turnaroundEnds = -1, viaLink = false, slipping = false;
@@ -686,6 +696,7 @@ export class Router {
       if (node) {
         const from = before.l.flags[before.i], lit = node.l.lit[node.i] > 0, ring = (from & Flag.roundabout) !== 0;
         if (lit ? !(from & Flag.insideLight) : from & Flag.stop) halts.push({ at: points.length, light: lit });
+        if (i >= close) corners.push(...this.sides(before, node).map((side) => ({ at: points.length, side })));
         // Each way off a roundabout that is passed, and then the one taken.
         const round = steps[steps.length - 1];
         if (ring && round.kind === 'roundabout' && (!(l.flags[k] & Flag.roundabout) || this.exits(node.l, node.i) > 1)) round.nth = (round.nth ?? 0) + 1;
@@ -699,7 +710,7 @@ export class Router {
       else if (i <= turnaroundEnds) kind = null;
       if (kind) {
         steps.push({
-          kind, ...this.names(e), ...(i > 0 ? this.signs(before, e, kind) : {}), at: points.length, meters: 0, seconds: 0, light: node !== null && node.l.lit[node.i] > 0,
+          kind, ...this.names(e), ...(i > 0 ? this.signs(before, e, kind) : {}), ...(kind.startsWith('keep') ? this.deck(before, e) : {}), at: points.length, meters: 0, seconds: 0, light: node !== null && node.l.lit[node.i] > 0,
           ...(node && !node.l.lit[node.i] && before.l.flags[before.i] & Flag.stop ? { stop: true } : {}),
           lon: node ? roads.lon(node) : start.lon, lat: node ? roads.lat(node) : start.lat,
         });
@@ -747,14 +758,14 @@ export class Router {
       if (Math.abs(bend) > 30) s.kind = bend < 0 ? 'slight left' : 'slight right';
     }
     steps.push({ kind: 'arrive', name: '', at: points.length - 1, meters: 0, seconds: 0, light: false, lon: end.lon, lat: end.lat });
-    return { edges, points, meters, seconds, delay, penaltySeconds, penalties, steps, stretches, halts, legs: [{ edges, start, end }], explored };
+    return { edges, points, meters, seconds, delay, penaltySeconds, penalties, steps, stretches, halts, corners, legs: [{ edges, start, end }], explored };
   }
 
   /** What the signs say about going from a to b. */
   private signs(a: Spot, b: Spot, kind: Step['kind']): Pick<Step, 'exit' | 'toward' | 'lanes'> {
     const there = this.roads.note(b), here = this.roads.note(a)?.lanes;
-    const leaves = kind === 'exit' || kind === 'ramp';
-    const signs = { exit: kind === 'exit' ? there?.exit : undefined, toward: leaves ? there?.toward : undefined };
+    const leaves = kind === 'exit' || kind === 'ramp' || kind.startsWith('keep');
+    const signs = { exit: kind === 'exit' ? there?.exit : undefined, toward: leaves ? there?.toward?.split(' / ').filter((x) => !DECK_SIGN.test(x)).join(' / ') || undefined : undefined };
     if (!here || here.length < 2) return signs;
     const angle = turnAngle(this.arriving(a), this.leaving(b)), way = laneWays(kind, angle);
     const lanes = here.map((l) => ({ ways: l.split(';').map((w) => (w === '' || w === 'none' ? 'through' : w)), use: false }));
@@ -795,6 +806,73 @@ export class Router {
     return Math.abs(turnAngle(this.arriving(path[i - 1]), this.leaving(path[end]))) > 135 ? end : -1;
   }
 
+  /** On which sides a street leaves a junction, for someone arriving on a road. */
+  private sides(a: Spot, n: Spot): Corner['side'][] {
+    const sides = new Set<Corner['side']>();
+    for (let k = n.l.index; k < LAYERS.length; k++) {
+      const l = n.l.tile.layer(k);
+      if (!l) continue;
+      const at = l.base[n.l.index] + n.i;
+      for (let i = l.firstOut[at]; i < l.firstOut[at + 1]; i++) {
+        if (l.roadClass[i] === RoadClass.service || l.flags[i] & (Flag.noThrough | Flag.cutThrough)) continue;
+        const angle = turnAngle(this.arriving(a), this.leaving({ l, i }));
+        if (Math.abs(angle) > TURN && Math.abs(angle) < 150) sides.add(angle < 0 ? 'left' : 'right');
+      }
+    }
+    return [...sides];
+  }
+  /** The freeways that go on from the end of a road, other than its ramps. */
+  private branches(a: Spot): Spot[] {
+    const n = this.roads.end(a), list: Spot[] = [];
+    for (let k = n.l.index; k < LAYERS.length; k++) {
+      const l = n.l.tile.layer(k);
+      if (!l) continue;
+      const at = l.base[n.l.index] + n.i;
+      for (let i = l.firstOut[at]; i < l.firstOut[at + 1]; i++) if (l.roadClass[i] === RoadClass.motorway && !(l.flags[i] & Flag.link)) list.push({ l, i });
+    }
+    return list;
+  }
+  /** Where a freeway splits in two, the side to keep to. Toll lanes beside it are no fork to someone who does not take them. */
+  private fork(a: Spot, b: Spot): 'keep left' | 'keep right' | null {
+    const freeway = (e: Spot) => classOf(e) === RoadClass.motorway && !isLink(e);
+    if (!freeway(a) || !freeway(b)) return null;
+    const toll = ({ l, i }: Spot) => (l.flags[i] & Flag.toll) !== 0;
+    const other = this.branches(a).find((e) => (e.l !== b.l || e.i !== b.i) && (toll(b) || !toll(e)));
+    if (!other) return null;
+    // They part slowly, so what counts is where each one is a little further on.
+    const [mine, theirs] = [b, other].map((e) => { const from = this.roads.points(e)[0], to = this.aLittleOn(e); return bearing(...from, ...to); });
+    return turnAngle(theirs, mine) < 0 ? 'keep left' : 'keep right';
+  }
+  private aLittleOn(e: Spot): [number, number] {
+    const points = this.roads.points(e);
+    let meters = 0;
+    for (let i = 1; i < points.length; i++) { meters += metersBetween(...points[i - 1], ...points[i]); if (meters > 60) return points[i]; }
+    return points[points.length - 1];
+  }
+  /** Of two branches of a freeway on top of each other, whether this is the upper or the lower one. Some signs say so. Otherwise the upper one is a bridge nearly all the way. */
+  private deck(a: Spot, b: Spot): Pick<Step, 'deck'> {
+    const { roads } = this, sign = roads.note(b)?.toward?.match(DECK_SIGN)?.[1].toLowerCase();
+    if (sign) return { deck: sign as Step['deck'] };
+    const other = this.branches(a).find((e) => e.l !== b.l || e.i !== b.i);
+    if (!other || !this.numbers(b).some((n) => this.numbers(other).includes(n))) return {};
+    const [mine, theirs] = [b, other].map((first) => {
+      const points: [number, number][] = [];
+      let meters = 0, bridge = 0, half: [number, number] | null = null;
+      for (let e: Spot | undefined = first; e && meters < DECK; e = this.branches(e)[0]) {
+        const m = e.l.meters[e.i];
+        meters += m;
+        if (roads.note(e)?.facts?.bridge) bridge += m;
+        points.push(...roads.points(e));
+        if (meters >= DECK / 2) half ??= points[points.length - 1];
+      }
+      return { points, half, bridge: bridge / meters };
+    });
+    const { half } = mine;
+    if (!half || !theirs.points.some((p, i) => i > 0 && metersToStretch(...half, theirs.points[i - 1], p) < STACKED)) return {};
+    const [low, high] = [mine.bridge, theirs.bridge].sort((x, y) => x - y);
+    return high > 0.8 && low < 0.6 ? { deck: mine.bridge === high ? 'upper' : 'lower' } : {};
+  }
+
   /** What to tell the driver when going from a to b, or null for nothing. */
   private instruction(a: Spot, b: Spot): Step['kind'] | null {
     const node = this.roads.end(a), back = a.l.back[a.i] > 0, motorwayB = classOf(b) === RoadClass.motorway;
@@ -809,6 +887,8 @@ export class Router {
     if (wasFast && linkB) return 'exit';
     if (linkB && !linkA && motorwayB && size <= TURN) return 'ramp';
     if (linkA && !linkB && motorwayB) return 'merge';
+    const fork = this.fork(a, b);
+    if (fork) return fork;
     const renamed = plainStreet(this.nameOf(a)) !== plainStreet(this.nameOf(b));
     if (size > 170) return 'u-turn';
     if (size > 125) return angle < 0 ? 'sharp left' : 'sharp right';
@@ -899,6 +979,11 @@ export class Router {
 
 /** How much further away, in meters, the front of a place may be than its rear: a lane by the parking lot, or a street. */
 const FRONT = { lane: 25, street: 10 };
+/** How far two branches of a freeway are followed to see whether one is above the other, and how close together they have to be, in meters. */
+const DECK = 2500, STACKED = 30;
+const DECK_SIGN = /\b(upper|lower) (?:level|deck)\b/i;
+/** How close to the end side streets are of interest, in meters. */
+const CLOSE = 300;
 /** How much a route turns around one of its points, from 35 m before it to 35 m after. */
 function bendAt(points: [number, number][], at: number): number {
   const away = (step: 1 | -1) => {
@@ -922,6 +1007,7 @@ function connector(path: Spot[], i: number): { end: number; meters: number } {
 /** The lane markings that suit a turn. */
 function laneWays(kind: Step['kind'], angle: number): string[] {
   if (kind === 'u-turn') return ['reverse', 'left'];
+  if (kind.startsWith('keep')) return kind === 'keep left' ? ['slight_left', 'left'] : ['slight_right', 'right'];
   if (kind === 'exit' || kind === 'ramp' || kind.startsWith('slight')) return angle < 0 ? ['slight_left', 'left'] : ['slight_right', 'right'];
   if (kind.endsWith('left')) return ['left', 'sharp_left'];
   if (kind.endsWith('right')) return ['right', 'sharp_right'];

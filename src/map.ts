@@ -70,7 +70,7 @@ function style(): maplibre.StyleSpecification {
   };
 }
 export const map = new maplibre.Map({
-  container: 'map', center: [-98, 39], zoom: 3.5, attributionControl: false, style: { version: 8, sources: {}, layers: [] },
+  container: 'map', center: [-98, 39], zoom: 3.5, attributionControl: false, maxPitch: 0, pitchWithRotate: false, touchPitch: false, style: { version: 8, sources: {}, layers: [] },
 });
 map.on('move', showWorld);
 map.addControl(new maplibre.AttributionControl({ compact: false }), 'bottom-right');

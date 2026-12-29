@@ -271,6 +271,23 @@ test('reads exits and lanes off the signs', () => {
   assert.deepEqual([step.exit, step.toward, step.name], ['12A', 'Oak Street / Elm Street', 'Oak Street']);
   assert.deepEqual(step.lanes!.map((l) => l.use), [false, false, true]);
 });
+test('says which side to keep to where a freeway splits, and which deck that is', () => {
+  const fast = { highway: 'motorway', oneway: 'yes', ref: 'I 1' };
+  const fork = (upper: Tags, lower: Tags, to = '40,0') => {
+    const g = town([['In', ['0,-2', '0,0']], ['', ['0,0', '2,0'], { highway: 'motorway_link', oneway: 'yes' }], ['', ['2,0', '6,0'], { ...fast, 'turn:lanes': 'slight_left|slight_left|slight_right' }],
+      ['', ['6,0', '7,0.1', '39,0.1'], { ...fast, ...upper }], ['', ['6,0', '7,-0.1', '39,-0.1'], { ...fast, ...lower }],
+      ['', ['39,0.1', '40,1'], { highway: 'motorway_link', oneway: 'yes' }], ['', ['39,-0.1', '40,-1'], { highway: 'motorway_link', oneway: 'yes' }], ['Up', ['40,1', '42,1']], ['Down', ['40,-1', '42,-1']]]);
+    return drive(g, '0,-1', to).route!.steps.find((s) => s.kind.startsWith('keep'));
+  };
+  const [up, down] = ['41,1', '41,-1'];
+  assert.deepEqual([fork({}, {}, up)?.kind, fork({}, {}, down)?.kind, fork({}, {}, up)?.deck], ['keep left', 'keep right', undefined]);
+  assert.deepEqual(fork({}, {}, up)!.lanes!.map((l) => l.use), [true, true, false]);
+  assert.deepEqual([fork({ bridge: 'yes' }, {}, up)?.deck, fork({ bridge: 'yes' }, {}, down)?.deck], ['upper', 'lower']);
+  const signed = fork({}, { destination: 'Lower Level;Laredo', 'destination:ref': 'I 1 South' }, down)!;
+  assert.deepEqual([signed.deck, signed.toward], ['lower', 'I 1 South / Laredo']);
+  // Toll lanes that leave it are no fork to someone who stays.
+  assert.equal(fork({ toll: 'yes' }, {}, down), undefined);
+});
 test('sets off the way the car is already going', () => {
   const g = town([['Main', ['0,0', '2,0', '4,0']], ['Side', ['4,0', '4,2', '0,2', '0,0']]]);
   const engine = new Engine(g, noPlaces());

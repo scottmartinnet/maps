@@ -2,7 +2,7 @@
 import { metersBetween, turnAngle } from './graph.ts';
 import { metersToStretch } from './places.ts';
 import type { Route } from './router.ts';
-import { ahead, atTurn, carryOn, setOff } from './speech.ts';
+import { ahead, arrivedAt, atTurn, carryOn, setOff } from './speech.ts';
 
 /** A position from the device. Speed is in meters per second, heading in degrees. */
 export interface Fix { lon: number; lat: number; accuracy: number; speed: number | null; heading: number | null }
@@ -29,6 +29,20 @@ export interface Progress {
 export const MOVING = 2;
 /** Close enough to a stop, in meters. */
 const ARRIVED = 30;
+/**
+ * Few drive up to the very point where the route ends. Turning off the road within `near` meters of it, on the side the place is on,
+ * is arriving: by `least` to `most` degrees and at least `off` meters, unless there is a side street within `corner` meters.
+ */
+const TURNED_IN = { least: 40, most: 135, off: 8, corner: 15 };
+/**
+ * Standing still within `near` meters of the end is arriving too: after `aside` seconds if the car has
+ * left the road by at least `off` meters, as in a parking lot, or after `curb` seconds on it, if no light is what it waits for.
+ */
+const PARKED = { near: 120, left: 250, off: 12, aside: 5, curb: 60 };
+/** From this far beside the road, in meters, setting off begins with a turn onto it. */
+const BESIDE = 12;
+/** A position this bad, in meters, may be on another street. */
+const ROUGH = 50;
 /** Without a signal, how long to go on along the route at the last speed, in seconds. */
 const COASTING = 90;
 /** How far back the car may really be, in meters: about as far as it can seem to go in that time. */
@@ -64,6 +78,10 @@ export class Drive {
   private readonly said = new Set<string>();
   /** The trip is over. Whatever way the car takes from here, such as around a parking lot, is its own business. */
   private over = false;
+  /** How far along the car was when it last went the way the road goes. */
+  private straight = 0;
+  /** Since when the car has been standing still near the end. */
+  private still: number | null = null;
 
   /** `underway`: the car is moving already, so there is no need to say which way to set off. */
   constructor(route: Route, underway = false) {
@@ -131,7 +149,8 @@ export class Drive {
   }
   private along = 0;
 
-  move(fix: Fix): Progress {
+  /** `now` is in seconds. */
+  move(fix: Fix, now = performance.now() / 1000): Progress {
     this.last = fix;
     this.coasted = 0;
     const { route: { points, steps, legEnds }, far, starts } = this;
@@ -157,20 +176,60 @@ export class Drive {
 
     let next = starts.findIndex((s, i) => i > 0 && s > along + 5);
     const left = total - along;
-    if (!off && left < ARRIVED) this.over = true;
+    const parked = !this.over && (this.turnedIn(fix, off, match.aside, along) || this.parked(fix, now, match.aside, along));
+    if ((!off && left < ARRIVED) || parked) this.over = true;
     const arrived = this.over;
     if (next < 0 || arrived) next = steps.length - 1;
     const toNext = Math.max(0, starts[next] - along), current = steps[next - 1], length = starts[next] - starts[next - 1];
     const seconds = steps.slice(next).reduce((t, s) => t + s.seconds, 0) + (length > 0 ? current.seconds * Math.min(1, toNext / length) : 0);
     const share = far[this.segment + 1] > far[this.segment] ? (along - far[this.segment]) / (far[this.segment + 1] - far[this.segment]) : 0;
+    // Someone standing still is not going another way, and someone turning in at the end is about to park.
+    const speed = fix.speed ?? 0, lost = this.strays >= 3 && !arrived && (fix.speed === null || speed >= MOVING) && !(speed < 7 && this.atEnd(fix, left));
     return {
-      next, toNext, meters: left, seconds, arrived, lost: this.strays >= 3 && !arrived,
+      next, toNext, meters: left, seconds, arrived, lost,
       lon: off ? fix.lon : a[0] + (b[0] - a[0]) * share, lat: off ? fix.lat : a[1] + (b[1] - a[1]) * share,
       bearing: off && fix.heading !== null ? fix.heading : bearing(a, b),
       passed: legEnds ? legEnds.filter((end) => far[Math.min(end, points.length) - 1] <= along + ARRIVED).length : 0,
       along, mph: off ? 0 : this.stretch(along)?.mph ?? 0,
-      say: off ? null : this.speak(next, toNext, fix.speed ?? 13, length),
+      say: parked ? this.parking() : off ? null : this.speak(next, toNext, fix, length),
     };
+  }
+  private atEnd(fix: Fix, left: number): boolean {
+    const [lon, lat] = this.route.points[this.route.points.length - 1];
+    return left < PARKED.left && metersBetween(fix.lon, fix.lat, lon, lat) < PARKED.near;
+  }
+  /** Whether the car has turned off the road into the place, such as its driveway or parking lot. */
+  private turnedIn(fix: Fix, off: boolean, aside: number, along: number): boolean {
+    if (off || fix.heading === null || (fix.speed ?? 0) < MOVING) return false;
+    // In a bend the car may be a little behind or ahead of the road.
+    const angle = [-15, 0, 15].map((m) => turnAngle(this.spot(along + m).bearing, fix.heading!)).reduce((a, b) => (Math.abs(b) < Math.abs(a) ? b : a)), size = Math.abs(angle);
+    if (size < TURNED_IN.least) { this.straight = along; return false; }
+    if (size > TURNED_IN.most || aside < Math.max(TURNED_IN.off, fix.accuracy) || !this.atEnd(fix, this.length - along)) return false;
+    const { far, starts, route: { steps, corners } } = this, side = angle < 0 ? 'left' : 'right', place = steps[steps.length - 1].side;
+    if (place && place !== side && along > starts[steps.length - 2]) return false;
+    return !corners.some((c) => c.side === side && far[c.at] > this.straight - TURNED_IN.corner && far[c.at] < along + TURNED_IN.corner);
+  }
+  /** Whether the car has come to rest near the end. `aside` is how far it is from the road. */
+  private parked(fix: Fix, now: number, aside: number, along: number): boolean {
+    const { far, route: { halts } } = this;
+    if ((fix.speed ?? 0) >= MOVING || !this.atEnd(fix, this.length - along)) { this.still = null; return false; }
+    this.still ??= now;
+    const seconds = now - this.still;
+    if (seconds >= PARKED.aside && aside > Math.max(PARKED.off, fix.accuracy)) return true;
+    return seconds >= PARKED.curb && fix.accuracy < 35 && !halts.some((h) => h.light && far[h.at] > along - 20);
+  }
+  private parking(): string | null {
+    const { steps } = this.route, last = steps[steps.length - 1], key = `${last.at} now`;
+    if (this.said.has(key)) return null;
+    this.said.add(key);
+    return arrivedAt(last);
+  }
+  /** Which way to turn from beside the road to get onto it, if the car is clearly on one side. */
+  private onto(fix: Fix): 'left' | 'right' | undefined {
+    const [a, b] = this.route.points.filter((p, i, all) => i === 0 || p[0] !== all[0][0] || p[1] !== all[0][1]), away = metersBetween(a[0], a[1], fix.lon, fix.lat);
+    if (!b || away < Math.max(BESIDE, fix.accuracy)) return undefined;
+    const angle = turnAngle(bearing(a, b), bearing(a, [fix.lon, fix.lat]));
+    return Math.abs(angle) < 45 || Math.abs(angle) > 135 ? undefined : angle < 0 ? 'left' : 'right';
   }
 
   /** The car is further back than it seemed. Turns after this were announced too early, so they are announced again. */
@@ -180,7 +239,7 @@ export class Drive {
 
   /** The closest point of the route between a segment and a distance from the start. */
   private nearest(fix: Fix, from: number, until: number) {
-    const { route: { points }, far } = this, best = { i: from, off: Infinity, along: far[from] };
+    const { route: { points }, far } = this, best = { i: from, off: Infinity, aside: Infinity, along: far[from] };
     let least = Infinity;
     for (let i = from; i < points.length - 1 && far[i] <= until; i++) {
       const [a, b] = [points[i], points[i + 1]], off = metersToStretch(fix.lon, fix.lat, a, b);
@@ -193,30 +252,35 @@ export class Drive {
       const length = far[i + 1] - far[i], fromA = metersBetween(a[0], a[1], fix.lon, fix.lat);
       best.i = i;
       best.off = score;
+      best.aside = off;
       best.along = far[i] + Math.min(length, Math.sqrt(Math.max(0, fromA * fromA - off * off)));
     }
     return best;
   }
 
   /** What to say now, once each: well ahead, to get ready, and at the turn itself. */
-  private speak(next: number, toNext: number, speed: number, length: number): string | null {
-    const { route, route: { steps }, starts, said, along } = this, step = steps[next], id = step.at, v = Math.max(speed, 5), at = SPEAK;
+  private speak(next: number, toNext: number, fix: Fix, length: number): string | null {
+    const { route, route: { steps }, starts, said, along } = this, step = steps[next], id = step.at, v = Math.max(fix.speed ?? 13, 5), at = SPEAK;
     const once = (key: string) => !said.has(key) && said.add(key) !== undefined;
-    const follows = (i: number) => steps[i + 1] !== undefined && steps[i + 1].kind !== 'straight' && starts[i + 1] - starts[i] < (steps[i + 1].kind === 'merge' ? at.ramp : at.together);
+    const follows = (i: number) => steps[i + 1] !== undefined && steps[i + 1].kind !== 'straight' && !steps[i + 1].home && starts[i + 1] - starts[i] < (steps[i + 1].kind === 'merge' ? at.ramp : at.together);
     const fast = v > at.fast, now = step.kind === 'arrive' ? v * at.arrive : Math.max(at.closest, v * at.turn);
     // A road that only changes its name, or a ramp that was announced with where it leads.
     const quiet = step.kind === 'straight' || (step.kind === 'merge' && said.has(`${id} then`));
-    if (toNext <= now) {
+    // Which way to set off cannot be told from a rough position.
+    if (next === 1 && fix.accuracy > ROUGH && !said.has('start')) return null;
+    if (toNext <= now || this.over) {
       if (!once(`${id} now`) || quiet) return null;
       said.add(`${id} ready`).add(`${id} early`).add(`${id} follow`);
       const then = step.kind !== 'arrive' && follows(next);
       if (then) said.add(`${steps[next + 1].at} then`);
       return atTurn(route, next, then);
     }
-    if (next === 1 && once('start')) { said.add(`${id} follow`); return setOff(route, false); }
+    if (next === 1 && once('start')) { said.add(`${id} follow`); return setOff(route, false, this.onto(fix)); }
+    // Nobody needs to be told where home is.
+    if (step.home) return null;
     if (toNext <= (fast ? at.readyFast : at.ready.find((m) => m + at.room <= length) ?? at.ready[at.ready.length - 1])) {
-      // Not when the turn itself is announced a moment later.
-      if (!once(`${id} ready`) || quiet || toNext < now + v * at.apart) return null;
+      // Not when the turn itself is announced a moment later, or was along with the one before.
+      if (!once(`${id} ready`) || quiet || said.has(`${id} then`) || toNext < now + v * at.apart) return null;
       said.add(`${id} early`).add(`${id} follow`);
       return ahead(route, next, toNext, this.passes(next, along));
     }

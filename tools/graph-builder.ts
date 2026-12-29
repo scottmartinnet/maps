@@ -73,6 +73,8 @@ export function classify(t: Tags): Road | null {
 const FACTS = ['lanes', 'change:lanes', 'hov', 'hov:lanes', 'hov:minimum', 'hov:conditional', 'hov:lanes:conditional', 'lanes:conditional',
   'maxheight', 'maxweight', 'maxweight:conditional', 'maxwidth', 'maxlength', 'maxspeed:advisory', 'maxspeed:variable', 'maxspeed:conditional',
   'surface', 'smoothness', 'lit', 'bridge', 'tunnel', 'covered', 'ford', 'toll:hov', 'toll:conditional', 'charge', 'seasonal', 'winter_service',
+  'layer', 'destination', 'destination:ref', 'destination:street', 'destination:lanes', 'junction', 'junction:ref', 'placement', 'lanes:both_ways', 'turn:lanes:both_ways',
+  'alt_name', 'loc_name', 'short_name', 'official_name', 'unsigned_ref', 'bridge:name', 'toll_method',
   'hazard', 'traffic_calming', 'motorroad', 'expressway', 'shoulder', 'access:conditional', 'motor_vehicle:conditional'];
 const PLAIN = new Set(['no', 'none', 'default', 'below_default', 'asphalt', 'paved']);
 /** By the beginning of a tag, which of those it may be about, to pass over the many tags that are not. */
@@ -93,6 +95,9 @@ function factsOf(t: Tags, back: boolean, oneWay: boolean): Record<string, string
 export function thingAt(t: Tags): string | null {
   if (/level_crossing$/.test(t.railway ?? '')) return t.railway;
   if (t.highway === 'speed_camera' || t.highway === 'mini_roundabout') return t.highway;
+  // Whether everyone stops or only the smaller road, and lights that are not the usual kind, such as a blinker.
+  if (t.highway === 'stop' && (t.stop === 'all' || t.stop === 'minor')) return `stop:${t.stop}`;
+  if (t.highway === 'traffic_signals' && t.traffic_signals && !['signal', 'traffic_lights'].includes(t.traffic_signals)) return `lights:${t.traffic_signals}`;
   if (t.traffic_calming && t.traffic_calming !== 'no') return t.traffic_calming;
   if (['toll_booth', 'gate', 'lift_gate', 'swing_gate', 'height_restrictor', 'border_control', 'cattle_grid'].includes(t.barrier)) return t.barrier;
   return t.ford && t.ford !== 'no' ? 'ford' : t.hazard ? `hazard:${t.hazard}` : null;
@@ -315,6 +320,9 @@ export function buildGraph(
       const junction = pos(refAt(e, 0)).tags;
       const exit = t['junction:ref'] ?? (junction?.highway === 'motorway_junction' ? junction.ref : undefined);
       if (exit) note.exit = exit.replaceAll(';', ', ');
+    }
+    // Where a freeway splits, each branch has its own sign.
+    if (e.flags & Flag.link || e.roadClass === RoadClass.motorway) {
       const toward = [...signs(t['destination:ref']), ...signs(t['destination:street']), ...signs(t.destination)].slice(0, 3).join(' / ');
       if (toward) note.toward = toward;
     }
