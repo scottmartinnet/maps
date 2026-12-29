@@ -38,7 +38,7 @@ em { font-style: normal; color: var(--dim); font-size: 13px; white-space: nowrap
 .field input { padding: 9px 0; }
 /* Where a trip starts, ends and stops, as in the icon of the app: white rings, told apart by what is inside. */
 .dot, .pin { box-sizing: border-box; border-radius: 50%; border: solid #fff; background: var(--route); }
-.from { background: #1a73e8; }
+.from { background: #1f9d6b; }
 .stop { background: #14304a; }
 .dot { position: relative; width: 14px; height: 14px; border-width: 3px; box-shadow: 0 0 0 1.5px #14304a; flex: none; }
 [data-dark] .dot { box-shadow: none; }
