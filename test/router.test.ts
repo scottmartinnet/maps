@@ -339,6 +339,22 @@ test('notes lights and stop signs on the way, and counts the exits of a roundabo
   assert.equal(r.steps.find((s) => s.kind === 'roundabout')?.nth, 3);
 });
 
+test('expects stop signs that nobody has mapped, but not on main roads, where one is known, or at a light', () => {
+  const seconds = (mine: string, cross: string, signs = {}) =>
+    drive(town([['Way', ['0,0', '2,0', '4,0'], { highway: mine, maxspeed: '30 mph' }], ['Cross', ['2,-2', '2,0', '2,2'], { highway: cross }]], signs), '1,0', '3,0').route!.seconds;
+  // A sign on the cross street tells that this one goes on.
+  const known = { '2,-0.2': { highway: 'stop' } };
+  const stopped = (mine: string, cross: string) => {
+    const g = (signs: Record<string, Tags>) => town([['Way', ['0,0', '2,0', '4,0'], { highway: mine, maxspeed: '30 mph' }], ['Cross', ['2,-2', '2,-0.2', '2,0', '2,2'], { highway: cross }]], signs);
+    return drive(g({}), '1,0', '3,0').route!.seconds - drive(g(known), '1,0', '3,0').route!.seconds;
+  };
+  const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 0.1, `${a}, not ${b}`);
+  near(stopped('tertiary', 'residential'), 0.25 * TIMING.stopSign);
+  near(stopped('tertiary', 'tertiary'), 0.77 * TIMING.stopSign);
+  near(stopped('primary', 'residential'), 0);
+  near(seconds('tertiary', 'residential', { '2,0': { highway: 'traffic_signals' } }) - seconds('tertiary', 'residential'), TIMING.lightStraight - 0.25 * TIMING.stopSign);
+});
+
 test('drives easily: around by the light rather than left across traffic, and big roads are fine', () => {
   const g = town(busy, { '6,0': { highway: 'traffic_signals' } });
   // Also off a busy road, which the usual preferences do not mind.

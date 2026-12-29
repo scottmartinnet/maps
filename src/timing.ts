@@ -45,3 +45,17 @@ export const BUSY_ENOUGH = 3;
 
 /** How much a left or a crossing with no light counts, by how busy the other road is (see BUSY): a quiet street does not. */
 export const openness = (busy: number) => (busy >= 3 ? 1 : busy >= 2 ? 0.3 : busy >= 1 ? 0.04 : 0);
+
+/**
+ * Most stop signs are not in OpenStreetMap. Where a junction has no light and no sign, this is how often someone on a street has to
+ * stop there, by its class (secondary, tertiary, unclassified, residential) and that of the biggest street it meets (from primary
+ * down). Counted in the parts of all states where most junctions have their signs. Main roads hardly ever stop, so they are left out.
+ */
+export const LIKELY_STOP = {
+  /** Straight on, with a street on each side. */
+  crossing: [[0.83, 0.68, 0.4, 0.04, 0.08], [0.89, 0.89, 0.77, 0.3, 0.25], [0.83, 0.83, 0.79, 0.52, 0.45], [0.86, 0.89, 0.89, 0.66, 0.55]],
+  /** Straight on, with a street on one side. */
+  passing: [[0.18, 0.28, 0.09, 0.01, 0.01], [0.35, 0.46, 0.25, 0.06, 0.04], [0.7, 0.54, 0.39, 0.08, 0.05], [0.64, 0.39, 0.37, 0.1, 0.05]],
+  /** Where the street ends. */
+  ending: [[0.8, 0.78, 0.71, 0.3, 0.23], [0.89, 0.89, 0.83, 0.71, 0.58], [0.55, 0.64, 0.67, 0.46, 0.48], [0.83, 0.84, 0.83, 0.69, 0.66]],
+};

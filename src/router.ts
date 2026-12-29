@@ -2,7 +2,7 @@ import { Effort } from './effort.ts';
 import { BEARING, E6, E7, Flag, RoadClass, bearing, metersBetween, turnAngle } from './graph.ts';
 import { ARRIVES, COLUMNS, LAYERS, type Layer, LIGHT_STEP, ROOM, type Roads, type Spot, cellColumn, cellRow, tileOfCell } from './roads.ts';
 import { type Block, type Way, blockOf, cornerOf, WAYS } from './shortcuts.ts';
-import { BUSY, BUSY_ENOUGH, TIMING, cruising, openness } from './timing.ts';
+import { BUSY, BUSY_ENOUGH, LIKELY_STOP, TIMING, cruising, openness } from './timing.ts';
 import type { Rules } from './clock.ts';
 import { metersToStretch } from './places.ts';
 import type { Preferences } from './preferences.ts';
@@ -219,6 +219,7 @@ export class Router {
       } else if (left) this.moveSeconds += TIMING.lightLeft - TIMING.lightStraight;
     } else if (!sameRoundabout) {
       if (flagsA & Flag.stop) this.moveSeconds += TIMING.stopSign;
+      else if (!(flagsA & (Flag.yield | Flag.link) || (flagsA | flagsB) & Flag.roundabout)) this.moveSeconds += TIMING.stopSign * this.likelyStop(A, a, N, n);
       const busy = this.conflict(A, a, N, n, angle);
       if (busy > 0) {
         this.moveSeconds += busy * (left ? TIMING.gapLeft : right ? TIMING.gapRight : TIMING.gapStraight);
@@ -254,6 +255,28 @@ export class Router {
     let arms = this.exits(N, n);
     for (let i = N.arrivalStart[n], end = N.arrivalStart[n + 1]; i < end; i++) if (N.arrivalKind[i] & ARRIVES.oneWay) arms++;
     return arms;
+  }
+
+  /** How likely there is a stop sign that nobody has mapped. None if another street here has one: then all of them are known. */
+  private likelyStop(A: Layer, a: number, N: Layer, n: number): number {
+    const mine = A.roadClass[a], came = A.bearingEnd[a] * BEARING;
+    if (mine < RoadClass.secondary || mine > RoadClass.living) return 0;
+    let streets = 0, biggest: number = RoadClass.service, on = false;
+    // At the state line, each file has only the roads on its side.
+    for (const { l, i: at } of [{ l: N, i: n }, ...(N.beyond?.get(n) ?? []).map((next) => this.roads.spot(next))]) {
+      for (let i = l.arrivalStart[at], end = l.arrivalStart[at + 1]; i < end; i++) {
+        const kind = l.arrivalKind[i], theirs = kind & 15;
+        if (kind & ARRIVES.stop || theirs < RoadClass.primary) return 0;
+        if (theirs >= RoadClass.service) continue;
+        streets++;
+        const side = Math.abs(turnAngle(came + 180, l.arrivalBearing[i] * BEARING));
+        if (side < 35) on = true;
+        else if (side > 50 && side < 130) biggest = Math.min(biggest, theirs);
+      }
+    }
+    if (streets < 3 || biggest === RoadClass.service) return 0;
+    const least = (c: number) => Math.min(c, RoadClass.residential);
+    return LIKELY_STOP[!on ? 'ending' : streets > 3 ? 'crossing' : 'passing'][least(mine) - RoadClass.secondary][least(biggest) - RoadClass.primary];
   }
 
   /** How busy the traffic is that this move has to give way to, with no light. */
