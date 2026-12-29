@@ -9,7 +9,7 @@ import { plugin, routesNow, trafficIn, underwayNow } from './live.ts';
 import { closing } from './hours.ts';
 import { currentPlace, lastPosition, onPosition, prepareLocation } from './location.ts';
 import { metersBetween } from './graph.ts';
-import { dark, drawMap, drawOutline, drawPlaces, drawRoutes, drawSlow, drawTraffic, chooseOther, fit, focus, hit, map, marker, onRouteDrag, prepareMap, setScale, showMenu, showRegion, viaMarker, visibleBox } from './map.ts';
+import { type Camera, camera, dark, drawMap, drawOutline, drawPlaces, drawRoutes, drawSlow, drawTraffic, chooseOther, fit, focus, goTo, hit, map, marker, onRouteDrag, prepareMap, sees, setScale, showMenu, showRegion, viaMarker, visibleBox } from './map.ts';
 import { prepareMaps } from './maps-window.ts';
 import { addPoint, measuring, stopMeasuring } from './measure.ts';
 import { buildOf } from './pack.ts';
@@ -45,12 +45,21 @@ new ResizeObserver(() => document.documentElement.style.setProperty('--covered',
 
 // What is on the screen ----------------------------------------------------------------------------
 /** Each view is an entry in the browser's history, so back and forward go through them, and a reload keeps the current one. */
-type View = { at: 'start' } | { at: 'saved' } | { at: 'results'; query: string; box: Box }
+type View = Past & ({ at: 'start' } | { at: 'saved' } | { at: 'results'; query: string; box: Box }
   | { at: 'place'; place: Place; found?: boolean }
-  | { at: 'trip'; ends: (Place | null)[]; guiding?: boolean };
+  | { at: 'trip'; ends: (Place | null)[]; guiding?: boolean });
+/** Opening something moves the map, and closing it puts the map back. */
+interface Past {
+  /** How the map was when this view was left. */
+  camera?: Camera;
+  /** How it was before anything was opened, and whether it has been moved by hand since. Then it stays where it is. */
+  home?: Camera; touched?: boolean;
+  /** How it was before directions. */
+  before?: Camera;
+}
 let view: View = history.state ?? { at: 'start' };
 // Guidance needs a press to start with, for its voice.
-if (view.at === 'trip' && view.guiding) { view = { at: 'trip', ends: view.ends }; history.replaceState(view, ''); }
+if (view.at === 'trip' && view.guiding) { view = { ...view, guiding: false }; history.replaceState(view, ''); }
 let trip = false;
 /** The start, any stops on the way, and the destination, and points the route was dragged through. Empty ones are still to be chosen. */
 let ends: (Place | null)[] = view.at === 'trip' ? view.ends : [null, null];
@@ -61,7 +70,20 @@ function setMode(directions: boolean) {
 }
 /** Leaves alone the field being typed in. */
 const fillInputs = () => inputs.forEach((input, i) => { if (input !== document.activeElement) input.value = ends[i]?.title ?? ''; });
-function go(next: View, replace = false, move = true) {
+/** Whether the map was moved by hand in this view. */
+let panned = false;
+/** The latest drive was a real one, and whether it got to its end. */
+let driven = false, there = false;
+/** What a view that is about to open has to know about the ones before. Moving along a route is only looking at it. */
+function past(at: View['at']): Past {
+  if (at === 'start') return {};
+  const now = camera(), first = view.at === 'start';
+  return { home: first ? now : view.home, touched: !first && (view.touched || (panned && view.at !== 'trip')), ...(at === 'trip' && { before: view.at === 'trip' ? view.before : now }) };
+}
+function go(to: View, replace = false, move = true) {
+  const next = { ...to, ...past(to.at) };
+  if (!replace) history.replaceState({ ...view, camera: camera() }, '');
+  panned = false;
   if (replace) history.replaceState(next, ''); else history.pushState(next, '');
   apply(next, move);
 }
@@ -74,11 +96,16 @@ addEventListener('popstate', (e: PopStateEvent) => {
     // It may start somewhere else by now, after a new route. The direction of travel no longer matters.
     ends = ends.map((p) => p && { ...p, heading: undefined });
     keepEnds();
-    void update(true);
+    const here = driven ? lastPosition() : null;
+    if (there) go({ at: 'start' }, true, false); else void update(!here);
+    if (here) focus(here.lon, here.lat, 16);
     return;
   }
   if (next.at === 'trip' && next.guiding) { next.guiding = undefined; history.replaceState(next, ''); }
-  apply(next, true);
+  const stay = panned && view.at !== 'trip', back = next.camera;
+  panned = false;
+  apply(next, !stay && !back, stay || back !== undefined);
+  if (back && !stay) goTo(back);
 });
 setMode(view.at === 'trip');
 drawStops();
@@ -112,6 +139,7 @@ void engine.tidy().catch(() => {});
 const last = store.view, [west, south, east, north] = pack && packs.every((p) => p.bbox[2] < -60) ? [0, 1, 2, 3].map((k) => (k < 2 ? Math.min : Math.max)(...packs.map((p) => p.bbox[k]))) : [-125, 24, -66, 50];
 if (last && last.lon > west && last.lon < east && last.lat > south && last.lat < north) map.jumpTo({ center: [last.lon, last.lat], zoom: last.zoom });
 else showRegion([west, south, east, north]);
+map.on('moveend', (e) => { if (e.originalEvent) panned = true; });
 map.on('moveend', () => { const c = map.getCenter(); store.view = { lon: c.lng, lat: c.lat, zoom: map.getZoom() }; });
 
 // Traffic -----------------------------------------------------------------------------------------
@@ -150,8 +178,8 @@ function drawResults(found: Place[], pick: (i: number) => void) {
   pickResult = pick;
   drawPlaces('results', found);
 }
-/** Shows a view. `move` brings what it is about onto the map. */
-function apply(next: View, move: boolean) {
+/** Shows a view. `move` brings what it is about onto the map. `still` leaves the map alone even if that is not in view. */
+function apply(next: View, move: boolean, still = false) {
   view = next;
   stopGuide();
   closeSuggestions();
@@ -178,18 +206,18 @@ function apply(next: View, move: boolean) {
   drawRoutes([], 0, choose);
   if (next.at === 'start') render();
   if (next.at === 'saved') showSaved();
-  if (next.at === 'results') void showResults(next, move);
+  if (next.at === 'results') void showResults(next, move, still);
   if (next.at === 'place') {
     const { place: p, found } = next;
     store.addRecent(p);
     pin.setLngLat([p.lon, p.lat]).addTo(map);
     show(...placeCard(p, store, { directions: directionsTo, nearby: searchNear, saved: drawSaved, back: found ? () => history.back() : undefined }, move));
     const [w, s, e, n] = visibleBox();
-    if (move) focus(p.lon, p.lat); else if (found && (p.lon < w || p.lon > e || p.lat < s || p.lat > n)) focus(p.lon, p.lat, map.getZoom());
+    if (move) focus(p.lon, p.lat); else if (found && !still && (p.lon < w || p.lon > e || p.lat < s || p.lat > n)) focus(p.lon, p.lat, map.getZoom());
   }
 }
 /** Shows the same again, after a setting changed. */
-function refresh() { if (trip) void update(); else apply(view, false); }
+function refresh() { if (trip) void update(); else apply(view, false, true); }
 const openPlace = (place: Place, move = true, found = false) => go({ at: 'place', place, found }, false, move);
 
 function placeRow(p: Place, name: IconName, title: string, end = '') {
@@ -203,7 +231,7 @@ function searchFor(text: string) {
   query.blur();
   go({ at: 'results', query: text, box });
 }
-async function showResults({ query: text, box }: { query: string; box: Box }, move: boolean) {
+async function showResults({ query: text, box }: { query: string; box: Box }, move: boolean, still: boolean) {
   if (!pack) { render(); return; }
   show('Searching…');
   const mine = asked, found = await engine.search(text, box).catch(failed);
@@ -218,7 +246,7 @@ async function showResults({ query: text, box }: { query: string; box: Box }, mo
     return el('li', {}, b);
   })));
   const outside = found.some((p) => p.lon < box[0] || p.lon > box[2] || p.lat < box[1] || p.lat > box[3]);
-  if (move || outside) fit(found.map((p) => [p.lon, p.lat]));
+  if (move || (outside && !still)) fit(found.map((p) => [p.lon, p.lat]));
 }
 // After moving the map by hand, the same search can be done where it is now.
 map.on('moveend', (e) => { if (view.at === 'results' && e.originalEvent) area.hidden = false; });
@@ -290,7 +318,13 @@ const middle = () => ({ lon: map.getCenter().lng, lat: map.getCenter().lat });
 combobox(query, (text) => options(text, around ?? middle(), (p) => { query.blur(); openPlace(p); }, false),
   () => { query.value = view.at === 'place' ? view.place.title : view.at === 'results' ? view.query : ''; }, searchFor);
 $('#explore').onsubmit = $('#trip').onsubmit = (e) => e.preventDefault();
-$('#clear').onclick = () => { go({ at: 'start' }); query.focus(); };
+/** Closes a search or a place. */
+function close() {
+  const { home, touched } = view, stay = touched || panned;
+  go({ at: 'start' });
+  if (home && !stay) goTo(home);
+}
+$('#clear').onclick = () => { close(); query.focus(); };
 $('#go').onclick = () => { if (view.at === 'place') void directionsTo(view.place); else void directionsTo(null); };
 
 // Directions ---------------------------------------------------------------------------------------
@@ -318,7 +352,7 @@ let choices: Choice[] = [], chosen = 0, asked = 0, working = false, locating = f
 
 /** Changes to a trip do not add to the history. */
 function keepEnds() {
-  view = { at: 'trip', ends };
+  view = { ...view, at: 'trip', ends };
   history.replaceState(view, '');
 }
 /** Changes the list of stops itself: adding, removing or reordering. */
@@ -382,8 +416,9 @@ async function directionsTo(p: Place | null) {
   if (home && home.title !== p?.title) setEnd(0, home, true); else if (p) inputs[0].focus();
 }
 function leaveDirections() {
-  const to = ends[ends.length - 1];
-  go(to && !to.live ? { at: 'place', place: to } : { at: 'start' }, false, false);
+  const to = ends[ends.length - 1], { before } = view, place = to && !to.live ? to : null;
+  go(place ? { at: 'place', place } : { at: 'start' }, false, false);
+  if (before && (!place || sees(before, place))) goTo(before); else if (place) focus(place.lon, place.lat, 15);
 }
 $('#back').onclick = leaveDirections;
 $('#swap').onclick = () => setStops(ends.toReversed(), true);
@@ -542,10 +577,11 @@ function hoursAtStops(r: Route): Node {
 
 const drive = (r: Route, simulated: boolean) => () => {
   recorder.pretend = simulated;
+  driven = !simulated;
   recorder.note('drive', { stops: ends, avoid: store.avoid, chosen, choices, traffic: counted });
   startDrive(r, store, underway, simulated);
 };
-function guide(start: () => void) { history.pushState({ at: 'trip', ends, guiding: true }, ''); start(); look(); }
+function guide(start: () => void) { driven = there = false; history.pushState({ ...view, ends, guiding: true }, ''); start(); look(); }
 /** What can be done with a route. Following it only makes sense from where the device is. */
 function tools(r: Route): Node {
   const button = (name: IconName, text: string, act: () => void, className = 'plain') => {
@@ -563,7 +599,7 @@ function tools(r: Route): Node {
 /** Goes on from a position on the way, along a route to the stops still ahead. */
 function goOn(from: Place, later: (Place | null)[], choice: Choice) {
   ends = [from, ...later];
-  history.replaceState({ at: 'trip', ends, guiding: true }, '');
+  history.replaceState({ ...view, ends, guiding: true }, '');
   choices = [choice];
   chosen = 0;
   drawMarkers();
@@ -599,6 +635,7 @@ const underway: Trip = {
     store.describe(place, { name: PARKED });
     drawSaved();
   },
+  arrived() { there = driven; },
   leave: () => history.back(),
 };
 const PARKED = 'Parked car';
@@ -674,7 +711,7 @@ map.on('click', async (e) => {
   }
   const p = await placeUnder(e.point, lng, lat);
   if (p) openPlace(p, false);
-  else if (view.at === 'place') go({ at: 'start' });
+  else if (view.at === 'place') close();
   else openPlace(await engine.pointAt(lng, lat), false);
 });
 map.on('contextmenu', (e) => {

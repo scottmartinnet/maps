@@ -87,10 +87,10 @@ export async function prepareLocation(failed: (e: Error) => void) {
     onAdd: () => el('div', { className: 'maplibregl-ctrl maplibregl-ctrl-group locate' }, button),
     onRemove: () => button.parentElement?.remove(),
   }, 'bottom-right');
-  button.onclick = () => {
+  button.onclick = (e) => {
     follow(!following);
     if (!following) return;
-    if (latest) focus(latest.coords.longitude, latest.coords.latitude);
+    if (latest) focus(latest.coords.longitude, latest.coords.latitude, undefined, e);
     startWatching(failed);
   };
   map.on('dragstart', () => follow(false));

@@ -239,9 +239,21 @@ export function visibleBox(): Box {
 export function chase(lon: number, lat: number, bearing: number, zoom: number) {
   map.easeTo({ center: [lon, lat], bearing, zoom, offset: [0, map.getContainer().clientHeight * 0.2], duration: 1100, easing: (t) => t });
 }
-export function focus(lon: number, lat: number, zoom = Math.max(map.getZoom(), 15)) {
+/** `by` is the press that asked for it, which makes it count as moving the map by hand. */
+export function focus(lon: number, lat: number, zoom = Math.max(map.getZoom(), 15), by?: Event) {
   const p = padding();
-  map.easeTo({ center: [lon, lat], zoom, offset: [((p.left ?? 0) - (p.right ?? 0)) / 2, ((p.top ?? 0) - (p.bottom ?? 0)) / 2] });
+  map.easeTo({ center: [lon, lat], zoom, offset: [((p.left ?? 0) - (p.right ?? 0)) / 2, ((p.top ?? 0) - (p.bottom ?? 0)) / 2] }, by && { originalEvent: by });
+}
+/** What part of the map is in view, and how. */
+export interface Camera { lon: number; lat: number; zoom: number; bearing: number }
+export function camera(): Camera { const { lng, lat } = map.getCenter(); return { lon: lng, lat, zoom: map.getZoom(), bearing: map.getBearing() }; }
+export const goTo = ({ lon, lat, zoom, bearing }: Camera) => { map.easeTo({ center: [lon, lat], zoom, bearing }); };
+/** Whether a spot would be in view, and not under the panel. */
+export function sees({ lon, lat, zoom, bearing }: Camera, at: { lon: number; lat: number }): boolean {
+  const p = padding(), { clientWidth: w, clientHeight: h } = map.getContainer(), size = 512 * 2 ** zoom, turn = (bearing * Math.PI) / 180;
+  const a = maplibre.MercatorCoordinate.fromLngLat([lon, lat]), b = maplibre.MercatorCoordinate.fromLngLat([at.lon, at.lat]), dx = (b.x - a.x) * size, dy = (b.y - a.y) * size;
+  const x = w / 2 + dx * Math.cos(turn) + dy * Math.sin(turn), y = h / 2 - dx * Math.sin(turn) + dy * Math.cos(turn);
+  return x > (p.left ?? 0) && x < w - (p.right ?? 0) && y > (p.top ?? 0) && y < h - (p.bottom ?? 0);
 }
 export const marker = (end: 'from' | 'to', draggable = false) => new maplibre.Marker({ element: el('div', { className: `pin ${end}` }), anchor: 'bottom', draggable });
 

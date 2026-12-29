@@ -110,6 +110,8 @@ export interface Trip {
   skip(from: Place, passed: number): Promise<Choice | null>;
   /** Remembers where the car was left. */
   park(lon: number, lat: number): void;
+  /** The end of the route is reached. */
+  arrived(): void;
   leave(): void;
 }
 
@@ -351,7 +353,7 @@ export function startDrive(first: Route, store: Store, trip: Trip, simulated = f
     if (p.lost) { void change((from, n) => trip.reroute(from, n)); return; }
     if (looking && banner.querySelector('strong') === null) return;
     showNext();
-    if (p.arrived && !arrived) { recorder.note('arrive', {}); finish(); }
+    if (p.arrived && !arrived) { recorder.note('arrive', {}); trip.arrived(); finish(); }
     arrived = p.arrived;
   }
   function finish() {
