@@ -23,9 +23,6 @@ em { font-style: normal; color: var(--dim); font-size: 13px; white-space: nowrap
 #panel input { flex: 1; min-width: 0; width: 100%; font: inherit; font-size: 16px; border: 0; background: none; outline: none; color: inherit; }
 #explore { display: flex; align-items: center; margin: 14px 14px 6px; padding: 4px 6px 4px 16px; background: var(--soft) !important; border-radius: 10px !important; }
 #explore .icon:not(#go):hover { background: var(--line); }
-#homeward:not([hidden]) { display: flex; gap: 8px; margin: 4px 14px 6px; }
-#homeward button { flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 10px; border-radius: 10px; background: var(--fill); color: #fff; font-weight: 600; }
-#panel:has(#suggestions:not([hidden])) #homeward { display: none; }
 #trip { display: flex; align-items: center; padding: 10px 6px; border-bottom: 1px solid var(--line) !important; }
 #trip > div:not(.side) { flex: 1; min-width: 0; }
 #stops { display: grid; }
@@ -235,10 +232,9 @@ body.guiding .me i::after { content: ''; position: absolute; inset: 7px 9px 9px;
   #sheet, #suggestions { order: -1; flex: 0 1 auto; border-radius: 14px 14px 0 0 !important; }
   #sheet { max-height: 45vh; }
   #sheet.small { max-height: 104px; }
-  #sheet:has(.home) { display: none; }
+  #sheet:has(.home):not(:has(.drive)), .home h2, .home li:not(.drive) { display: none; }
   #suggestions { max-height: 50vh; }
   #explore { margin: 10px 12px 12px; }
-  #homeward:not([hidden]) { margin: 0 12px 12px; }
   #trip { border: 0 !important; border-top: 1px solid var(--line) !important; }
   #handle { display: block; flex: none; height: 20px; width: 100%; }
   #handle::before { content: ''; display: block; width: 36px; height: 4px; border-radius: 2px; background: var(--line); margin: auto; }

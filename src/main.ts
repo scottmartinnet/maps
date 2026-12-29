@@ -160,7 +160,6 @@ function apply(next: View, move: boolean) {
   area.hidden = true;
   searchNear(null);
   setOff = false;
-  drawHomeward();
   if (!(next.at === 'place' && next.found)) drawResults([], () => {});
   $('#clear').hidden = next.at === 'start' || next.at === 'trip';
   query.value = next.at === 'place' ? next.place.title : next.at === 'results' ? next.query : '';
@@ -231,12 +230,25 @@ function searchNear(p: Place | null) {
   query.value = '';
   query.focus();
 }
-/** With nothing chosen: the places most likely to be wanted. */
+/** Closer than this, in meters, is being there. */
+const THERE = 300;
+/** Home and work, except where the device is now. */
+function headings(): Saved[] {
+  const at = lastPosition();
+  return (['home', 'work'] as const).flatMap((as) => store.saved.filter((s) => s.as === as && !(at && metersBetween(at.lon, at.lat, s.place.lon, s.place.lat) < THERE)));
+}
+/** The ones listed on the main screen. */
+let headed = '';
+const heading = () => headings().map((s) => s.as).join();
+onPosition(() => { if (pack && view.at === 'start' && heading() !== headed) render(); });
+/** With nothing chosen: the places most likely to be wanted. Choosing home or work drives there at once. */
 function showHome() {
+  headed = heading();
   const row = (p: Place, name: IconName, title: string) => { const b = placeRow(p, name, title); b.onclick = () => openPlace(p); return el('li', {}, b); };
   const group = (title: string, rows: Node[]) => (rows.length > 0 ? [el('h2', { textContent: title }), el('ol', { className: 'rows found' }, ...rows)] : []);
   const known = new Set(store.saved.map((s) => s.place.title));
-  const home = el('div', { className: 'home' }, ...group('Saved', store.saved.map((s) => row(s.place, s.as === 'star' ? 'star' : s.as, savedTitle(s)))),
+  const drives = headings().map((s) => { const b = placeRow(s.place, s.as as 'home' | 'work', savedTitle(s)); b.onclick = () => void driveTo(s.place); return el('li', { className: 'drive' }, b); });
+  const home = el('div', { className: 'home' }, ...group('Saved', [...drives, ...store.saved.filter((s) => s.as === 'star').map((s) => row(s.place, 'star', savedTitle(s)))]),
     ...group('Recent', store.recents.filter((p) => !known.has(p.title)).slice(0, 8).map((p) => row(p, 'clock', p.title))));
   if (home.childElementCount === 0) home.append(el('p', { textContent: 'Search for a place, or click the map.' }));
   show(home);
@@ -269,7 +281,7 @@ async function options(text: string, near: { lon: number; lat: number }, pick: (
     return [...own.map(mine), ...again.filter(other(own.map((s) => s.place))).map((p) => option(p, 'clock')), ...found.filter(other(top)).map((p) => option(p, 'pin'))];
   }
   const shown = new Set(store.saved.map((s) => s.place.title));
-  return [...store.saved.filter((s) => all || s.as !== 'star').map(mine),
+  return [...(all ? store.saved.map(mine) : headings().map((s): Option => ({ ...mine(s), pick: () => { query.blur(); void driveTo(s.place); } }))),
     ...(all || store.saved.length === 0 ? [] : [{ icon: 'list' as const, title: 'Saved places', detail: '', pick: () => { query.blur(); go({ at: 'saved' }); } }]),
     ...store.recents.filter((p) => !shown.has(p.title)).slice(0, 6).map((p) => option(p, 'clock'))];
 }
@@ -357,22 +369,6 @@ async function driveTo(p: Place) {
   go({ at: 'trip', ends: [null, p] });
   setOff = true;
   if (!await useLocation(0)) setOff = false;
-}
-/** Closer than this, in meters, is being there. */
-const THERE = 300;
-/** On the main screen: to drive home or to work with one press, except to where the device is now. */
-function drawHomeward() {
-  const at = lastPosition(), row = $('#homeward');
-  const to = pack && view.at === 'start' ? (['home', 'work'] as const).filter((as) => { const p = store.named(as); return p && !(at && metersBetween(at.lon, at.lat, p.lon, p.lat) < THERE); }) : [];
-  const key = to.join();
-  row.hidden = to.length === 0;
-  if (key === row.dataset.to) return;
-  row.dataset.to = key;
-  row.replaceChildren(...to.map((as) => {
-    const name = as === 'home' ? 'Home' : 'Work', b = el('button', { type: 'button', ariaLabel: `Start driving: ${name}` }, icon(as), name);
-    b.onclick = () => void driveTo(store.named(as)!);
-    return b;
-  }));
 }
 /** A new trip from the current location, as nearly all are. */
 async function directionsTo(p: Place | null) {
@@ -693,9 +689,8 @@ map.on('contextmenu', (e) => {
 });
 
 drawSaved();
-onPosition(drawHomeward);
 addEventListener('storage', (e: StorageEvent) => {
-  if (e.key === 'maps.saved') { drawSaved(); drawHomeward(); }
+  if (e.key === 'maps.saved') { drawSaved(); if (view.at === 'start') render(); }
   if (e.key === 'maps.traffic') void showTraffic();
   if ((e.key === 'maps.avoid' || e.key === 'maps.traffic') && trip) void update();
   if (e.key === 'maps.units' || e.key === 'maps.theme') { look(); refresh(); }
