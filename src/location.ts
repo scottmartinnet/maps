@@ -42,6 +42,10 @@ export function onMove(act: (at: GeolocationCoordinates) => void, failed: (e: Er
   if (latest) act(latest.coords);
   return () => { listeners.delete(act); };
 }
+/** Tells of new positions, but does not ask for any. */
+export const onPosition = (act: () => void) => { listeners.add(act); };
+/** Where the device was last, if that is known. */
+export const lastPosition = () => latest && { lon: latest.coords.longitude, lat: latest.coords.latitude };
 /** Puts the dot somewhere else than the device says, such as on the road next to it. */
 export function placeDot(lon: number, lat: number, heading: number) {
   marker.setLngLat([lon, lat]).setRotation(heading);

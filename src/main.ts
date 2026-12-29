@@ -7,7 +7,7 @@ import { Drive } from './drive.ts';
 import { type Trip, guiding, startDrive, startPreview, stopGuide } from './guide.ts';
 import { plugin, routesNow, trafficIn, underwayNow } from './live.ts';
 import { closing } from './hours.ts';
-import { currentPlace, prepareLocation } from './location.ts';
+import { currentPlace, lastPosition, onPosition, prepareLocation } from './location.ts';
 import { metersBetween } from './graph.ts';
 import { dark, drawMap, drawOutline, drawPlaces, drawRoutes, drawSlow, drawTraffic, chooseOther, fit, focus, hit, map, marker, onRouteDrag, prepareMap, setScale, showMenu, showRegion, viaMarker, visibleBox } from './map.ts';
 import { addPoint, measuring, stopMeasuring } from './measure.ts';
@@ -159,6 +159,8 @@ function apply(next: View, move: boolean) {
   drawOutline([]);
   area.hidden = true;
   searchNear(null);
+  setOff = false;
+  drawHomeward();
   if (!(next.at === 'place' && next.found)) drawResults([], () => {});
   $('#clear').hidden = next.at === 'start' || next.at === 'trip';
   query.value = next.at === 'place' ? next.place.title : next.at === 'results' ? next.query : '';
@@ -308,6 +310,7 @@ function keepEnds() {
 }
 /** Changes the list of stops itself: adding, removing or reordering. */
 function setStops(stops: (Place | null)[], move = false) {
+  setOff = false;
   ends = stops;
   keepEnds();
   drawStops();
@@ -336,6 +339,7 @@ async function useLocation(i: number): Promise<boolean> {
 function setEnd(i: number, p: Place | null, move = false) {
   // It may have taken a while to find, and the trip may have been left since.
   if (!trip) return;
+  if (!p?.live) setOff = false;
   ends = ends.with(i, p);
   if (p) store.addRecent(p);
   // A different trip starts without the detours of the last one. A new position is still the same trip.
@@ -343,6 +347,32 @@ function setEnd(i: number, p: Place | null, move = false) {
   keepEnds();
   fillInputs();
   void update(move);
+}
+/** Whether to start driving as soon as the route is there. Not if the trip is changed or left before. */
+let setOff = false;
+/** Drives to a place from here, without looking at the route first. */
+async function driveTo(p: Place) {
+  // Browsers only let a page speak that has spoken on a press, and the route takes a moment.
+  speechSynthesis.speak(new SpeechSynthesisUtterance(''));
+  go({ at: 'trip', ends: [null, p] });
+  setOff = true;
+  if (!await useLocation(0)) setOff = false;
+}
+/** Closer than this, in meters, is being there. */
+const THERE = 300;
+/** On the main screen: to drive home or to work with one press, except to where the device is now. */
+function drawHomeward() {
+  const at = lastPosition(), row = $('#homeward');
+  const to = pack && view.at === 'start' ? (['home', 'work'] as const).filter((as) => { const p = store.named(as); return p && !(at && metersBetween(at.lon, at.lat, p.lon, p.lat) < THERE); }) : [];
+  const key = to.join();
+  row.hidden = to.length === 0;
+  if (key === row.dataset.to) return;
+  row.dataset.to = key;
+  row.replaceChildren(...to.map((as) => {
+    const name = as === 'home' ? 'Home' : 'Work', b = el('button', { type: 'button', ariaLabel: `Start driving: ${name}` }, icon(as), name);
+    b.onclick = () => void driveTo(store.named(as)!);
+    return b;
+  }));
 }
 /** A new trip from the current location, as nearly all are. */
 async function directionsTo(p: Place | null) {
@@ -461,6 +491,7 @@ async function update(move = false) {
     render();
     if (problem) show(problem);
   }
+  if (setOff && working === false && choices.length > 0) { setOff = false; guide(drive(choices[chosen].route, false)); return; }
   if (!move || !trip) return;
   if (choices.length > 0) fit([...choices.flatMap((c) => c.route.points), ...stops.map((p): [number, number] => [p.lon, p.lat])]); else if (stops[0]) focus(stops[0].lon, stops[0].lat, 14);
 }
@@ -512,6 +543,12 @@ function hoursAtStops(r: Route): Node {
   return box;
 }
 
+const drive = (r: Route, simulated: boolean) => () => {
+  recorder.pretend = simulated;
+  recorder.note('drive', { stops: ends, avoid: store.avoid, chosen, choices, traffic: counted });
+  startDrive(r, store, underway, simulated);
+};
+function guide(start: () => void) { history.pushState({ at: 'trip', ends, guiding: true }, ''); start(); look(); }
 /** What can be done with a route. Following it only makes sense from where the device is. */
 function tools(r: Route): Node {
   const button = (name: IconName, text: string, act: () => void, className = 'plain') => {
@@ -519,16 +556,10 @@ function tools(r: Route): Node {
     b.onclick = act;
     return b;
   };
-  const drive = (simulated: boolean) => () => {
-    recorder.pretend = simulated;
-    recorder.note('drive', { stops: ends, avoid: store.avoid, chosen, choices, traffic: counted });
-    startDrive(r, store, underway, simulated);
-  };
-  const guide = (start: () => void) => () => { history.pushState({ at: 'trip', ends, guiding: true }, ''); start(); look(); };
   return el('div', { className: 'tools' },
-    ...(ends[0]?.live ? [button('locate', 'Start', guide(drive(false)), 'plain main')] : []),
-    button('list', 'Steps', guide(() => startPreview(r, underway.leave))),
-    button('play', 'Simulate', guide(drive(true))),
+    ...(ends[0]?.live ? [button('locate', 'Start', () => guide(drive(r, false)), 'plain main')] : []),
+    button('list', 'Steps', () => guide(() => startPreview(r, underway.leave))),
+    button('play', 'Simulate', () => guide(drive(r, true))),
     ...(ends.filter((p) => !p?.via).length < 10 ? [button('search', 'Add a stop on the way', () => showAlong(r))] : []),
     ...(canReport ? [button('report', 'Report a problem', openReport)] : []));
 }
@@ -662,8 +693,9 @@ map.on('contextmenu', (e) => {
 });
 
 drawSaved();
+onPosition(drawHomeward);
 addEventListener('storage', (e: StorageEvent) => {
-  if (e.key === 'maps.saved') drawSaved();
+  if (e.key === 'maps.saved') { drawSaved(); drawHomeward(); }
   if (e.key === 'maps.traffic') void showTraffic();
   if ((e.key === 'maps.avoid' || e.key === 'maps.traffic') && trip) void update();
   if (e.key === 'maps.units' || e.key === 'maps.theme') { look(); refresh(); }
