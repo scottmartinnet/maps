@@ -7,6 +7,7 @@ Once a map is installed, it works without a connection.
 
 - **Directions**: several stops, other routes to choose from, avoiding tolls or highways, and an easy-driving option with few hard turns.
 - **Guidance**: spoken directions, lanes, speed limits, and a new route when you leave the old one.
+- **Voices**: that of your device, or one of 28 natural ones that your device makes itself, also offline.
 - **Search**: places, addresses, street corners and kinds of places, in this area or along your route.
 - **Your places**: saved places with notes and lists, and backups.
 
@@ -14,7 +15,7 @@ Once a map is installed, it works without a connection.
 
 The country comes in eight regions, from about 1 to 3.7 GB each. Everything together is 19 GB.
 
-1. Open **Settings → Choose maps** and download a region. On a computer, **Everything** downloads them all; allow the browser to
+1. Open **Settings → Maps → Choose maps** and download a region. On a computer, **Everything** downloads them all; allow the browser to
    download multiple files if it asks.
 2. When the downloads are finished, choose **Add from files** and select them all.
 3. The maps are now copied into the browser, so the downloaded files can be deleted.
@@ -27,7 +28,10 @@ The files are also on the [releases page](https://github.com/scottmartinnet/maps
 ## Privacy
 
 There is no account. Searches and routes are worked out on your device, and your places stay in your browser. Clearing the
-site's data deletes them and the maps, so keep a copy with **Settings → Save a backup**.
+site's data deletes them and the maps, so keep a copy with **Settings → Data → Save a backup**.
+
+The natural voices are downloaded once from [Hugging Face](https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX), when you
+choose one. What they say is made on your device.
 
 Two things send data, and only if you use them. **Record usage data** is off until you turn it on, and sends the trips you
 drive, including positions. **Report a problem** sends what you write, what is on the screen and what happened in the ten
@@ -59,6 +63,8 @@ makes it anew.
 - More places: [Overture Maps Foundation](https://overturemaps.org), see its [sources and licences](https://docs.overturemaps.org/attribution/)
 - Background tiles and style: [Protomaps](https://protomaps.com), drawn by [MapLibre](https://maplibre.org)
 - Opening hours: [opening_hours.js](https://github.com/opening-hours/opening_hours.js) (LGPL-3.0)
+- Voices: [Kokoro](https://github.com/hexgrad/kokoro) and kokoro-js (Apache-2.0), run by [Transformers.js](https://github.com/huggingface/transformers.js)
+  (Apache-2.0), with pronunciation by [eSpeak NG](https://github.com/espeak-ng/espeak-ng) (GPL-3.0) in phonemizer.js
 - Fonts: Noto Sans and Figtree (SIL Open Font License)
 
 ## License

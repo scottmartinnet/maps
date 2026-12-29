@@ -64,6 +64,10 @@ const SPEAK = {
   /** At least this many seconds between getting ready and the turn. */
   apart: 6,
 };
+/** The speeds to foresee announcements at: a share of the usual one with its stops, or else of the posted limit. */
+const GHOSTS = [{ usual: true, share: 1 }, { usual: false, share: 1 }, { usual: false, share: 0.7 }, { usual: false, share: 1.12 }];
+/** How far to look ahead for that, in seconds. */
+const AHEAD = 1200;
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
 export class Drive {
@@ -193,6 +197,31 @@ export class Drive {
       along, mph: off ? 0 : this.stretch(along)?.mph ?? 0,
       say: parked ? this.parking() : off ? null : this.speak(next, toNext, fix, length),
     };
+  }
+  /**
+   * What will be said on the next part of the route, in order, to have it ready by then. The wording depends on how fast the car
+   * goes, so it is tried out at several speeds. Gives up to `most` phrases for each.
+   */
+  foresee(most = 24): string[] {
+    const { route, route: { steps } } = this, found = new Map<string, number>();
+    const add = (text: string, at: number) => { if (at < (found.get(text) ?? Infinity)) found.set(text, at); };
+    // Which side of the road the car stands on is not known yet.
+    if (!this.said.has('start') && steps.length > 1) for (const turn of [undefined, 'left', 'right'] as const) add(setOff(route, false, turn), this.along);
+    if (this.over || steps.length < 2) return [...found.keys()];
+    for (const { usual, share } of GHOSTS) {
+      const ghost: Drive = Object.assign(Object.create(Drive.prototype), this, { said: new Set(this.said) });
+      let { along } = this, n = 0;
+      for (let t = 0; t < AHEAD && n < most; t++) {
+        const posted = (this.stretch(along)?.mph ?? 0) * 0.447;
+        const speed = Math.max(3, share * (usual || !posted ? this.pace(along) : posted)), { lon, lat, bearing } = this.spot(along);
+        const p = ghost.move({ lon, lat, accuracy: 5, speed, heading: bearing }, t);
+        if (p.say) { add(p.say, along); n++; }
+        // It may also end in a parking lot beside the road.
+        if (p.arrived) { add(arrivedAt(steps[steps.length - 1]), along); break; }
+        along = Math.min(this.length, along + speed);
+      }
+    }
+    return [...found].sort((a, b) => a[1] - b[1]).map(([text]) => text);
   }
   private atEnd(fix: Fix, left: number): boolean {
     const [lon, lat] = this.route.points[this.route.points.length - 1];

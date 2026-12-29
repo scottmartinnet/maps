@@ -1,18 +1,14 @@
 /** The sound at the end of a trip. */
-let audio: AudioContext | null = null;
-/** To be called on a press: browsers only let a page make sounds that was allowed to by one. */
-export function readyChime() {
-  audio ??= new AudioContext();
-  if (audio.state !== 'running') void audio.resume().catch(() => {});
-}
+import { announcer, sound } from './voice.ts';
+
 /** Three rising notes. */
 const NOTES = [523.25, 659.25, 783.99], APART = 0.16, LASTS = 0.9;
 /** Plays it after what is being said, if anything. */
 export function chime() {
-  if (!audio) return;
-  const out = audio, began = Date.now();
+  const out = sound(), began = Date.now();
+  if (!out) return;
   const play = () => {
-    if (speechSynthesis.speaking && Date.now() - began < 8000) { setTimeout(play, 150); return; }
+    if (announcer.speaking && Date.now() - began < 8000) { setTimeout(play, 150); return; }
     void out.resume().catch(() => {});
     NOTES.forEach((pitch, i) => {
       const at = out.currentTime + 0.05 + i * APART, note = out.createOscillator(), loud = out.createGain();

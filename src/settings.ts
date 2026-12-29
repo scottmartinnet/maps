@@ -1,14 +1,16 @@
-/** The settings screen: route options, installed maps, and saved places. */
-import { $, el, icon } from './dom.ts';
+/** The settings window, with a tab for each subject. */
+import { el, icon } from './dom.ts';
 import type { Pack } from './pack.ts';
 import { opened } from './back.ts';
 import { broken, plugin } from './live.ts';
 import { add, remove } from './plugins.ts';
 import { AVOIDABLE, type Avoid } from './preferences.ts';
-import type { Store, Theme, Units } from './store.ts';
+import type { Store, Theme, Units, Voice } from './store.ts';
 import { canReport, openReport, recorder } from './usage.ts';
+import { DOWNLOAD } from './voice-files.ts';
+import { announcer, install, installed, readySound, removeVoices, sample } from './voice.ts';
+import { VOICES, voiceName } from './voices.ts';
 
-const panel = $('#settings');
 const button = (text: string, act: () => unknown, className = 'plain') => {
   const b = el('button', { type: 'button', className, textContent: text });
   b.onclick = act;
@@ -82,35 +84,118 @@ export function prepareSettings(store: Store, active: Pack[], openMaps: () => vo
     const file = choose.files?.[0];
     choose.value = '';
     if (!file) return;
-    try { store.restore(await file.text()); draw(); changed(); status.textContent = 'Restored.'; } catch (e) { status.textContent = (e as Error).message; }
+    try { store.restore(await file.text()); changed(); status.textContent = 'Restored.'; } catch (e) { status.textContent = (e as Error).message; }
   };
 
-  let closed = () => {};
-  function hide() { panel.hidden = true; closed(); }
-  function draw() {
-    const close = button('', hide, 'icon');
-    close.ariaLabel = 'Close settings';
-    close.append(icon('back'));
-    status.textContent = '';
-    panel.replaceChildren(
-      el('header', {}, close, el('h1', { textContent: 'Settings' })),
-      el('div', { className: 'body' },
-        el('h2', { textContent: 'Route options' }), drawAvoid(),
-        el('p', { className: 'note', textContent: 'If there is no other way, the route uses one anyway and says so.' }),
-        el('h2', { textContent: 'Display' }),
-        select<Units>('Distances', [['mi', 'Miles'], ['km', 'Kilometers']], store.units, (v) => { store.units = v; }),
-        select<Theme>('Appearance', [['auto', 'Same as this device'], ['light', 'Light'], ['dark', 'Dark']], store.theme, (v) => { store.theme = v; }),
-        el('h2', { textContent: 'Maps' }),
-        el('div', { className: 'map' }, el('span', {}, active.map((p) => p.name).sort().join(', ') || 'None'), button('Choose maps', openMaps, 'main')),
-        el('h2', { textContent: 'Plugin' }), drawPlugin(), pluginFile, pluginNote,
-        el('p', { className: 'note', textContent: 'Kept in this browser. A plugin can see everything in this app, so only add one you trust.' }),
-        ...drawUsage(),
-        el('h2', { textContent: 'Places and settings' }),
-        el('div', { className: 'row' }, button('Save a backup', backUp), button('Restore', () => choose.click()),
-          button('Clear recent places', () => { store.clearRecents(); status.textContent = 'Cleared.'; })), choose, status),
-    );
-    void tellUsage();
+  // The voice
+  const voiceNote = el('p', { className: 'note', role: 'status' }), voiceBar = el('progress', { hidden: true, max: DOWNLOAD, value: 0 });
+  /** The voice being downloaded, if any. */
+  let fetching = '';
+  function drawVoice(): Node[] {
+    const speaker = el('select', { disabled: fetching !== '' }, el('option', { value: '', textContent: 'Built-in' }),
+      ...Object.entries(VOICES).map(([kind, ids]) => { const g = el('optgroup', { label: kind }); g.append(...ids.map((id) => el('option', { value: id, textContent: voiceName(id) }))); return g; }));
+    speaker.value = fetching || store.speaker;
+    speaker.onchange = () => void useVoice(speaker.value);
+    const listen = button('Listen', async () => {
+      readySound();
+      listen.disabled = true;
+      await sample();
+      listen.disabled = false;
+      voiceNote.textContent = store.speaker ? announcer.problem : '';
+    });
+    listen.disabled = fetching !== '';
+    const remove = button('Delete voices', async () => {
+      store.speaker = '';
+      await removeVoices();
+      drawTab();
+      voiceNote.textContent = 'Deleted.';
+    });
+    remove.hidden = true;
+    if (!fetching) void installed().then((there) => { remove.hidden = !there; });
+    return [el('label', { className: 'select' }, 'Voice', speaker),
+      select<Voice>('Say', [['all', 'Everything'], ['alerts', 'Only alerts'], ['off', 'Nothing']], store.voice, (v) => { store.voice = v; }),
+      el('div', { className: 'row' }, listen, remove), voiceBar, voiceNote,
+      el('p', { className: 'note', textContent: `The built-in voice is the one of this device. The others sound more natural. They need a download of ${Math.round(DOWNLOAD / 1e6)} MB, once for all of them, and then work offline. This device makes their speech ahead of time and keeps it for other trips. What is not ready in time is said by the built-in voice.` })];
   }
-  panel.addEventListener('keydown', (e) => { if (e.key === 'Escape') hide(); });
-  return () => { if (panel.hidden) closed = opened(() => { panel.hidden = true; }); panel.hidden = false; draw(); panel.querySelector('button')?.focus(); };
+  async function useVoice(id: string) {
+    readySound();
+    voiceNote.textContent = '';
+    if (!id) { store.speaker = ''; announcer.renew(); changed(); return; }
+    fetching = id;
+    drawTab();
+    voiceNote.textContent = 'Preparing the voice…';
+    let problem = '';
+    try {
+      await install(id, (bytes) => {
+        voiceBar.hidden = bytes >= DOWNLOAD;
+        voiceBar.value = bytes;
+        voiceNote.textContent = bytes >= DOWNLOAD ? 'Preparing the voice…' : `Downloading ${Math.round(bytes / 1e6)} of ${Math.round(DOWNLOAD / 1e6)} MB. Keep this page open.`;
+      });
+      store.speaker = id;
+      announcer.renew();
+      changed();
+    } catch (e) { problem = `This voice could not be used: ${(e as Error).message}`; }
+    fetching = '';
+    voiceBar.hidden = true;
+    voiceNote.textContent = problem;
+    drawTab();
+    if (!problem && box.open && tab === 'Voice') void sample();
+  }
+
+  // The window
+  const TABS: Record<string, () => Node[]> = {
+    Routes: () => [drawAvoid(), el('p', { className: 'note', textContent: 'If there is no other way, the route uses one anyway and says so.' })],
+    Voice: drawVoice,
+    Display: () => [select<Units>('Distances', [['mi', 'Miles'], ['km', 'Kilometers']], store.units, (v) => { store.units = v; }),
+      select<Theme>('Appearance', [['auto', 'Same as this device'], ['light', 'Light'], ['dark', 'Dark']], store.theme, (v) => { store.theme = v; })],
+    Maps: () => [el('div', { className: 'map' }, el('span', {}, active.map((p) => p.name).sort().join(', ') || 'None'), button('Choose maps', openMaps, 'main')),
+      el('h2', { textContent: 'Plugin' }), drawPlugin(), pluginFile, pluginNote,
+      el('p', { className: 'note', textContent: 'Kept in this browser. A plugin can see everything in this app, so only add one you trust.' })],
+    Data: () => [el('h2', { textContent: 'Places and settings' }),
+      el('div', { className: 'row' }, button('Save a backup', backUp), button('Restore', () => choose.click()),
+        button('Clear recent places', () => { store.clearRecents(); status.textContent = 'Cleared.'; })), choose, status, ...drawUsage()],
+  };
+  let tab = 'Routes';
+  const box = el('dialog', { className: 'window settings', ariaLabel: 'Settings' }), body = el('div', { className: 'body', role: 'tabpanel', id: 'setting' });
+  const tabs = el('div', { className: 'tabs', role: 'tablist' }, ...Object.keys(TABS).map((name) => {
+    const b = button(name, () => openTab(name), '');
+    b.role = 'tab';
+    b.setAttribute('aria-controls', 'setting');
+    return b;
+  }));
+  tabs.onkeydown = (e) => {
+    const names = Object.keys(TABS), by = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!by) return;
+    openTab(names[(names.indexOf(tab) + by + names.length) % names.length]);
+    tabs.querySelector<HTMLElement>('[aria-selected=true]')?.focus();
+  };
+  function openTab(name: string) {
+    tab = name;
+    status.textContent = '';
+    if (!fetching) voiceNote.textContent = '';
+    drawTab();
+    body.scrollTop = 0;
+    if (tab === 'Data') void tellUsage();
+  }
+  function drawTab() {
+    for (const b of tabs.querySelectorAll('button')) { const on = b.textContent === tab; b.ariaSelected = String(on); b.tabIndex = on ? 0 : -1; }
+    body.ariaLabel = tab;
+    body.replaceChildren(...TABS[tab]());
+  }
+  const close = button('', () => box.close(), 'icon');
+  close.ariaLabel = 'Close settings';
+  close.append(icon('close'));
+  box.append(el('header', {}, el('h2', { textContent: 'Settings' }), close), tabs, body);
+  let closed = () => {};
+  box.onclose = () => closed();
+  box.onclick = (e) => { if (e.target === box) box.close(); };
+  // Not to the map behind it.
+  box.onkeydown = (e) => e.stopPropagation();
+  document.body.append(box);
+  return () => {
+    closed = opened(() => box.close());
+    openTab(tab);
+    box.showModal();
+    tabs.querySelector<HTMLElement>('[aria-selected=true]')?.focus();
+  };
 }

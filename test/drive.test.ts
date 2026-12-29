@@ -27,6 +27,19 @@ test('says each thing once and in time, and counts down', () => {
   assert.deepEqual(said, ['Head north on A Street', 'In half a mile, turn right onto B Street', 'Turn right onto B Street', 'In half a mile, you will arrive at The Shop', 'You have arrived at The Shop']);
   assert.ok(p.arrived);
 });
+test('foresees what it will say, whatever the speed', () => {
+  for (const speed of [6, 11, 15, 19]) {
+    const d = new Drive(route), foreseen = d.foresee(), said: string[] = [];
+    assert.ok(foreseen.indexOf('In half a mile, turn right onto B Street') < foreseen.indexOf('Turn right onto B Street'));
+    for (let y = 0; y <= 2000; y += speed) { const p = d.move(fix(3, y, 0, speed)); if (p.say) said.push(p.say); }
+    for (let x = 10; x <= 1000; x += speed) { const p = d.move(fix(x, 1998, 90, speed)); if (p.say) said.push(p.say); }
+    assert.equal(said.length, 5);
+    assert.deepEqual(said.filter((s) => !foreseen.includes(s)), []);
+  }
+  // It changes nothing, and what was said is not foreseen again.
+  const d = new Drive(route), first = d.move(fix(0, 100)).say!;
+  assert.deepEqual([first, d.foresee().includes(first), d.move(fix(0, 1300)).say], ['Head north on A Street', false, 'In half a mile, turn right onto B Street']);
+});
 test('notices leaving the route, but not one bad position', () => {
   const d = new Drive(route);
   d.move(fix(0, 500));

@@ -21,7 +21,7 @@ const statesIn = (p: Pack) => [...new Set(p.states.map((id) => NAMES.get(id.repl
 
 /** Gives back a function that opens it. `active` are the maps in use. */
 export function prepareMaps(active: Pack[]): () => void {
-  const box = el('dialog', { className: 'maps' }), maps = el('div'), note = el('p', { className: 'note', role: 'status' });
+  const box = el('dialog', { className: 'window' }), maps = el('div'), note = el('p', { className: 'note', role: 'status' });
   /** On a computer, one press starts all the downloads of a map. Phones only allow one at a time. */
   const byHand = matchMedia('(pointer: coarse)').matches;
   let busy = false, message = '';

@@ -8,7 +8,6 @@ import { Drive } from './drive.ts';
 import { type Trip, guiding, startDrive, startPreview, stopGuide } from './guide.ts';
 import { plugin, routesNow, trafficIn, underwayNow } from './live.ts';
 import { closing } from './hours.ts';
-import { readyChime } from './chime.ts';
 import type { MapMouseEvent } from 'maplibre-gl';
 import { currentPlace, follow, lastPosition, onPosition, prepareLocation } from './location.ts';
 import { metersBetween } from './graph.ts';
@@ -25,9 +24,11 @@ import { type Saved, Store } from './store.ts';
 import { isNight } from './sun.ts';
 import type { Traffic } from './traffic.ts';
 import { canReport, openReport, prepareUsage, recorder } from './usage.ts';
+import { announcer, prepareVoice, readySound } from './voice.ts';
 import { words } from './words.ts';
 
 const store = new Store(localStorage, sessionStorage);
+prepareVoice(store);
 const content = $('#content'), sheet = $('#sheet');
 const query = $<HTMLInputElement>('#query');
 /** By place in `ends`. Points the route was dragged through have none. */
@@ -495,8 +496,7 @@ let setOff = false;
 /** Drives to a place from here, without looking at the route first. */
 async function driveTo(p: Place) {
   // Browsers only let a page speak that has spoken on a press, and the route takes a moment.
-  speechSynthesis.speak(new SpeechSynthesisUtterance(''));
-  readyChime();
+  readySound();
   go({ at: 'trip', ends: [null, p] });
   setOff = true;
   if (!await useLocation(0)) setOff = false;
@@ -625,12 +625,17 @@ async function update(move = false) {
   if (choices.length > 0) showAll(); else if (stops[0] && !locating && !sees(camera(), stops[0])) focus(stops[0].lon, stops[0].lat, 14);
 }
 
+/** How many phrases to make ready before setting off. */
+const FIRST = 6;
 function render() {
   // Something else than a search along the route is shown from here on.
   if (closeAlong) { const close = closeAlong; closeAlong = null; close(); drawResults([], () => {}); }
   drawRoutes(choices.map((c) => ({ points: c.route.points, label: duration(c.route.seconds) })), chosen, choose);
   const shown = choices[chosen]?.route;
-  drawSlow(shown ? new Drive(shown).slowParts(0, Infinity) : []);
+  const ahead = shown && new Drive(shown);
+  drawSlow(ahead ? ahead.slowParts(0, Infinity) : []);
+  // The first things to be said, so that they are ready if this route is taken.
+  if (!guiding() && !dragged) announcer.plan(ahead && trip && ends[0]?.live && store.voice === 'all' ? ahead.foresee(FIRST) : []);
   if (!pack) {
     const b = el('button', { type: 'button', className: 'plain main', textContent: 'Choose a map' });
     b.onclick = openMaps;
@@ -684,7 +689,7 @@ const drive = (r: Route, simulated: boolean) => () => {
 /** How everything was when guidance began. */
 let setting: { /** Null if the routes were never shown. */ camera: Camera | null; ends: typeof ends; choices: Choice[]; chosen: number; live: boolean; counted: Traffic | null; from: { lon: number; lat: number } | null };
 function guide(start: () => void, seen = true) {
-  readyChime();
+  readySound();
   driven = there = false;
   setting = { camera: seen ? camera() : null, ends, choices, chosen, live, counted, from: lastPosition() };
   closeAll();
@@ -859,7 +864,7 @@ addEventListener('storage', (e: StorageEvent) => {
   if (e.key === 'maps.map' && e.newValue !== JSON.stringify(packs.map(buildOf).join())) location.reload();
 });
 void showTraffic();
-prepareUsage(store, () => ({ app: __BUILD__, maps: store.map, device: navigator.userAgent, settings: { avoid: store.avoid, units: store.units, voice: store.voice, traffic: trafficOn() } }), () => {
+prepareUsage(store, () => ({ app: __BUILD__, maps: store.map, device: navigator.userAgent, settings: { avoid: store.avoid, units: store.units, voice: store.voice, speaker: store.speaker, traffic: trafficOn() } }), () => {
   const { lng, lat } = map.getCenter();
   return { view, ends, chosen, live, guiding: guiding(), text: content.innerText.slice(0, 2000), map: { lon: lng, lat, zoom: map.getZoom() }, screen: [innerWidth, innerHeight] };
 });

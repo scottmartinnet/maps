@@ -12,6 +12,7 @@ import type { Place } from './places.ts';
 import type { Route, Step } from './router.ts';
 import type { Store, Voice } from './store.ts';
 import { canReport, openReport, recorder } from './usage.ts';
+import { announcer } from './voice.ts';
 
 const guide = $('#guide'), banner = $('#banner'), after = $('#after'), offer = $('#offer'), ahead = $('#ahead'), controls = $('#controls'), bar = $('#progress'), speedometer = $('#speed'), road = $('#road'), recenter = $('#recenter');
 /** How often to look for faster ways and new traffic, in seconds. */
@@ -136,10 +137,11 @@ export function startDrive(first: Route, store: Store, trip: Trip, start: [lon: 
   const say = (text: string, alert = false) => {
     recorder.note('say', { text });
     if (store.voice === 'off' || (store.voice === 'alerts' && !alert)) return;
-    const u = new SpeechSynthesisUtterance(text);
-    u.lang = 'en-US';
-    speechSynthesis.speak(u);
+    // At a turn there is little time. Before setting off there is more.
+    void announcer.say(text, alert || (fix?.speed ?? 0) < MOVING ? 12_000 : 1500);
   };
+  /** Has what will be said made ready. */
+  const foresee = () => announcer.plan(store.voice === 'all' ? drive.foresee() : []);
 
   // The map
   const zoom = () => {
@@ -271,7 +273,8 @@ export function startDrive(first: Route, store: Store, trip: Trip, start: [lon: 
     const [sound, label] = VOICES[store.voice];
     const voice = toggle(sound, `${label}. Press to change.`, label, false, () => {
       store.voice = voices[(voices.indexOf(store.voice) + 1) % voices.length];
-      if (store.voice === 'off') speechSynthesis.cancel();
+      if (store.voice === 'off') announcer.hush();
+      foresee();
       drawControls();
     });
     voice.removeAttribute('aria-pressed');
@@ -366,7 +369,7 @@ export function startDrive(first: Route, store: Store, trip: Trip, start: [lon: 
     glide(before, p);
     if (view === 'follow') center();
     const s = drive.route.steps[p.next];
-    if (s !== listed) { listed = s; if (peeking !== null && peeking <= p.next) peeking = null; list(); }
+    if (s !== listed) { listed = s; if (peeking !== null && peeking <= p.next) peeking = null; list(); foresee(); }
     if (p.say) say(p.say);
     showBar();
     showRoad();
@@ -443,7 +446,8 @@ export function startDrive(first: Route, store: Store, trip: Trip, start: [lon: 
     map.off('dragstart', dragged);
     document.removeEventListener('visibilitychange', stayAwake);
     void awake?.release();
-    speechSynthesis.cancel();
+    announcer.hush();
+    announcer.plan([]);
     drawTurns([]);
     releaseDot();
     // Whoever ends this turns the map north again, along with where it goes next.
