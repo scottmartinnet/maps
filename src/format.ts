@@ -13,6 +13,11 @@ export function duration(seconds: number): string {
   const m = Math.max(1, Math.round(seconds / 60));
   return m < 60 ? `${m} min` : `${Math.floor(m / 60)} hr${m % 60 ? ` ${m % 60} min` : ''}`;
 }
+/** When a trip ends, by the clock. The day is given unless it is today. */
+export function arrival(seconds: number, now = new Date()): string {
+  const end = new Date(now.getTime() + seconds * 1000), today = end.toDateString() === now.toDateString();
+  return end.toLocaleTimeString([], { weekday: today ? undefined : 'short', hour: 'numeric', minute: '2-digit' });
+}
 let metric = false;
 /** A speed, given in miles per hour. */
 export const speed = (mph: number): number => Math.round(metric ? mph * 1.609344 : mph);

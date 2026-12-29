@@ -2,7 +2,7 @@ import type { Choice } from './engine.ts';
 import { closeSuggestions, combobox, type Option } from './combobox.ts';
 import { engine } from './client.ts';
 import { $, el, icon, type IconName } from './dom.ts';
-import { REASONS, distance, duration, mainRoad, setUnits, stepIcon, stepText } from './format.ts';
+import { arrival, REASONS, distance, duration, mainRoad, setUnits, stepIcon, stepText } from './format.ts';
 import { Drive } from './drive.ts';
 import { type Trip, guiding, startDrive, startPreview, stopGuide } from './guide.ts';
 import { plugin, routesNow, trafficIn, underwayNow } from './live.ts';
@@ -471,11 +471,10 @@ function render() {
   if (working) { show('Finding routes…'); return; }
   if (choices.length === 0) { show(`No route found between these places on the installed maps.`); return; }
   const routes = choices.map((c) => c.route);
-  const arrive = (r: Route) => new Date(Date.now() + r.seconds * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   show(el('div', { className: 'routes' }, ...choices.map(({ route, note }, i) => {
     const b = el('button', { type: 'button', className: i === chosen ? 'on' : '' },
       el('span', { className: 'time' }, duration(route.seconds), el('small', { textContent: distance(route.meters) })),
-      el('span', {}, `via ${mainRoad(route, routes.filter((r) => r !== route)) || 'unnamed roads'}`, el('small', { textContent: [note, route.delay >= 60 ? `${duration(route.delay)} of traffic` : '', `arrive ${arrive(route)}`].filter(Boolean).join(' · ') })));
+      el('span', {}, `via ${mainRoad(route, routes.filter((r) => r !== route)) || 'unnamed roads'}`, el('small', { textContent: [note, route.delay >= 60 ? `${duration(route.delay)} of traffic` : '', `arrive ${arrival(route.seconds)}`].filter(Boolean).join(' · ') })));
     b.ariaPressed = String(i === chosen);
     b.onclick = () => choose(i);
     return b;

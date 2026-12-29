@@ -2,7 +2,7 @@
 import type { Choice } from './engine.ts';
 import { $, el, icon, type IconName } from './dom.ts';
 import { type Fix, type Progress, Drive, MOVING, around } from './drive.ts';
-import { distance, duration, laneIcon, speed, speedUnit, stepIcon, stepText } from './format.ts';
+import { arrival, distance, duration, laneIcon, speed, speedUnit, stepIcon, stepText } from './format.ts';
 import { onMove, placeDot } from './location.ts';
 import { chase, drawAhead, drawNear, drawOthers, drawSlow, drawTurn, drawTurns, fit, focus, map } from './map.ts';
 import type { Place } from './places.ts';
@@ -74,7 +74,6 @@ function onSwipe(act: (by: 1 | -1) => void) {
     banner.onpointerup = (u) => { banner.onpointerup = null; const x = u.clientX - e.clientX; if (Math.abs(x) > 40) act(x < 0 ? 1 : -1); };
   };
 }
-const arrival = (seconds: number) => new Date(Date.now() + seconds * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
 /** Looks through the steps of a route, one by one. */
 export function startPreview(route: Route, leave: () => void) {
