@@ -51,6 +51,8 @@ export function placeDot(lon: number, lat: number, heading: number) {
   marker.setLngLat([lon, lat]).setRotation(heading);
   dot.classList.add('facing');
 }
+/** Puts the dot back where the device is, or takes it away if that is not known. */
+export function releaseDot() { dot.classList.remove('facing'); if (latest) moved(latest); else marker.remove(); }
 function follow(on: boolean) {
   following = on;
   button.classList.toggle('on', on);
@@ -90,7 +92,7 @@ export async function prepareLocation(failed: (e: Error) => void) {
   button.onclick = (e) => {
     follow(!following);
     if (!following) return;
-    if (latest) focus(latest.coords.longitude, latest.coords.latitude, undefined, e);
+    if (latest) focus(latest.coords.longitude, latest.coords.latitude, undefined, { by: e });
     startWatching(failed);
   };
   map.on('dragstart', () => follow(false));

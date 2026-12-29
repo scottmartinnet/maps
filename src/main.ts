@@ -9,7 +9,7 @@ import { plugin, routesNow, trafficIn, underwayNow } from './live.ts';
 import { closing } from './hours.ts';
 import { currentPlace, lastPosition, onPosition, prepareLocation } from './location.ts';
 import { metersBetween } from './graph.ts';
-import { type Camera, type End, camera, dark, drawMap, drawOutline, drawPlaces, drawRoutes, drawSlow, drawTraffic, chooseOther, fit, focus, goTo, hit, map, marker, onRouteDrag, prepareMap, sees, setScale, showMenu, showRegion, viaMarker, visibleBox } from './map.ts';
+import { type Camera, type End, appear, camera, dark, drawOutline, drawPlaces, drawRoutes, drawSlow, drawTraffic, chooseOther, fit, focus, goTo, hit, map, marker, onRouteDrag, prepareMap, recolor, sees, setScale, showMenu, showRegion, viaMarker, visibleBox } from './map.ts';
 import { prepareMaps } from './maps-window.ts';
 import { addPoint, measuring, stopMeasuring } from './measure.ts';
 import { buildOf } from './pack.ts';
@@ -93,12 +93,27 @@ addEventListener('popstate', (e: PopStateEvent) => {
   if (guiding() && next.at === 'trip') { 
     stopGuide();
     look();
+    const here = driven ? lastPosition() : null, { from } = setting;
+    if (there && here) {
+      go({ at: 'start' }, true, false);
+      focus(here.lon, here.lat, 16, { north: true });
+      return;
+    }
+    // Nothing came of it, so all is as it was.
+    if (!here || (from && metersBetween(from.lon, from.lat, here.lon, here.lat) < THERE)) {
+      ({ ends, choices, chosen, live, counted } = setting);
+      keepEnds();
+      drawMarkers();
+      render();
+      const { camera } = setting;
+      void appear(() => { if (camera) goTo(camera, false); else showAll(true); });
+      return;
+    }
     // It may start somewhere else by now, after a new route. The direction of travel no longer matters.
     ends = ends.map((p) => p && { ...p, heading: undefined });
     keepEnds();
-    const here = driven ? lastPosition() : null;
-    if (there) go({ at: 'start' }, true, false); else void update(!here);
-    if (here) focus(here.lon, here.lat, 16);
+    void update();
+    focus(here.lon, here.lat, 16, { north: true });
     return;
   }
   if (next.at === 'trip' && next.guiding) { next.guiding = undefined; history.replaceState(next, ''); }
@@ -126,7 +141,7 @@ function look() {
   const { lng, lat } = map.getCenter(), night = store.theme === 'dark' || (store.theme === 'auto' && (matchMedia('(prefers-color-scheme: dark)').matches || (guiding() && isNight(lng, lat))));
   if (night === dark()) return;
   document.documentElement.toggleAttribute('data-dark', night);
-  void drawMap();
+  recolor();
 }
 setUnits(store.units);
 setScale(store.units);
@@ -181,7 +196,7 @@ function drawResults(found: Place[], pick: (i: number) => void) {
 /** Shows a view. `move` brings what it is about onto the map. `still` leaves the map alone even if that is not in view. */
 function apply(next: View, move: boolean, still = false) {
   view = next;
-  stopGuide();
+  if (guiding()) { stopGuide(); goTo({ ...camera(), bearing: 0 }); }
   closeSuggestions();
   asked++;
   pin.remove();
@@ -504,6 +519,8 @@ async function stopOptions(i: number, input: HTMLInputElement, text: string): Pr
   return [...(text || ends.some((p) => p?.live) ? [] : [live]), ...await options(text, near, pick, true)];
 }
 
+/** Brings all routes into view. */
+const showAll = (atOnce = false) => fit([...choices.flatMap((c) => c.route.points), ...ends.flatMap((p): [number, number][] => (p ? [[p.lon, p.lat]] : []))], atOnce);
 /** Works out the routes for the current ends. */
 async function update(move = false) {
   drawMarkers();
@@ -524,9 +541,9 @@ async function update(move = false) {
     render();
     if (problem) show(problem);
   }
-  if (setOff && working === false && choices.length > 0) { setOff = false; guide(drive(choices[chosen].route, false)); return; }
+  if (setOff && working === false && choices.length > 0) { setOff = false; guide(drive(choices[chosen].route, false), false); return; }
   if (!move || !trip) return;
-  if (choices.length > 0) fit([...choices.flatMap((c) => c.route.points), ...stops.map((p): [number, number] => [p.lon, p.lat])]); else if (stops[0]) focus(stops[0].lon, stops[0].lat, 14);
+  if (choices.length > 0) showAll(); else if (stops[0]) focus(stops[0].lon, stops[0].lat, 14);
 }
 
 function render() {
@@ -582,7 +599,15 @@ const drive = (r: Route, simulated: boolean) => () => {
   recorder.note('drive', { stops: ends, avoid: store.avoid, chosen, choices, traffic: counted });
   startDrive(r, store, underway, simulated);
 };
-function guide(start: () => void) { driven = there = false; history.pushState({ ...view, ends, guiding: true }, ''); start(); look(); }
+/** How everything was when guidance began. */
+let setting: { /** Null if the routes were never shown. */ camera: Camera | null; ends: typeof ends; choices: Choice[]; chosen: number; live: boolean; counted: Traffic | null; from: { lon: number; lat: number } | null };
+function guide(start: () => void, seen = true) {
+  driven = there = false;
+  setting = { camera: seen ? camera() : null, ends, choices, chosen, live, counted, from: lastPosition() };
+  history.pushState({ ...view, ends, guiding: true }, '');
+  start();
+  look();
+}
 /** What can be done with a route. Following it only makes sense from where the device is. */
 function tools(r: Route): Node {
   const button = (name: IconName, text: string, act: () => void, className = 'plain') => {

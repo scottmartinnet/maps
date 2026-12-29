@@ -3,7 +3,7 @@ import type { Choice } from './engine.ts';
 import { $, el, icon, type IconName } from './dom.ts';
 import { type Fix, type Progress, Drive, MOVING, around } from './drive.ts';
 import { arrival, distance, duration, laneIcon, speed, speedUnit, stepIcon, stepText } from './format.ts';
-import { onMove, placeDot } from './location.ts';
+import { onMove, placeDot, releaseDot } from './location.ts';
 import { chase, drawAhead, drawNear, drawOthers, drawSlow, drawTurn, drawTurns, fit, focus, map } from './map.ts';
 import type { Place } from './places.ts';
 import type { Route, Step } from './router.ts';
@@ -410,8 +410,9 @@ export function startDrive(first: Route, store: Store, trip: Trip, simulated = f
     void awake?.release();
     speechSynthesis.cancel();
     drawTurns([]);
+    releaseDot();
+    // Whoever ends this turns the map north again, along with where it goes next.
     map.stop();
-    map.setBearing(0);
   });
   const out = button('close', 'End', trip.leave);
   out.id = 'leave';

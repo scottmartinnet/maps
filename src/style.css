@@ -81,6 +81,9 @@ summary { cursor: pointer; color: var(--dim); font-size: 13px; }
 .bubble { background: var(--card); color: var(--text); font-weight: 600; font-size: 13px; padding: 3px 9px; border-radius: 9px; box-shadow: 0 1px 4px #0006; }
 .bubble.chosen { background: #bf4408; color: #fff; z-index: 1; }
 .via { width: 16px; height: 16px; border-radius: 50%; background: var(--card); border: 3px solid var(--accent); box-shadow: 0 1px 4px #0006; cursor: grab; }
+/* Gone at once, back softly. */
+#map .maplibregl-canvas-container { transition: opacity .25s; }
+#map.away .maplibregl-canvas-container { opacity: 0; transition: none; }
 .pin { width: 26px; height: 26px; border-width: 6px; box-shadow: 0 0 0 2px #14304a, 0 2px 6px 2px #0006; cursor: pointer; }
 .maplibregl-popup-content { padding: 6px 0; border-radius: 10px; font: inherit; }
 .maplibregl-popup-tip { display: none; }

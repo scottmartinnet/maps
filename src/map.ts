@@ -88,26 +88,50 @@ export async function prepareMap(files: File[]) {
   }
   await drawMap();
 }
-/** Draws everything, in light or dark colors. */
-export async function drawMap() {
+/** The colors of our own layers that differ between light and dark. */
+function colors(): Record<string, Record<string, unknown>> {
+  const night = dark(), names = { 'text-color': night ? '#e8eaed' : '#202124', 'text-halo-color': night ? '#202124' : '#fff' };
+  return {
+    outline: { 'line-color': night ? '#ff9f5a' : '#ea5b0c' },
+    others: { 'line-color': night ? '#5d7387' : '#8fa5b7' }, 'others-casing': { 'line-color': night ? '#374b5c' : '#6c8599' },
+    chosen: { 'line-color': night ? '#ff7a2e' : '#ea5b0c' },
+    near: { 'line-color': ['step', ['get', 'slow'], night ? '#ff7a2e' : '#ea5b0c', 1.2, '#f2b632', 2, '#c92a2a', 3, '#74102f'] },
+    traffic: { 'line-color': ['match', ['get', 'level'], 1, night ? '#2f7f86' : '#58a9ae', 2, '#e9b22c', 3, '#d8432f', 4, '#8a1538', night ? '#8b97a3' : '#4b5563'] },
+    measure: { 'line-color': night ? '#fff' : '#202124' },
+    'saved-names': names, 'results-names': names,
+  };
+}
+/** Changes between light and dark. What is drawn stays there, so that the map is not empty for a moment. */
+export function recolor() {
+  // Not drawn yet, so the right colors are still to come.
+  if (!map.getSource('measure')) return;
+  const own = colors();
+  map.setStyle(style(), { transformStyle: (before, after) => {
+    const plain = new Map(after.layers.map((l) => [l.id, l]));
+    return { ...after, sources: before!.sources, layers: before!.layers.map((l) => plain.get(l.id) ?? { ...l, paint: { ...l.paint, ...own[l.id] } } as typeof l) };
+  } });
+  placeNames();
+}
+/** Draws everything, for the first time. */
+async function drawMap() {
   map.setStyle(style(), { diff: false });
   await new Promise<void>((done) => { map.once('style.load', () => done()); });
-  const labels = map.getStyle().layers.find((l) => l.type === 'symbol' && l.source === 'protomaps')?.id, night = dark();
+  const labels = map.getStyle().layers.find((l) => l.type === 'symbol' && l.source === 'protomaps')?.id, own = colors();
   // The route goes under the names of streets.
   const names = map.getLayer(STREET_NAMES[0]) ? STREET_NAMES[0] : labels;
   placeNames();
   const source = (id: string) => map.addSource(id, { type: 'geojson', data: { type: 'FeatureCollection', features: drawn.get(id) ?? [] } });
   source('outline');
   map.addLayer({ id: 'outline-fill', type: 'fill', source: 'outline', paint: { 'fill-color': '#ea5b0c', 'fill-opacity': 0.06 } }, labels);
-  map.addLayer({ id: 'outline', type: 'line', source: 'outline', paint: { 'line-color': night ? '#ff9f5a' : '#ea5b0c', 'line-width': 2, 'line-dasharray': [3, 2] } }, labels);
+  map.addLayer({ id: 'outline', type: 'line', source: 'outline', paint: { ...own.outline, 'line-width': 2, 'line-dasharray': [3, 2] } }, labels);
   source('accuracy');
   map.addLayer({ id: 'accuracy', type: 'fill', source: 'accuracy', paint: { 'fill-color': '#1a73e8', 'fill-opacity': 0.12 } }, labels);
-  for (const [id, color, casing] of [['others', night ? '#5d7387' : '#8fa5b7', night ? '#374b5c' : '#6c8599'], ['chosen', night ? '#ff7a2e' : '#ea5b0c', '#9c3a05']]) {
+  for (const id of ['others', 'chosen']) {
     source(id);
     const layout = { 'line-cap': 'round', 'line-join': 'round' } as const;
     const under = id === 'chosen' ? names : labels;
-    map.addLayer({ id: `${id}-casing`, type: 'line', source: id, layout, paint: { 'line-color': casing, 'line-width': 9 } }, under);
-    map.addLayer({ id, type: 'line', source: id, layout, paint: { 'line-color': color, 'line-width': 6 } }, under);
+    map.addLayer({ id: `${id}-casing`, type: 'line', source: id, layout, paint: { 'line-color': '#9c3a05', ...own[`${id}-casing`], 'line-width': 9 } }, under);
+    map.addLayer({ id, type: 'line', source: id, layout, paint: { ...own[id], 'line-width': 6 } }, under);
   }
   source('near');
   const near = { type: 'line', source: 'near', layout: { 'line-join': 'round' } } as const;
@@ -118,14 +142,14 @@ export async function drawMap() {
     id: 'slow', type: 'line', source: 'slow', layout: { 'line-cap': 'butt', 'line-join': 'round' },
     paint: { 'line-color': ['step', ['get', 'slow'], '#f2b632', 2, '#c92a2a', 3, '#74102f'], 'line-width': 6 },
   }, names);
-  map.addLayer({ id: 'near', ...near, paint: { 'line-color': ['step', ['get', 'slow'], night ? '#ff7a2e' : '#ea5b0c', 1.2, '#f2b632', 2, '#c92a2a', 3, '#74102f'], 'line-width': 6 } }, names);
+  map.addLayer({ id: 'near', ...near, paint: { ...own.near, 'line-width': 6 } }, names);
   // Beside the middle of the road, on the side that traffic drives.
   source('traffic');
   const width = (narrow: number, wide: number): maplibre.ExpressionSpecification => ['interpolate', ['linear'], ['zoom'], 10, narrow, 17, wide];
   map.addLayer({
     id: 'traffic', type: 'line', source: 'traffic', layout: { 'line-join': 'round' },
     paint: {
-      'line-color': ['match', ['get', 'level'], 1, night ? '#2f7f86' : '#58a9ae', 2, '#e9b22c', 3, '#d8432f', 4, '#8a1538', night ? '#8b97a3' : '#4b5563'],
+      ...own.traffic,
       'line-opacity': ['match', ['get', 'level'], 1, 0.6, 1],
       'line-width': width(1.2, 4), 'line-offset': width(0.8, 4),
       'line-dasharray': ['match', ['get', 'level'], 5, ['literal', [2, 1]], ['literal', [1]]],
@@ -136,14 +160,14 @@ export async function drawMap() {
     map.addLayer({ id, type: 'line', source: 'turn', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': color, 'line-width': width } });
   }
   source('measure');
-  map.addLayer({ id: 'measure', type: 'line', source: 'measure', paint: { 'line-color': night ? '#fff' : '#202124', 'line-width': 3 } });
+  map.addLayer({ id: 'measure', type: 'line', source: 'measure', paint: { ...own.measure, 'line-width': 3 } });
   for (const [id, color] of [['saved', '#f9ab00'], ['results', '#ea5b0c']]) {
     source(id);
     map.addLayer({ id, type: 'circle', source: id, paint: { 'circle-radius': 7, 'circle-color': color, 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 } });
     map.addLayer({
       id: `${id}-names`, type: 'symbol', source: id,
       layout: { 'text-field': ['get', 'title'], 'text-font': ['Noto Sans Medium'], 'text-size': 12, 'text-anchor': 'top', 'text-offset': [0, 0.8], 'text-optional': true, 'text-max-width': 9 },
-      paint: { 'text-color': night ? '#e8eaed' : '#202124', 'text-halo-color': night ? '#202124' : '#fff', 'text-halo-width': 1.5 },
+      paint: { ...own[`${id}-names`], 'text-halo-width': 1.5 },
     });
   }
 }
@@ -224,10 +248,11 @@ function padding(): maplibre.PaddingOptions {
   if (!narrow()) return { left: 60, right: 70, top: 80, bottom: 60 };
   return { left: 40, right: 60, top: 70, bottom: Math.min($('#panel').offsetHeight, innerHeight * 0.65) + 30 };
 }
-export function fit(points: Point[]) {
+/** `atOnce`: turned north, and without a move there. */
+export function fit(points: Point[], atOnce = false) {
   const box = new maplibre.LngLatBounds();
   for (const p of points) box.extend(p);
-  map.fitBounds(box, { padding: padding(), maxZoom: 16 });
+  map.fitBounds(box, { padding: padding(), maxZoom: 16, ...(atOnce && { bearing: 0, linear: true, animate: false }) });
 }
 /** The part of the map in view that the panel does not cover. */
 export function visibleBox(): Box {
@@ -239,15 +264,23 @@ export function visibleBox(): Box {
 export function chase(lon: number, lat: number, bearing: number, zoom: number) {
   map.easeTo({ center: [lon, lat], bearing, zoom, offset: [0, map.getContainer().clientHeight * 0.2], duration: 1100, easing: (t) => t });
 }
-/** `by` is the press that asked for it, which makes it count as moving the map by hand. */
-export function focus(lon: number, lat: number, zoom = Math.max(map.getZoom(), 15), by?: Event) {
+/** `by` is the press that asked for it, which makes it count as moving the map by hand. `north` also turns the map north. */
+export function focus(lon: number, lat: number, zoom = Math.max(map.getZoom(), 15), { by, north }: { by?: Event; north?: boolean } = {}) {
   const p = padding();
-  map.easeTo({ center: [lon, lat], zoom, offset: [((p.left ?? 0) - (p.right ?? 0)) / 2, ((p.top ?? 0) - (p.bottom ?? 0)) / 2] }, by && { originalEvent: by });
+  map.easeTo({ center: [lon, lat], zoom, ...(north && { bearing: 0 }), offset: [((p.left ?? 0) - (p.right ?? 0)) / 2, ((p.top ?? 0) - (p.bottom ?? 0)) / 2] }, by && { originalEvent: by });
 }
 /** What part of the map is in view, and how. */
 export interface Camera { lon: number; lat: number; zoom: number; bearing: number }
 export function camera(): Camera { const { lng, lat } = map.getCenter(); return { lon: lng, lat, zoom: map.getZoom(), bearing: map.getBearing() }; }
-export const goTo = ({ lon, lat, zoom, bearing }: Camera) => { map.easeTo({ center: [lon, lat], zoom, bearing }); };
+export const goTo = ({ lon, lat, zoom, bearing }: Camera, animate = true) => { map.easeTo({ center: [lon, lat], zoom, bearing, animate }); };
+/** Goes to a very different part of the map, or one much larger: on the way there most of it would be empty. So it fades in as soon as it is drawn. */
+export async function appear(go: () => void) {
+  const { classList } = map.getContainer(), began = performance.now();
+  classList.add('away');
+  go();
+  do await new Promise((next) => { setTimeout(next, 40); }); while (!map.areTilesLoaded() && performance.now() - began < 600);
+  classList.remove('away');
+}
 /** Whether a spot would be in view, and not under the panel. */
 export function sees({ lon, lat, zoom, bearing }: Camera, at: { lon: number; lat: number }): boolean {
   const p = padding(), { clientWidth: w, clientHeight: h } = map.getContainer(), size = 512 * 2 ** zoom, turn = (bearing * Math.PI) / 180;
