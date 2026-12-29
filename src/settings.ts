@@ -1,7 +1,6 @@
 /** The settings screen: route options, installed maps, and saved places. */
-import { engine, onProgress } from './client.ts';
 import { $, el, icon } from './dom.ts';
-import { type Catalog, FORMAT, type Pack, type Part, buildOf, packBytes, partBytes } from './pack.ts';
+import type { Pack } from './pack.ts';
 import { broken, plugin } from './live.ts';
 import { add, remove } from './plugins.ts';
 import { AVOIDABLE, type Avoid } from './preferences.ts';
@@ -9,8 +8,6 @@ import type { Store, Theme, Units } from './store.ts';
 import { canReport, openReport, recorder } from './usage.ts';
 
 const panel = $('#settings');
-const size = (bytes: number) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`);
-const day = (date: string) => new Date(`${date}T12:00`).toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' });
 const button = (text: string, act: () => unknown, className = 'plain') => {
   const b = el('button', { type: 'button', className, textContent: text });
   b.onclick = act;
@@ -18,77 +15,7 @@ const button = (text: string, act: () => unknown, className = 'plain') => {
 };
 
 /** `changed` runs after a preference or the saved places changed. */
-export function prepareSettings(store: Store, active: Pack[], changed: () => void) {
-  const maps = el('div'), note = el('p', { className: 'note', role: 'status' });
-  /** On a computer, one press starts all the downloads of a map. Phones only allow one at a time. */
-  const byHand = matchMedia('(pointer: coarse)').matches;
-  let busy = false, message = '';
-
-  async function drawMaps() {
-    const have = await engine.stored(), catalog = await fetch('maps.json', { cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() as Promise<Catalog> : null)).catch(() => null);
-    const offered = (catalog?.packs ?? []).filter((p) => p.format === FORMAT);
-    /** The newest of what is stored, and the parts that are there. */
-    const mine = new Map(have.toSorted((a, b) => (a.pack.version < b.pack.version ? -1 : 1)).map((s) => [s.pack.id, s]));
-    const there = new Set(have.flatMap((s) => s.pack.parts.map((p) => p.hash).filter((h) => !s.missing.includes(h))));
-    const lacks = (p: Pack) => p.parts.filter((part) => !there.has(part.hash));
-    const link = (part: Part) => el('a', { href: catalog!.from + part.file, download: part.file, textContent: `${part.name}, ${size(partBytes(part))}`, className: 'plain' });
-    async function download(parts: Part[]) {
-      message = 'When the downloads are finished, add the files here.';
-      note.textContent = message;
-      for (const p of parts) { link(p).click(); await new Promise((next) => { setTimeout(next, 1500); }); }
-    }
-    const list = [...offered, ...[...mine.values()].map((s) => s.pack).filter((p) => !offered.some((o) => o.id === p.id))];
-    const rows = list.sort((a, b) => a.name.localeCompare(b.name)).map((p) => {
-      const lacking = lacks(p), used = active.find((a) => a.id === p.id);
-      const state = lacking.length === 0 ? 'installed'
-        : used ? 'a newer map is out' : lacking.length < p.parts.length ? `${p.parts.length - lacking.length} of ${p.parts.length} files added` : '';
-      const row = el('div', { className: 'map' }, el('span', {}, p.name,
-        el('small', { textContent: [size(packBytes(p)), `roads from ${day(p.dataDate)}`, state].filter(Boolean).join(' · ') })));
-      if (busy) return row;
-      const wanted = offered.includes(p) ? lacking : [];
-      if (wanted.length > 0 && !byHand) row.append(button(used ? 'Update' : 'Download', () => download(wanted), used ? 'plain' : 'main'));
-      if (mine.has(p.id)) row.append(button('Remove', () => removeMap(p)));
-      if (byHand) row.append(...wanted.map(link));
-      return row;
-    });
-    const rest = offered.filter((p) => !active.some((a) => a.id === p.id)), parts = rest.flatMap(lacks);
-    if (!busy && !byHand && rest.length > 1) {
-      rows.unshift(el('div', { className: 'map' }, el('span', {}, rest.length === offered.length ? 'Everything' : 'All the rest',
-        el('small', { textContent: `${size(parts.reduce((n, p) => n + partBytes(p), 0))} in ${parts.length} files` })), button('Download', () => download(parts), 'main')));
-    }
-    maps.replaceChildren(...rows);
-    if (!busy) note.textContent = message || (!catalog ? 'New maps cannot be reached right now.' : list.length === 0 ? 'No maps are on offer yet.' : '');
-  }
-  const mapFiles = el('input', { type: 'file', multiple: true, hidden: true }), bar = el('progress', { hidden: true, value: 0 });
-  const addMaps = button('Add from files', () => mapFiles.click(), 'main');
-  mapFiles.onchange = async () => {
-    const files = [...(mapFiles.files ?? [])];
-    mapFiles.value = '';
-    if (files.length === 0) return;
-    busy = addMaps.disabled = true;
-    bar.hidden = false;
-    note.textContent = 'Adding…';
-    void drawMaps();
-    onProgress((bytes, of) => { bar.max = of; bar.value = bytes; note.textContent = `Adding ${size(bytes)} of ${size(of)}. Keep this page open.`; });
-    let complete = false;
-    try {
-      // Asks the browser not to clear the maps when space runs low.
-      await navigator.storage.persist?.();
-      await engine.add(files);
-      complete = (await engine.stored()).some((s) => s.missing.length === 0 && !active.some((a) => buildOf(a) === buildOf(s.pack)));
-      message = 'Added. The downloaded files are no longer needed.';
-    } catch (e) { message = (e as Error).message; }
-    busy = addMaps.disabled = false;
-    bar.hidden = true;
-    if (complete) location.reload(); else void drawMaps();
-  };
-  async function removeMap(p: Pack) {
-    if (!confirm(`Remove the map of ${p.name}? To use it again, it has to be downloaded again.`)) return;
-    try { await engine.remove(p.id); message = ''; } catch (e) { message = (e as Error).message; }
-    if (active.some((a) => a.id === p.id)) location.reload(); else void drawMaps();
-  }
-
+export function prepareSettings(store: Store, active: Pack[], openMaps: () => void, changed: () => void) {
   function select<T extends string>(label: string, options: [T, string][], value: T, set: (v: T) => void) {
     const s = el('select', {}, ...options.map(([v, text]) => el('option', { value: v, textContent: text, selected: v === value })));
     s.onchange = () => { set(s.value as T); changed(); };
@@ -170,8 +97,8 @@ export function prepareSettings(store: Store, active: Pack[], changed: () => voi
         el('h2', { textContent: 'Display' }),
         select<Units>('Distances', [['mi', 'Miles'], ['km', 'Kilometers']], store.units, (v) => { store.units = v; }),
         select<Theme>('Appearance', [['auto', 'Same as this device'], ['light', 'Light'], ['dark', 'Dark']], store.theme, (v) => { store.theme = v; }),
-        el('h2', { textContent: 'Maps' }), maps, el('div', { className: 'row add' }, addMaps), bar, mapFiles, note,
-        el('p', { className: 'note', textContent: 'Download a map, then add its files here. They are copied into this browser and work offline, so the downloads can be deleted. All maps are used together.' }),
+        el('h2', { textContent: 'Maps' }),
+        el('div', { className: 'map' }, el('span', {}, active.map((p) => p.name).sort().join(', ') || 'None'), button('Choose maps', openMaps, 'main')),
         el('h2', { textContent: 'Plugin' }), drawPlugin(), pluginFile, pluginNote,
         el('p', { className: 'note', textContent: 'Kept in this browser. A plugin can see everything in this app, so only add one you trust.' }),
         ...drawUsage(),
@@ -180,7 +107,6 @@ export function prepareSettings(store: Store, active: Pack[], changed: () => voi
           button('Clear recent places', () => { store.clearRecents(); status.textContent = 'Cleared.'; })), choose, status),
     );
     void tellUsage();
-    void drawMaps().catch((e) => { note.textContent = (e as Error).message; });
   }
   panel.addEventListener('keydown', (e) => { if (e.key === 'Escape') panel.hidden = true; });
   return () => { panel.hidden = false; draw(); panel.querySelector('button')?.focus(); };

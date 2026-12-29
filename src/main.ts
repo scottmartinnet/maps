@@ -10,6 +10,7 @@ import { closing } from './hours.ts';
 import { currentPlace, lastPosition, onPosition, prepareLocation } from './location.ts';
 import { metersBetween } from './graph.ts';
 import { dark, drawMap, drawOutline, drawPlaces, drawRoutes, drawSlow, drawTraffic, chooseOther, fit, focus, hit, map, marker, onRouteDrag, prepareMap, setScale, showMenu, showRegion, viaMarker, visibleBox } from './map.ts';
+import { prepareMaps } from './maps-window.ts';
 import { addPoint, measuring, stopMeasuring } from './measure.ts';
 import { buildOf } from './pack.ts';
 import { placeCard } from './place-card.ts';
@@ -89,7 +90,7 @@ const packs = (await engine.stored().catch(failed)).filter((s) => s.missing.leng
   .filter((p, _, all) => !all.some((o) => o.id === p.id && o.version > p.version));
 const pack = packs.length > 0;
 store.map = packs.map(buildOf).join();
-const openSettings = prepareSettings(store, packs, () => { look(); drawSaved(); void showTraffic(); refresh(); });
+const openMaps = prepareMaps(packs), openSettings = prepareSettings(store, packs, openMaps, () => { look(); drawSaved(); void showTraffic(); refresh(); });
 /** Applies the units and colors chosen in the settings. */
 function look() {
   setUnits(store.units);
@@ -498,7 +499,7 @@ function render() {
   drawSlow(shown ? new Drive(shown).slowParts(0, Infinity) : []);
   if (!pack) {
     const b = el('button', { type: 'button', className: 'plain main', textContent: 'Choose a map' });
-    b.onclick = openSettings;
+    b.onclick = openMaps;
     show(el('h1', { textContent: 'Add a map to begin' }),
       el('p', { textContent: 'Maps are stored in this browser and work offline.' }), el('div', { className: 'row start' }, b));
     return;
