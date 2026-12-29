@@ -5,9 +5,12 @@ import { contains, joinRings, simplify } from '../tools/outlines.ts';
 import type { NamedPlace } from '../src/places-file.ts';
 import { cityName, mergeOverture, phoneNumber, webAddress } from '../tools/merge-places.ts';
 import { listed } from './town.ts';
+import { isAbout, otherNames, popularity } from '../tools/fame.ts';
+import { isNamed } from '../tools/osm-select.ts';
+import { lettersOff } from '../src/source.ts';
 
 const named = (name: string, more: Partial<NamedPlace> = {}): NamedPlace =>
-  ({ name, address: '', area: '', city: '', aliases: '', known: 0, kind: '', phone: '', website: '', hours: '', lon: -97.7, lat: 30.3, ...more });
+  ({ name, address: '', area: '', city: '', aliases: '', operator: '', fame: 0, brand: 0, kind: '', also: '', phone: '', website: '', hours: '', lon: -97.7, lat: 30.3, ...more });
 const search = listed([
   { name: 'East 6th Street', city: '', list: [['100', -97.7, 30.3], ['102B', -97.705, 30.3]] },
   { name: 'West 6th Street', city: '', list: [['100', -97.8, 30.3]] },
@@ -17,7 +20,7 @@ const search = listed([
   named('H-E-B', { address: '500 Far Road', kind: 'Supermarket', lon: -97.9, lat: 30.5 }),
   named("Joe's Coffee", { area: 'Downtown', kind: 'Cafe', lon: -97.74, lat: 30.27 }),
   named('Capitol Flower Shop', { kind: 'Florist', lon: -97.74, lat: 30.27 }),
-  named('Texas State Capitol', { area: 'Downtown', aliases: 'Capitol Building', known: 1, lon: -97.74, lat: 30.27 }),
+  named('Texas State Capitol', { area: 'Downtown', aliases: 'Capitol Building', fame: 0.8, lon: -97.74, lat: 30.27 }),
 ]);
 const titles = (q: string, near?: { lon: number; lat: number }) => search.find(q, 6, near).map((p) => `${p.title}|${p.detail}`);
 
@@ -115,7 +118,35 @@ test('prefers the city that was asked for', () => {
   assert.equal(s.find('depot dallas', 1, { lon: -97.7, lat: 30.3 })[0].detail, 'Dallas');
 });
 test('takes the name of a city alone as the city', () => {
-  const s = listed([], [named('Dallas Police', { known: 1 }), named('Dallas', { kind: 'City', lon: -96.8, lat: 32.8, known: 1 })]);
+  const s = listed([], [named('Dallas Police', { fame: 0.8 }), named('Dallas', { kind: 'City', lon: -96.8, lat: 32.8, fame: 0.8 })]);
   assert.equal(s.find('dallas', 1, { lon: -97.7, lat: 30.3 })[0].title, 'Dallas');
   assert.equal(s.find('the police in dallas', 1)[0].title, 'Dallas Police');
+});
+test('finds what is misspelled, but not in place of what is there', () => {
+  assert.deepEqual([lettersOff('dalas', 'dallas'), lettersOff('huoston', 'houston'), lettersOff('yelow', 'yellowstone', true)], [1, 1, 1]);
+  const s = listed([], [named('Dallas', { kind: 'City', fame: 0.9, lon: -96.8, lat: 32.8 }), named('Starbucks'), named('Dale Shop')]), first = (q: string) => s.find(q, 1, { lon: -97.7, lat: 30.3 })[0]?.title;
+  assert.deepEqual(['dalas', 'strabucks', 'starbuks', 'dale', 'xyzzy'].map(first), ['Dallas', 'Starbucks', 'Starbucks', 'Dale Shop', undefined]);
+});
+test('weighs fame against distance', () => {
+  const s = listed([], [named('Liberty Statue Copy', { lon: -97.71 }), named('Statue of Liberty', { fame: 0.9, lon: -74, lat: 40.7 }), named('Liberty Cafe', { kind: 'Cafe' }), named('Liberty', { kind: 'City', fame: 0.4, lon: -94.8, lat: 30.05 })]);
+  const first = (q: string) => s.find(q, 1, { lon: -97.7, lat: 30.3 })[0].title;
+  assert.deepEqual(['statue of liberty', 'liberty cafe', 'cafe'].map(first), ['Statue of Liberty', 'Liberty Cafe', 'Liberty Cafe']);
+});
+test('a town is not found by a word further on in its name', () => {
+  const s = listed([], [named('Long Beach', { kind: 'City', fame: 0.8 }), named('Sunset', { kind: 'Beach', lon: -97.75 })]);
+  assert.deepEqual(['beach', 'long beach'].map((q) => s.find(q, 1, { lon: -97.7, lat: 30.3 })[0].title), ['Sunset', 'Long Beach']);
+});
+test('believes an entry only if it is about the place itself', () => {
+  const at = { lon: -93, lat: 45 }, fact = { ...at, label: 'Fort Snelling', also: ['The Fort'] };
+  assert.ok(isAbout(fact, { name: 'Historic Fort Snelling', ...at }));
+  assert.ok(!isAbout({ label: 'Amazon', also: [] }, { name: 'Amazon Warehouse', ...at }));
+  assert.ok(!isAbout(fact, { name: 'Fort Snelling', lon: -94, lat: 45 }));
+  assert.ok(isAbout(fact, { name: 'Fort Snelling', lon: -94, lat: 45 }, 60000));
+  assert.ok(!isAbout(fact, { name: 'Parking', ...at }));
+  assert.deepEqual(otherNames({ label: 'Los Angeles International Airport', iata: 'LAX', also: ['LAX', 'LA Airport', 'Austin, Texas'] }, 'Austin'), ['LAX', 'Los Angeles International Airport', 'LA Airport']);
+  assert.deepEqual([1, 100, 1e7, 1e9].map(popularity), [0, 0, 1, 1]);
+});
+test('lists parks, but not other boundaries', () => {
+  const kinds: Record<string, string>[] = [{ boundary: 'national_park' }, { boundary: 'protected_area', leisure: 'nature_reserve' }, { boundary: 'administrative' }, { boundary: 'administrative', place: 'town' }];
+  assert.deepEqual(kinds.map((t) => !!isNamed({ name: 'X', ...t })), [true, true, false, true]);
 });

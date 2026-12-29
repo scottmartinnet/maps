@@ -9,4 +9,6 @@ export const isAddress = (t: Tags) => t['addr:housenumber'] && t['addr:street'];
 export const isDoor = (t: Tags) => ['main', 'yes', 'shop', 'secondary'].includes(t.entrance);
 /** Signs and maps on a post. A visitor centre is a place. */
 const isSign = (t: Tags) => t.tourism === 'information' && !['visitor_centre', 'office'].includes(t.information);
-export const isNamed = (t: Tags) => t.name && !isSign(t) && !t.highway && (!t.boundary || t.place) && KINDS.some((k) => t[k] && !CLUTTER.has(t[k])) && !KINDS.some((k) => CLUTTER.has(t[k]));
+/** Most boundaries only divide the land. These are places to go to. */
+const isPark = (t: Tags) => t.boundary === 'national_park' || t.boundary === 'protected_area';
+export const isNamed = (t: Tags) => t.name && !isSign(t) && !t.highway && (!t.boundary || t.place || isPark(t)) && (isPark(t) || KINDS.some((k) => t[k] && !CLUTTER.has(t[k]))) && !KINDS.some((k) => CLUTTER.has(t[k]));

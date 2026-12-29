@@ -156,3 +156,39 @@ export function eachIn(s: Sections, name: string, { begin, end, exact }: Found, 
     }
   }
 }
+/** The word most like one that is not there: the fewest letters off, and then the one most things have. Its first letter has to be right. */
+export function closestWord(s: Sections, name: string, word: string, unfinished: boolean): string | null {
+  const allowed = word.length >= 8 ? 2 : word.length >= 4 ? 1 : 0;
+  if (allowed === 0 || /\d/.test(word) || s.length(`${name}Start`) < 2) return null;
+  // Words are in alphabetical order, so those with this letter are together.
+  const range = wordsLike(s, name, word[0], true);
+  if (!range) return null;
+  const starts = s.part(`${name}Start`, range.begin, range.end + 1), at = s.part(`${name}At`, range.begin, range.end + 1), text = decoder.decode(s.part(`${name}Text`, starts[0], starts[range.end - range.begin]));
+  // All words are plain letters and digits, so a byte is a letter.
+  let best: string | null = null, least = allowed + 1, most = 0;
+  for (let i = 0; i < range.end - range.begin; i++) {
+    const from = starts[i] - starts[0], length = starts[i + 1] - starts[i];
+    if (length < word.length - allowed || (!unfinished && length > word.length + allowed)) continue;
+    const w = text.slice(from, from + length), off = lettersOff(word, w, unfinished, least), has = at[i + 1] - at[i];
+    if (off < least || (off === least && off <= allowed && has > most)) { best = w; least = off; most = has; }
+  }
+  return best;
+}
+/** How many letters are wrong, missing, too many or swapped. `unfinished` lets the second word go on. Not exact above `most`. */
+export function lettersOff(a: string, b: string, unfinished = false, most = Infinity): number {
+  let before: number[] = [], row = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    let least = i;
+    for (let j = 1; j <= b.length; j++) {
+      const same = a[i - 1] === b[j - 1];
+      next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (same ? 0 : 1));
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) next[j] = Math.min(next[j], before[j - 2] + 1);
+      least = Math.min(least, next[j]);
+    }
+    if (least > most) return least;
+    before = row;
+    row = next;
+  }
+  return unfinished ? Math.min(...row) : row[b.length];
+}

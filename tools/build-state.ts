@@ -1,14 +1,15 @@
 /**
  * Builds the roads and places of one state from what was downloaded: node tools/build-state.ts texas
- * With `roads` after it, the places stay as they were built before.
+ * With `roads` after it, the places stay as they were built before, and with `places` the roads do.
  */
-import { closeSync, copyFileSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs';
+import { closeSync, constants, copyFileSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import { createOSMStream } from 'osm-pbf-parser-node';
 import { metersBetween } from '../src/graph.ts';
 import { type NamedPlace, type Street, encodePlaces } from '../src/places-file.ts';
 import { buildShortcuts, connectingRoads } from './build-shortcuts.ts';
 import { buildGraph, classify, type OsmRelation, type OsmWay, type Tags } from './graph-builder.ts';
-import { type OverturePlace, cityName, mergeOverture, phoneNumber, readable, webAddress } from './merge-places.ts';
+import { type OverturePlace, cityName, kindWords, mergeOverture, phoneNumber, readable, webAddress } from './merge-places.ts';
+import { Fame, factsAbout, fetchFame, isAbout, otherNames, townFame } from './fame.ts';
 import { type Ring, contains, joinRings, simplify } from './outlines.ts';
 import { Growing, NodeTable } from './node-table.ts';
 import { OsmReader } from './osm-reader.ts';
@@ -17,6 +18,7 @@ import { cutRoads, insideState } from './state-line.ts';
 import { files, state as stateOf } from './regions.ts';
 import { encodeRoads } from './tiles.ts';
 
+const only = process.argv[3];
 const state = stateOf(process.argv[2]), source = files(state.id);
 /** Files of neighboring states overlap, so each keeps to its own side of the line. */
 const within = insideState(state);
@@ -59,7 +61,7 @@ for await (const part of osm.lines()) {
   for (const n of part.first) wayNodes.push(n);
   part.pieces.forEach((id, i) => { pieceIds.push(id); pieceStart.push(pieceNodes.length); for (let k = part.start[i]; k < part.start[i + 1]; k++) pieceNodes.push(part.nodes[k]); });
   for (const { id, refs, tags: t } of part.ways) {
-    if (t.highway && classify(t)) { ways.push({ id, refs, tags: t }); refs.forEach((r) => nodes.note(r)); }
+    if (only !== 'places' && t.highway && classify(t)) { ways.push({ id, refs, tags: t }); refs.forEach((r) => nodes.note(r)); }
     if (isAddress(t)) { addresses.push({ tags: addressTags(t), ref: refs[0] }); nodes.note(refs[0]); }
     const closed = refs[0] === refs[refs.length - 1];
     if (isNamed(t)) {
@@ -131,18 +133,19 @@ async function buildRoads() {
   progress('roads written');
   return { ...report, border: graph.border.length, connecting: connecting.size };
 }
-const report = await buildRoads();
+const report = only === 'places' ? {} : await buildRoads();
 /** Once everything else is written. */
 async function finish(counts: Record<string, number>) {
   nodes.clear();
-  const shortcuts = await buildShortcuts(`${part}/roads`, `${part}/shortcuts`);
+  if (only === 'places') for (const f of ['roads', 'shortcuts']) copyFileSync(`${dir}/${f}`, `${part}/${f}`, constants.COPYFILE_FICLONE);
+  const shortcuts = only === 'places' ? {} : await buildShortcuts(`${part}/roads`, `${part}/shortcuts`);
   writeFileSync(`${part}/about.json`, JSON.stringify({ dataDate, bbox }));
   rmSync(dir, { recursive: true, force: true });
   renameSync(part, dir);
   progress('done');
   console.log({ ...report, ...shortcuts, ...counts, bbox, dataDate, peakMB: Math.round(process.resourceUsage().maxRSS / 1e3) });
 }
-if (process.argv[3] === 'roads') {
+if (only === 'roads') {
   copyFileSync(`${dir}/places`, `${part}/places`);
   await finish({});
   process.exit();
@@ -161,13 +164,19 @@ const doorIn = (walls: number[] = [], x: number, y: number): [number, number] | 
   const [best] = (main.length > 0 ? main : all).sort((a, b) => metersBetween(x, y, a.lon, a.lat) - metersBetween(x, y, b.lon, b.lat));
   return best && [best.lon, best.lat];
 };
+/** Half of the way across. The files of a state can have only a piece of something large, so an outline is not always there to tell. */
+const radiusOf = (at: { lon: number; lat: number }[]) => {
+  const box = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const { lon, lat } of at) { box[0] = Math.min(box[0], lon); box[1] = Math.min(box[1], lat); box[2] = Math.max(box[2], lon); box[3] = Math.max(box[3], lat); }
+  return metersBetween(box[0], box[1], box[2], box[3]) / 2;
+};
 const located = named.flatMap(({ tags, refs, lon, lat, rings, walls }) => {
-  if (lon !== undefined && lat !== undefined) return [{ tags, lon, lat, outline: undefined, door: undefined }];
+  if (lon !== undefined && lat !== undefined) return [{ tags, lon, lat, outline: undefined, door: undefined, radius: 0 }];
   const at = [...new Set(refs)].map((r) => nodes.get(r)).filter((n) => n !== undefined);
   if (at.length === 0) return [];
   // The median, so that a far-off second campus does not pull the point out of the main one.
   const x = median(at.map((n) => n.lon)), y = median(at.map((n) => n.lat));
-  return [{ tags, outline: shape(rings), lon: x, lat: y, door: doorIn(walls, x, y) }];
+  return [{ tags, outline: shape(rings), lon: x, lat: y, door: doorIn(walls, x, y), radius: radiusOf(at) }];
 });
 
 /** Finds the settlement a point belongs to: the closest, measured against how far each kind reaches in meters. */
@@ -205,27 +214,62 @@ for (const p of addresses) {
 }
 const places: NamedPlace[] = [], same = new Map<string, NamedPlace[]>();
 const settlements = new Map<string, NamedPlace[]>();
-/** How many people live in a city, town or village. Those without a number are taken to be small. */
-const peopleIn = (t: Tags): number => {
-  const usual = { city: 30000, town: 3000, village: 600, hamlet: 100 }[t.place];
-  return usual ? Number(t.population?.replace(/[,\s]/g, '')) || usual : 0;
-};
-for (const { tags: t, lon, lat, outline, door } of located) {
+await fetchFame();
+const fame = new Fame(), townOf = townFame(state.code), facts = await factsAbout(state.id, located.flatMap(({ tags: t }) => (t.wikidata ? [t.wikidata] : [])));
+progress('facts looked up');
+/** Brands by name, and how well known they are. */
+const brands = new Map<string, number>();
+for (const { tags: t } of located) if (t.brand && t['brand:wikidata']) brands.set(t.brand, Math.max(brands.get(t.brand) ?? 0, fame.of(t['brand:wikidata'])));
+/** Things that come with a place, and are seldom what is looked for. */
+const isMinor = (t: Tags) => ['parking', 'parking_entrance', 'bicycle_parking', 'shelter'].includes(t.amenity) || ['helipad', 'hangar', 'terminal', 'gate', 'apron', 'navigationaid'].includes(t.aeroway) || !!t.railway || !!t.landuse
+  || (!!t.building && !KINDS.some((k) => k !== 'building' && t[k])) || t.tourism === 'artwork';
+/** By its entry in Wikidata: what is about the same thing is one place. */
+const entries = new Map<string, { place: NamedPlace; radius: number }>();
+/** How far out settlements go that are only a point on the map, in meters. */
+const WIDE: Record<string, number> = { city: 8000, borough: 5000, suburb: 5000, town: 3000 };
+/** Adds what one says about a place to another, which keeps what it has. */
+function join(to: NamedPlace, from: NamedPlace) {
+  for (const k of ['address', 'operator', 'kind', 'also', 'phone', 'website', 'hours'] as const) to[k] ||= from[k];
+  to.aliases = [...new Set([...to.aliases.split(';'), ...from.aliases.split(';'), from.name].filter((n) => n && n !== to.name))].join(';');
+  to.fame = Math.max(to.fame, from.fame);
+  to.brand = Math.max(to.brand, from.brand);
+  to.outline ??= from.outline;
+  to.door ??= from.door;
+}
+for (const { tags: t, lon: x, lat: y, outline, door, radius } of located) {
+  const fact = facts.get(t.wikidata), about = !t.brand && isAbout(fact, { name: t.name, lon: x, lat: y }, Math.max(radius, WIDE[t.place] ?? 0));
+  // The files of several states can each have a piece of a large park. Where it is has to be the same for all of them.
+  // The points of a smaller one can lie mostly to one side. At an airport they are at the terminals, which is just right.
+  const middle = about && radius > 700 && !t.aeroway && outline?.some((ring) => contains(ring, fact!.lon!, fact!.lat!)) && within(fact!.lon!, fact!.lat!);
+  const [lon, lat] = middle || (about && radius > 5000) ? [fact!.lon!, fact!.lat!] : [x, y];
   if (!within(lon, lat)) continue;
-  const area = ['city', 'town', 'village', 'hamlet'].includes(t.place) ? '' : areaOf(lon, lat), city = t['addr:city'] ? cityName(t['addr:city']) : cityOf(lon, lat);
+  const settled = ['city', 'town', 'village', 'hamlet'].includes(t.place);
+  const area = settled ? '' : areaOf(lon, lat), city = t['addr:city'] ? cityName(t['addr:city']) : cityOf(lon, lat);
   const address = [t['addr:housenumber'], t['addr:street']].filter(Boolean).join(' ');
-  const aliases = [t.alt_name, t.short_name, t.official_name, t.old_name, t.brand, t.operator].filter((x) => x && x !== t.name).join(';');
-  const known = (t.wikidata || t.wikipedia) && !t.brand && !t.shop ? 1 : t.landuse ? -0.3 : 0;
+  const aliases = [t.alt_name, t.short_name, t.official_name, t.old_name, t.brand, t.iata, ...(about ? otherNames(fact!, t.name) : [])].filter((n) => n && n !== t.name).join(';');
+  const known = Math.max(about ? fame.of(t.wikidata) : 0, settled ? townOf(t.name, lon, lat, t.wikidata) : 0);
+  const key = KINDS.find((k) => t[k]) ?? 'boundary';
+  const kind = /\bNational Park$/.test(t.name) && (t.boundary || t.leisure) ? 'National park' : readable(t[key] === 'yes' ? (key === 'building' || key === 'landuse' ? '' : key) : t[key]);
+  const place: NamedPlace = {
+    name: t.name, address, area: area === t.name ? '' : area, city: city === t.name ? '' : city, aliases, operator: t.operator ?? '', fame: known > 0 ? known : isMinor(t) ? -0.2 : 0, brand: fame.of(t['brand:wikidata']),
+    kind, also: kindWords(kind, t.cuisine), phone: phoneNumber(t.phone ?? t['contact:phone']), website: webAddress(t.website ?? t['contact:website']), hours: t.opening_hours ?? '', lon, lat, outline, door,
+  };
+  const twin = about ? entries.get(t.wikidata) : undefined;
+  if (twin) {
+    // The point put on the map for a settlement is at its heart, which its outline may not say.
+    const heart = !t.place ? undefined : radius === 0 ? { lon, lat } : twin.radius === 0 ? { lon: twin.place.lon, lat: twin.place.lat } : undefined;
+    // The larger one says best what it is.
+    if (radius > twin.radius) { const old = { ...twin.place }; Object.assign(twin.place, place); twin.radius = radius; join(twin.place, old); } else join(twin.place, place);
+    if (heart) Object.assign(twin.place, heart);
+    continue;
+  }
   // The same place is often drawn twice, as a point and as a building.
   // A city is not the same as its train station, even if both are called Austin.
   const group = t.place ? settlements : same, twins = group.get(t.name) ?? [];
   group.set(t.name, twins);
-  const key = KINDS.find((k) => t[k])!;
-  const kind = readable(t[key] === 'yes' ? (key === 'building' || key === 'landuse' ? '' : key) : t[key]);
-  const phone = phoneNumber(t.phone ?? t['contact:phone']), website = webAddress(t.website ?? t['contact:website']), hours = t.opening_hours ?? '';
-  const twin = twins.find((n) => metersBetween(lon, lat, n.lon, n.lat) < (t.place ? 3000 : 150));
-  if (twin) { twin.address ||= address; twin.aliases ||= aliases; twin.known ||= known; twin.kind ||= kind; twin.phone ||= phone; twin.website ||= website; twin.hours ||= hours; twin.outline ??= outline; twin.door ??= door; twin.people = Math.max(twin.people ?? 0, peopleIn(t)); continue; }
-  const place: NamedPlace = { name: t.name, address, area: area === t.name ? '' : area, city: city === t.name ? '' : city, aliases, known, kind, phone, website, hours, lon, lat, outline, door, people: peopleIn(t) };
+  const other = twins.find((n) => metersBetween(lon, lat, n.lon, n.lat) < (t.place ? 3000 : 150));
+  if (other) { join(other, place); if (about) entries.set(t.wikidata, { place: other, radius }); continue; }
+  if (about) entries.set(t.wikidata, { place, radius });
   twins.push(place);
   places.push(place);
 }
@@ -236,7 +280,7 @@ for (const { tags: t, rings } of boundaries) {
 console.log({ outlines: places.filter((p) => p.outline).length, doors: places.filter((p) => p.door).length });
 progress('places named');
 const listed: OverturePlace[] = JSON.parse(readFileSync(source.overture, 'utf8'));
-console.log(mergeOverture(places, state.half ? listed.filter((p) => within(p.lon, p.lat)) : listed, areaOf, cityOf, [state.code.toLowerCase(), state.name.toLowerCase()]));
+console.log(mergeOverture(places, state.half ? listed.filter((p) => within(p.lon, p.lat)) : listed, areaOf, cityOf, [state.code.toLowerCase(), state.name.toLowerCase()], (b) => brands.get(b) ?? 0));
 progress('places built');
 
 // The files ----------------------------------------------------------------------------------------

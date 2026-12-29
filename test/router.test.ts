@@ -298,7 +298,7 @@ test('goes to the entrance of a place, or else to its front rather than the lane
   const lane = { highway: 'service', name: '' }, aisle = { ...lane, service: 'parking_aisle' };
   // A store between a lane along its lot in the north, with aisles, and one behind it in the south that is closer.
   const g = town([['Main', ['0,0', '0,1', '0,2', '0,4']], ['Front', ['0,2', '1,2', '2,2', '3,2'], lane], ['Aisle', ['1,2', '1,3'], aisle], ['Aisle 2', ['2,2', '2,3'], aisle], ['Behind', ['0,1', '3,1'], lane]]);
-  const store = { address: '', area: '', city: '', aliases: '', known: 0, kind: 'Shop', phone: '', website: '', hours: '', lon: LON + 1.5 * KX };
+  const store = { address: '', area: '', city: '', aliases: '', operator: '', fame: 0, brand: 0, kind: 'Shop', also: '', phone: '', website: '', hours: '', lon: LON + 1.5 * KX };
   const engine = new Engine(g, listed([], [
     { ...store, name: 'Store', lat: LAT + 1.45 * KY }, { ...store, name: 'Hall', lat: LAT + 1.8 * KY, door: [LON + 1.5 * KX, LAT + 1.1 * KY], outline: undefined }, { ...store, name: 'Deep', lat: LAT + 1.2 * KY },
   ]));

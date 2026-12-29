@@ -20,6 +20,7 @@ import { type Saved, Store } from './store.ts';
 import { isNight } from './sun.ts';
 import type { Traffic } from './traffic.ts';
 import { canReport, openReport, prepareUsage, recorder } from './usage.ts';
+import { words } from './words.ts';
 
 const store = new Store(localStorage, sessionStorage);
 const content = $('#content'), sheet = $('#sheet');
@@ -258,8 +259,11 @@ async function options(text: string, near: { lon: number; lat: number }, pick: (
   if (text) {
     // My own names first, so that "home" goes home.
     const own = store.saved.filter((s) => savedTitle(s).toLowerCase().split(' ').some((_, i, w) => w.slice(i).join(' ').startsWith(text.toLowerCase()))).slice(0, 3);
-    const found = pack ? await engine.find(text, 7, near) : [];
-    return [...own.map(mine), ...found.filter((p) => !own.some((s) => s.place.title === p.title && metersBetween(s.place.lon, s.place.lat, p.lon, p.lat) < 20)).map((p) => option(p, 'pin'))];
+    // Then the places chosen before.
+    const typed = words(text), again = typed.length === 0 ? [] : store.recents.filter((p) => { const w = words(p.title); return typed.every((t) => w.some((x) => x.startsWith(t))); }).slice(0, 2);
+    const found = pack ? await engine.find(text, 7, near) : [], top = [...own.map((s) => s.place), ...again];
+    const other = (list: Place[]) => (p: Place) => !list.some((q) => q.title === p.title && metersBetween(q.lon, q.lat, p.lon, p.lat) < 20);
+    return [...own.map(mine), ...again.filter(other(own.map((s) => s.place))).map((p) => option(p, 'clock')), ...found.filter(other(top)).map((p) => option(p, 'pin'))];
   }
   const shown = new Set(store.saved.map((s) => s.place.title));
   return [...store.saved.filter((s) => all || s.as !== 'star').map(mine),

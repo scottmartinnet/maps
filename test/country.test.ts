@@ -111,11 +111,11 @@ test('goes around a jam in the middle of a long trip', async () => {
   } finally { rmSync(dir, { recursive: true }); }
 });
 test('searches near first, and finds cities and landmarks in every state', () => {
-  const place = (name: string, x: number, more: Partial<NamedPlace> = {}): NamedPlace => ({ name, address: '', area: '', city: '', aliases: '', known: 0, kind: '', phone: '', website: '', hours: '', ...at(`${x},0`), ...more });
+  const place = (name: string, x: number, more: Partial<NamedPlace> = {}): NamedPlace => ({ name, address: '', area: '', city: '', aliases: '', operator: '', fame: 0, brand: 0, kind: '', also: '', phone: '', website: '', hours: '', ...at(`${x},0`), ...more });
   const search = listedBy({
-    TX: [[{ name: 'Main Street', city: 'Austin', list: [['100', LON, 30.3]] }], [place('Austin', 0, { kind: 'City', people: 900000 }), place('Springfield Pizza', 5), place('Corner Cafe', 6)]],
-    IL: [[{ name: 'Main Street', city: 'Springfield', list: [['100', LON + 8000 * KX, 30.3]] }], [place('Springfield', 8000, { kind: 'City', people: 114000 }), place('Corner Cafe', 8010, { city: 'Springfield' }), place('Great Arch', 8100, { known: 1, kind: 'Monument' })]],
-    MO: [[], [place('Springfield', 5000, { kind: 'City', people: 169000 })]],
+    TX: [[{ name: 'Main Street', city: 'Austin', list: [['100', LON, 30.3]] }], [place('Austin', 0, { kind: 'City', fame: 0.88 }), place('Springfield Pizza', 5), place('Corner Cafe', 6)]],
+    IL: [[{ name: 'Main Street', city: 'Springfield', list: [['100', LON + 8000 * KX, 30.3]] }], [place('Springfield', 8000, { kind: 'City', fame: 0.75 }), place('Corner Cafe', 8010, { city: 'Springfield' }), place('Great Arch', 8100, { fame: 0.8, kind: 'Monument' })]],
+    MO: [[], [place('Springfield', 5000, { kind: 'City', fame: 0.72 })]],
   });
   const find = (text: string) => search.find(text, 6, at('0,0')).map((p) => `${p.title}, ${p.detail}`);
   assert.match(find('100 main st')[0], /Austin/);

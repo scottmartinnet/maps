@@ -13,5 +13,5 @@ const SHORT: Record<string, string> = {
 export function words(text: string): string[] {
   const plain = text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/['’.]/g, '').replace(/&/g, ' and ').replace(/\bbbq\b/g, 'barbecue');
   const joined = plain.split(/[^a-z0-9-]+/).filter((w) => w.includes('-')).map((w) => w.replaceAll('-', ''));
-  return [...plainStreet(plain.replace(/[^a-z0-9]+/g, ' ')).split(' '), ...joined].filter(Boolean);
+  return [...plainStreet(plain.replace(/[^a-z0-9]+/g, ' ').replace(/\bsaint\b/g, 'st')).split(' '), ...joined].filter(Boolean);
 }

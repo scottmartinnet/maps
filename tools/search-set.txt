@@ -1,0 +1,233 @@
+# Searches and what should come first: group | from | text | name or kind (a pattern) | where | within km. "." for where means around the person.
+@austin 30.27,-97.74
+@nyc 40.7549,-73.984
+@brooklyn 40.678,-73.944
+@buffalo 42.886,-78.878
+@la 34.05,-118.25
+@sandiego 32.716,-117.161
+@jackson 43.48,-110.762
+@cheyenne 41.14,-104.82
+@houston 29.76,-95.37
+@dallas 32.78,-96.80
+famous|austin|statue of liberty|statue of liberty|40.6892,-74.0445|1
+famous|austin|yellowstone|yellowstone national park|44.6,-110.5|60
+famous|austin|grand teton|grand teton|43.74,-110.80|40
+famous|la|empire state building|empire state building|40.7484,-73.9857|0.5
+famous|jackson|times square|times square|40.758,-73.9855|0.8
+famous|jackson|central park|central park|40.78,-73.965|3
+famous|la|the alamo|alamo|29.4259,-98.4861|0.6
+famous|nyc|disneyland|disneyland|33.812,-117.919|2
+famous|nyc|hollywood sign|hollywood sign|34.1341,-118.3215|1
+famous|austin|niagara falls|niagara falls|43.08,-79.07|5
+famous|austin|brooklyn bridge|brooklyn bridge|40.706,-73.9969|1.5
+famous|la|old faithful|old faithful|44.4605,-110.8281|1.5
+famous|nyc|devils tower|devils tower|44.5902,-104.7146|3
+famous|nyc|space center houston|space center houston|29.5518,-95.0983|1.5
+famous|jackson|santa monica pier|santa monica pier|34.0087,-118.4977|1
+famous|jackson|madison square garden|madison square garden|40.7505,-73.9934|0.5
+famous|austin|metropolitan museum of art|metropolitan museum of art|40.7794,-73.9632|0.5
+famous|austin|joshua tree national park|joshua tree national park|33.88,-115.9|60
+famous|nyc|big bend national park|big bend national park|29.25,-103.25|60
+famous|buffalo|san diego zoo|san diego zoo|32.7353,-117.149|1
+famous|austin|one world trade center|one world trade|40.7127,-74.0134|0.5
+famous|austin|grand central station|grand central|40.7527,-73.9772|0.5
+famous|cheyenne|rockefeller center|rockefeller center|40.7587,-73.9787|0.5
+famous|cheyenne|griffith observatory|griffith observatory|34.1184,-118.3004|0.5
+famous|la|dealey plaza|dealey plaza|32.7788,-96.8083|0.5
+famous|la|texas state capitol|texas (state )?capitol|30.2747,-97.7404|0.4
+famous|la|west point|west point|military academy|41.39,-73.96|5
+famous|la|coney island|coney island|40.575,-73.98|3
+famous|austin|venice beach|venice beach|33.985,-118.4725|2.5
+famous|austin|yankee stadium|yankee stadium|40.8296,-73.9262|0.6
+famous|austin|at&t stadium|at&t stadium|32.7473,-97.0945|0.6
+famous|nyc|sofi stadium|sofi stadium|33.9535,-118.3392|0.6
+famous|nyc|jackson hole|jackson hole|43.5,-110.8|25
+landmark|austin|zilker park|zilker|30.267,-97.773|1.5
+landmark|austin|barton springs|barton springs|30.264,-97.771|0.8
+landmark|austin|ut austin|university of texas at austin|30.2849,-97.7341|1.5
+landmark|austin|capitol|texas (state )?capitol|30.2747,-97.7404|0.4
+landmark|austin|mount bonnell|mount bonnell|30.3208,-97.7736|0.6
+landmark|austin|blanton museum|blanton museum|30.281,-97.7375|0.3
+landmark|austin|lady bird lake|lady bird lake|30.25,-97.72|6
+landmark|austin|moody center|moody center|30.2817,-97.7325|0.4
+landmark|nyc|the met|metropolitan museum of art|40.7794,-73.9632|0.5
+landmark|nyc|moma|museum of modern art|moma|40.7614,-73.9776|0.3
+landmark|nyc|high line|high line|40.747,-74.005|1.5
+landmark|nyc|flatiron building|flatiron|40.7411,-73.9897|0.3
+landmark|nyc|9/11 memorial|9/11 memorial|40.7115,-74.0134|0.4
+landmark|nyc|statue of liberty|statue of liberty|40.6892,-74.0445|1
+landmark|nyc|columbia university|columbia university|40.8075,-73.9626|0.8
+landmark|nyc|central park|^central park$|40.7812,-73.9665|2.5
+landmark|nyc|penn station|penn(sylvania)? station|40.7506,-73.9935|0.5
+landmark|brooklyn|prospect park|^prospect park$|40.661,-73.969|1.5
+landmark|la|hollywood bowl|hollywood bowl|34.1122,-118.3391|0.6
+landmark|la|dodger stadium|dodger stadium|34.0739,-118.24|0.6
+landmark|la|getty center|getty|34.078,-118.4741|0.8
+landmark|la|lacma|los angeles county museum of art|34.0639,-118.3592|0.5
+landmark|la|ucla|university of california|ucla|34.07,-118.444|1.5
+landmark|la|usc|university of southern california|34.022,-118.285|1.5
+landmark|la|union station|union station|34.0562,-118.2365|0.5
+landmark|la|disneyland|disneyland|33.812,-117.919|2
+landmark|la|the grove|the grove|34.0722,-118.3576|0.5
+landmark|sandiego|balboa park|balboa park|32.7315,-117.1465|1.5
+landmark|sandiego|uss midway|midway|32.7137,-117.1751|0.5
+landmark|sandiego|seaworld|sea ?world|32.7646,-117.2266|1
+landmark|houston|nasa|johnson space|space center|nasa|29.56,-95.09|3
+landmark|houston|galleria|galleria|29.739,-95.463|1.2
+landmark|houston|minute maid park|(minute maid|daikin) park|29.7572,-95.3555|0.5
+landmark|dallas|reunion tower|reunion tower|32.7755,-96.8089|0.3
+landmark|dallas|fair park|^fair park$|32.779,-96.76|1.5
+landmark|jackson|snow king|snow king|43.47,-110.76|3
+landmark|jackson|teton village|teton village|43.5877,-110.8279|2
+airport|austin|lax|los angeles international|33.942,-118.408|4
+airport|austin|jfk airport|kennedy|40.64,-73.78|5
+airport|austin|jfk|kennedy|40.64,-73.78|5
+airport|austin|airport|austin-bergstrom|30.1945,-97.67|4
+airport|austin|iah|george bush|29.984,-95.341|5
+airport|austin|dfw|dallas.*fort worth international|32.897,-97.038|6
+airport|austin|dfw airport|dallas.*fort worth international|32.897,-97.038|6
+airport|austin|hobby airport|hobby|29.6454,-95.2789|3
+airport|austin|love field|love field|32.8471,-96.8518|3
+airport|austin|lga|laguardia|40.7769,-73.874|3
+airport|nyc|lax|los angeles international|33.942,-118.408|4
+airport|la|jfk|kennedy|40.64,-73.78|5
+airport|nyc|laguardia|laguardia airport|40.7769,-73.874|3
+airport|sandiego|airport|san diego international|32.7338,-117.1933|2.5
+airport|jackson|airport|jackson hole airport|43.6073,-110.7377|3
+airport|austin|san antonio airport|san antonio international|29.5337,-98.4698|3
+airport|la|burbank airport|burbank|34.2007,-118.3587|3
+airport|la|long beach airport|long beach airport|33.8177,-118.1516|3
+airport|buffalo|airport|buffalo.niagara|42.9405,-78.7322|3
+city|austin|dallas|^dallas$|32.78,-96.8|15
+city|austin|houston|^houston$|29.76,-95.37|15
+city|austin|san antonio|^san antonio$|29.42,-98.49|15
+city|austin|new york|^new york|40.71,-74.0|15
+city|austin|los angeles|^los angeles$|34.05,-118.25|15
+city|austin|san diego|^san diego$|32.72,-117.16|15
+city|austin|buffalo|^buffalo$|42.886,-78.878|10
+city|austin|cheyenne|^cheyenne$|41.14,-104.82|10
+city|austin|brooklyn|^brooklyn$|40.65,-73.95|8
+city|austin|manhattan|^manhattan$|40.78,-73.97|8
+city|austin|marfa|^marfa$|30.309,-104.02|5
+city|austin|fredericksburg|^fredericksburg$|30.275,-98.872|5
+city|austin|round rock|^round rock$|30.508,-97.679|6
+city|austin|dripping springs|^dripping springs$|30.19,-98.0867|5
+city|austin|georgetown|^georgetown$|30.633,-97.677|6
+city|la|palm springs|^palm springs$|33.83,-116.545|8
+city|la|pasadena|^pasadena$|34.1478,-118.1445|6
+city|houston|pasadena|^pasadena$|29.69,-95.2|8
+city|la|santa barbara|^santa barbara$|34.42,-119.70|8
+city|la|bakersfield|^bakersfield$|35.37,-119.02|10
+city|nyc|albany|^albany$|42.65,-73.75|8
+city|nyc|rochester|^rochester$|43.157,-77.615|8
+city|nyc|ithaca|^ithaca$|42.44,-76.5|6
+city|cheyenne|laramie|^laramie$|41.311,-105.59|6
+city|cheyenne|cody|^cody$|44.526,-109.056|6
+city|nyc|jackson wyoming|^jackson$|43.48,-110.762|5
+city|la|buffalo ny|^buffalo$|42.886,-78.878|10
+city|la|buffalo wyoming|^buffalo$|44.348,-106.699|6
+city|austin|syracuse ny|^syracuse$|43.048,-76.147|8
+city|nyc|paris texas|^paris$|33.66,-95.555|6
+city|nyc|yonkers|^yonkers$|40.94,-73.88|7
+city|nyc|harlem|^harlem$|40.81,-73.946|2.5
+city|nyc|soho|^soho$|40.723,-74.0|1.5
+city|la|hollywood|^hollywood$|34.1,-118.33|3
+city|la|venice|^venice$|33.99,-118.46|3
+city|austin|hyde park|^hyde park$|30.306,-97.728|1.5
+city|austin|mueller|mueller|30.298,-97.705|2
+partial|austin|dall|^dallas$|32.78,-96.8|15
+partial|austin|houst|^houston$|29.76,-95.37|15
+partial|austin|san anto|^san antonio$|29.42,-98.49|15
+partial|austin|los ang|^los angeles$|34.05,-118.25|15
+partial|austin|yellows|yellowstone national park|44.6,-110.5|60
+partial|austin|statue of lib|statue of liberty|40.6892,-74.0445|1
+partial|austin|zilk|zilker|30.267,-97.773|1.5
+partial|austin|barton sp|barton springs|30.264,-97.771|1
+partial|nyc|empire st|empire state building|40.7484,-73.9857|0.5
+partial|nyc|brookl|^brooklyn$|40.65,-73.95|8
+partial|nyc|central pa|^central park$|40.7812,-73.9665|2.5
+partial|nyc|metropolitan mus|metropolitan museum of art|40.7794,-73.9632|0.5
+partial|la|disneyl|disneyland|33.812,-117.919|2
+partial|la|griffith ob|griffith observatory|34.1184,-118.3004|0.5
+partial|la|santa mon|^santa monica$|34.02,-118.48|5
+partial|austin|starb|starbucks|.|3
+partial|austin|home dep|home depot|.|9
+partial|austin|whole fo|whole foods|.|3
+chain|austin|heb|^h-e-b|.|5
+chain|austin|h-e-b|^h-e-b|.|5
+chain|austin|target|^target|.|7
+chain|austin|home depot|home depot|.|9
+chain|austin|whole foods|whole foods|.|3
+chain|austin|starbucks|starbucks|.|2
+chain|austin|costco|^costco|.|20
+chain|austin|bucees|buc-ee|.|80
+chain|austin|buc-ee's|buc-ee|.|80
+chain|austin|walmart|walmart|.|10
+chain|austin|cvs|cvs|.|3
+chain|austin|ups store|ups store|.|4
+chain|austin|chase bank|^chase|.|3
+chain|nyc|trader joes|trader joe|.|2.5
+chain|nyc|starbucks|starbucks|.|0.6
+chain|nyc|whole foods|whole foods|.|2
+chain|nyc|duane reade|duane reade|.|1.5
+chain|la|in n out|in-n-out|.|15
+chain|la|ralphs|ralphs|.|5
+chain|la|trader joe's|trader joe|.|6
+chain|sandiego|costco|^costco|.|14
+chain|jackson|albertsons|albertsons|.|5
+chain|cheyenne|walmart|walmart|.|10
+chain|houston|whataburger|whataburger|.|5
+chain|austin|heb mueller|^h-e-b|30.302,-97.699|1
+chain|austin|target san antonio|^target|29.42,-98.49|30
+chain|austin|starbucks dallas|starbucks|32.78,-96.80|20
+local|austin|franklin barbecue|franklin b|30.2701,-97.7313|0.3
+local|austin|franklin bbq|franklin b|30.2701,-97.7313|0.3
+local|austin|magnolia cafe|magnolia cafe|.|8
+local|austin|torchys tacos|torchy|.|6
+local|austin|alamo drafthouse|alamo drafthouse|.|9
+local|austin|waterloo records|waterloo records|.|5
+local|austin|continental club|continental club|30.2502,-97.7494|0.4
+local|austin|bookpeople|bookpeople|30.2716,-97.7530|0.3
+local|austin|terry blacks|terry black|30.2597,-97.7547|0.4
+local|austin|dell childrens|dell children|30.3034,-97.7066|0.6
+local|austin|st davids medical center|(st|saint).? david.*medical center|30.2905,-97.7265|0.6
+local|austin|salt lick|salt lick|30.1313,-98.0129|1
+local|austin|blacks barbecue lockhart|black's|29.886,-97.671|1
+local|nyc|katz's delicatessen|katz|40.7223,-73.9874|0.3
+local|nyc|katz deli|katz|40.7223,-73.9874|0.3
+local|nyc|joe's pizza|joe's pizza|.|6
+local|nyc|strand bookstore|strand|40.7332,-73.9907|0.3
+local|nyc|levain bakery|levain|.|8
+local|nyc|peter luger|peter luger|40.7099,-73.9625|0.3
+local|la|langers|langer|34.0561,-118.2768|0.3
+local|la|grand central market|grand central market|34.0507,-118.2487|0.3
+local|la|pinks hot dogs|pink'?s|34.0838,-118.3442|0.3
+local|la|bottega louie|bottega louie|34.0469,-118.2565|0.3
+local|la|cedars sinai|cedars.sinai|34.0752,-118.38|0.8
+local|jackson|million dollar cowboy bar|cowboy|43.4797,-110.7628|0.4
+local|houston|st arnold brewery|arnold|29.7715,-95.349|0.6
+local|houston|md anderson|anderson|29.707,-95.397|1.5
+kind|austin|coffee|coffee|cafe|.|1.5
+kind|austin|gas station|gas station|fuel|.|3
+kind|austin|pharmacy|pharmacy|drugstore|.|3
+kind|austin|pizza|pizza|.|2
+kind|austin|tacos|taco|.|2
+kind|austin|grocery|grocery|supermarket|.|3
+kind|austin|hospital|hospital|medical|.|3
+kind|austin|library|library|.|2
+kind|nyc|pizza|pizza|.|0.8
+kind|nyc|coffee|coffee|cafe|.|0.6
+kind|nyc|museum|museum|.|2
+kind|la|sushi|sushi|.|2
+kind|jackson|gas|gas|fuel|.|3
+kind|sandiego|beach|beach|.|12
+kind|austin|pizza san antonio|pizza|29.42,-98.49|15
+kind|nyc|coffee brooklyn|coffee|cafe|40.65,-73.95|10
+address|austin|1100 congress ave|congress|30.2747,-97.7404|0.6
+address|austin|1801 e 51st st|51st|30.302,-97.699|1
+address|austin|350 5th ave new york|5(th|) ave|40.7484,-73.9857|0.4
+address|nyc|350 5th ave|5(th|) ave|40.7484,-73.9857|0.4
+address|la|200 n spring st|spring|34.0537,-118.2427|0.4
+address|la|6925 hollywood blvd|hollywood|34.102,-118.341|0.4
+address|austin|411 elm st dallas|elm|32.7798,-96.8085|0.4
+address|cheyenne|200 w 24th st|24th|41.140,-104.820|0.6

@@ -9,10 +9,13 @@ export interface NamedPlace {
   area: string; city: string;
   /** Other names, separated by semicolons. */
   aliases: string;
-  /** Ranks it: 1 for a landmark, below 0 for a less certain source. */
-  known: number;
-  /** Such as "Coffee shop". */
-  kind: string;
+  operator: string;
+  /** How well known it is, from 0 to 1. Below 0 for what is seldom looked for, or comes from a less certain source. */
+  fame: number;
+  /** How well known the brand is that it belongs to, from 0 to 1. */
+  brand: number;
+  /** Such as "Coffee shop", and more words for it. */
+  kind: string; also: string;
   phone: string; website: string;
   /** In OpenStreetMap's notation, such as "Mo-Fr 09:00-17:00". */
   hours: string;
@@ -21,8 +24,6 @@ export interface NamedPlace {
   outline?: [lon: number, lat: number][][];
   /** The entrance, if it is on the map. */
   door?: [lon: number, lat: number];
-  /** How many people live there, for a city, town or village. */
-  people?: number;
 }
 /** `state` is its code, such as "TX". `box` is what the places are in. */
 export interface PlacesInfo { state: string; box: [west: number, south: number, east: number, north: number] }
@@ -31,8 +32,19 @@ export interface Street { name: string; city: string; list: [number: string, lon
 /** Texts kept for each place, in this order, with a separator between them. */
 const FIELDS = ['name', 'address', 'area', 'city', 'kind', 'phone', 'website', 'hours'] as const;
 const SEPARATOR = '\0';
-/** What is noted about a word of a place, next to which place has it. Words that are not of the name have none of these. */
-export const IN_NAME = 1, FIRST_IN_NAME = 2, LAST_IN_NAME = 4;
+/** Where a place has a word, which is noted next to it in three bits. */
+export const WORD = {
+  address: 0,
+  /** In the name, or the first word of it, or a hyphenated name written as one word. */
+  name: 1, first: 3, joined: 7,
+  /** Not in the name, but a word for its kind. Or both, such as the last word of "Newark Airport". */
+  kind: 2, nameAndKind: 5,
+  /** In another name it has, or all of one, such as "JFK". */
+  alias: 4, wholeAlias: 6,
+};
+/** Places at least this well known are found from anywhere. */
+export const FAMOUS = 0.3;
+const ARTICLES = new Set(['the', 'a']);
 
 /** Places are listed by cells of this many degrees, and addresses by smaller ones. */
 const PLACE_CELL = 0.1, ADDRESS_CELL = 0.01;
@@ -51,11 +63,22 @@ export function encodePlaces(streets: Street[], named: NamedPlace[], state = '')
 
   const places = named.map((p) => ({ p, key: keyOf(p, PLACE_CELL) })).sort((a, b) => a.key - b.key).map((x) => x.p);
   const [placeCell, placeCellStart] = cells(places.map((p) => keyOf(p, PLACE_CELL)));
-  const names = places.map((p) => words(`${p.name} ${p.aliases}`));
-  const placeWords = places.map((p, i) => {
+  /** The words of a name, without "the". A hyphenated one has its parts first, and is then one word again. */
+  const nameWords = (name: string) => { const all = words(name), rest = all.filter((w) => !ARTICLES.has(w)); return rest.length > 0 ? rest : all; };
+  const hyphens = (name: string) => new Set(name.split(/\s+/).filter((w) => w.includes('-')).flatMap((w) => words(w).slice(-1)));
+  const placeWords = places.map((p) => {
     const found = new Map<string, number>();
-    for (const w of words(`${p.address} ${p.area} ${p.city} ${p.kind}`)) found.set(w, 0);
-    names[i].forEach((w, k, all) => found.set(w, (found.get(w) ?? 0) | IN_NAME | (k === 0 ? FIRST_IN_NAME : 0) | (k === all.length - 1 ? LAST_IN_NAME : 0)));
+    // Who runs it is not another name for it.
+    for (const w of words(`${p.address} ${p.area} ${p.city} ${p.operator}`)) found.set(w, WORD.address);
+    const kinds = new Set(words(`${p.kind} ${p.also}`));
+    for (const w of kinds) found.set(w, WORD.kind);
+    for (const n of p.aliases.split(';').filter(Boolean)) {
+      const all = nameWords(n), whole = nameWords(n.replaceAll('-', '')).length === 1 ? all.at(-1) : '';
+      for (const w of all) if (found.get(w) !== WORD.wholeAlias) found.set(w, w === whole ? WORD.wholeAlias : WORD.alias);
+    }
+    // The name last, since it says the most.
+    const joined = hyphens(p.name), all = nameWords(p.name);
+    for (const w of all) found.set(w, joined.has(w) ? WORD.joined : w === all[0] ? WORD.first : kinds.has(w) ? WORD.nameAndKind : WORD.name);
     return found;
   });
   // An outline is a list of rings, each as how many points it has and then the points, in 1/E6 degrees.
@@ -84,21 +107,18 @@ export function encodePlaces(streets: Street[], named: NamedPlace[], state = '')
   const spots = addresses.map(([, lon, lat], i) => ({ i, lon, lat, key: keyOf({ lon, lat }, ADDRESS_CELL) })).sort((a, b) => a.key - b.key);
   const [spotCell, spotCellStart] = cells(spots.map((x) => x.key));
 
-  const settled = places.map((p) => (p.people ? Math.round(Math.log10(Math.max(10, p.people)) * 10) : 0));
-  const famous = places.flatMap((p, i) => (settled[i] >= 30 || p.known >= 1 ? [i] : [])), whole: PlacesInfo['box'] = [180, 90, -180, -90];
+  const famous = places.flatMap((p, i) => (p.fame >= FAMOUS ? [i] : [])), whole: PlacesInfo['box'] = [180, 90, -180, -90];
   for (const { lon, lat } of [...places, ...spots]) { whole[0] = Math.min(whole[0], lon); whole[1] = Math.min(whole[1], lat); whole[2] = Math.max(whole[2], lon); whole[3] = Math.max(whole[3], lat); }
   return encodeSections({ state, box: whole } satisfies PlacesInfo, {
     ...packWords('word', placeWords),
     /** Cities, towns and landmarks, which are found from anywhere: which places they are, and the words of their names. */
     famous: Uint32Array.from(famous),
-    ...packWords('famousWord', famous.map((i) => new Map([...placeWords[i]].filter(([, bits]) => bits & IN_NAME)))),
-    /** For a settlement, the size of its population: ten times the logarithm. */
-    settled: Uint8Array.from(settled),
+    ...packWords('famousWord', famous.map((i) => new Map([...placeWords[i]].filter(([, how]) => how !== WORD.address && how !== WORD.kind)))),
     placeLon: Int32Array.from(places, (p) => e7(p.lon)), placeLat: Int32Array.from(places, (p) => e7(p.lat)),
-    /** In tenths. */
-    known: Int8Array.from(places, (p) => Math.round(p.known * 10)),
-    /** How many words the name itself has, and how many with the other names. */
-    nameWords: Uint8Array.from(places, (p) => words(p.name.replaceAll('-', '')).length), allNameWords: Uint8Array.from(names, (w) => w.length),
+    /** In hundredths. */
+    fame: Int8Array.from(places, (p) => Math.round(p.fame * 100)), brand: Uint8Array.from(places, (p) => Math.round(p.brand * 100)),
+    /** How many words the name has, with hyphenated ones as one, and with their parts apart. */
+    nameWords: Uint8Array.from(places, (p) => nameWords(p.name.replaceAll('-', '')).length), nameParts: Uint8Array.from(places, (p) => nameWords(p.name.replaceAll('-', ' ')).length),
     placeCell, placeCellStart, placeStart, placeText, rings: Int32Array.from(rings),
     ...packWords('street', sorted.map((s) => new Map(plain.get(s)!.split(' ').map((w) => [w, 0])))),
     streetNameStart: streetStart, streetNameText: streetText,
@@ -113,7 +133,7 @@ export function encodePlaces(streets: Street[], named: NamedPlace[], state = '')
 export class PlacesFile {
   readonly s: Sections<PlacesInfo>;
   readonly places: number;
-  constructor(source: Source) { this.s = new Sections(source); this.places = this.s.length('known'); }
+  constructor(source: Source) { this.s = new Sections(source); this.places = this.s.length('fame'); }
 
   texts(place: number): Record<(typeof FIELDS)[number], string> & { outline?: [from: number, to: number]; door?: { lon: number; lat: number } } {
     const t = textAt(this.s, 'place', place).split(SEPARATOR);

@@ -1,6 +1,6 @@
 import { E7, metersBetween } from './graph.ts';
-import { FIRST_IN_NAME, IN_NAME, LAST_IN_NAME, type PlacesFile } from './places-file.ts';
-import { eachIn, eachWith, wordsLike } from './source.ts';
+import { type PlacesFile, WORD } from './places-file.ts';
+import { closestWord, eachIn, eachWith, wordsLike } from './source.ts';
 import { STATES } from './states.ts';
 import { plainStreet, words } from './words.ts';
 
@@ -16,19 +16,52 @@ export interface Place {
   via?: boolean;
 }
 export interface Details { phone: string; website: string; hours: string; outline: [number, number][][] }
-const FILLERS = new Set(['at', 'in', 'near', 'the', 'and', 'of']), SETTLED = new Set(['City', 'Town', 'Village', 'Hamlet', 'Suburb', 'Neighbourhood', 'Neighborhood']);
+const FILLERS = new Set(['at', 'in', 'near', 'the', 'and', 'of']), SETTLED = new Set(['City', 'Town', 'Village', 'Hamlet', 'Suburb', 'Neighbourhood', 'Neighborhood']), TOWNS = new Set(['City', 'Town', 'Village']);
 export type Box = [west: number, south: number, east: number, north: number];
 
 interface Point { lon: number; lat: number }
 /** Lower scores are better. `named` tells whether every word asked for is in the name. */
 interface Match { score: number; place: Place; named: boolean }
 
-/** Close by counts most; past an hour's drive, only a little. */
-const farness = (km: number) => Math.min(km / 8, 4) + Math.min(km / 200, 3);
+/**
+ * How the search ranks. Everything is in points, and less is better. First how well the words fit, then how far off it is, measured
+ * against how far its fame reaches: a coffee shop for a few kilometers, the Statue of Liberty for the whole country.
+ */
+const RANK = {
+  /** For each word asked for, by where it was found: in the name, among the words for its kind, or in its address or city. */
+  name: 0, kind: 0.3, address: 1.5,
+  /** The word is only the beginning of the one found. The last word may just not be finished yet. */
+  beginning: 1, unfinished: 0.5,
+  /** For each word the name has beyond those, up to a few. */
+  more: 0.4, most: 1.6,
+  /** Taken off when the name is just what was asked for. */
+  whole: 0.7,
+  /** It is another name that fits: all of it, a few words of it, or only one word of it. */
+  wholeAlias: -0.2, alias: 1, partOfAlias: 1.5,
+  /** The name begins with something else. For a town that means it is another one: Long Beach is not a beach. */
+  later: 0.5, otherTown: 4.5,
+  /** What it takes off to be as famous as can be, or to be part of such a chain. Less when only asked for by kind. */
+  fame: 4, brand: 1.5, fameOfKind: 1.5,
+  /** The city asked for along with it is the very one. */
+  city: 4,
+  /** For each word that had to be corrected. */
+  misspelled: 1.5,
+  /** If nothing does better than this, the search may be misspelled. */
+  poor: 1.5,
+};
+/** Points for being far off. Fame is from 0 to 1. */
+const farness = (km: number, fame: number) => Math.log2(1 + km / (2 * 10 ** (3.7 * Math.max(0, fame))));
 /** A distance that says a place is not around here, in meters. */
 const AROUND = 50000;
 /** Words that so many bytes of places have are too common to look for far away: they are found nearby. */
 const COMMON = 150000;
+
+/** How a place has a word that was asked for. WHOLE is a hyphenated name as one word, or all of another name. */
+const HAS = 1, KIND = 2, NAME = 4, FIRST = 8, WHOLE = 16, EXACT = 32, ALIAS = 64;
+const MARK = {
+  [WORD.address]: HAS, [WORD.kind]: HAS | KIND, [WORD.alias]: HAS | ALIAS, [WORD.wholeAlias]: HAS | ALIAS | WHOLE,
+  [WORD.name]: HAS | NAME, [WORD.nameAndKind]: HAS | NAME | KIND, [WORD.first]: HAS | NAME | FIRST, [WORD.joined]: HAS | NAME | FIRST | WHOLE,
+} as Record<number, number>;
 
 /** The addresses and named places of one state. */
 class StatePlaces {
@@ -40,6 +73,13 @@ class StatePlaces {
   touches([w, s, e, n]: Box): boolean { const b = this.f.s.info.box; return b[0] < e && b[2] > w && b[1] < n && b[3] > s; }
   private inState(city: string): string { return [city, this.code].filter(Boolean).join(', '); }
 
+  /** A number of each place, read all at once if very many are going to be asked for. */
+  private column(name: string, all: boolean): (i: number) => number {
+    const { s } = this.f;
+    if (!all) return (i) => s.get(name, i);
+    const v = s.part(name, 0, this.f.places);
+    return (i) => v[i];
+  }
   private lon(i: number): number { return this.f.s.get('placeLon', i) / E7; }
   private lat(i: number): number { return this.f.s.get('placeLat', i) / E7; }
   private named(i: number): Place {
@@ -137,11 +177,11 @@ class StatePlaces {
   }
 
   /**
-   * The places that fit a search, and how well: lower is better.
-   * Every word has to match the start of a word in the name, or failing that in the address, city or kind.
-   * `famous` looks only at cities, towns and landmarks. `rare` gives up on words that very many places have.
+   * The places that fit a search, and how well, apart from where they are: lower is better.
+   * Every word has to match the start of a word in the name, or failing that in the kind, address or city.
+   * `famous` looks only at what is well known. `rare` gives up on words that very many places have.
    */
-  private *matching(query: string, { famous = false, rare = false } = {}): Generator<{ i: number; score: number; named: boolean }> {
+  private *matching(query: string, { famous = false, rare = false } = {}): Generator<{ i: number; score: number; named: boolean; first: boolean; wide: boolean; reach: number }> {
     const f = this.f, index = famous ? 'famousWord' : 'word', all = [...new Set(words(query.replaceAll('-', '')))];
     // "heb at mueller" asks for the same as "heb mueller".
     const telling = all.filter((w) => !FILLERS.has(w)), asked = telling.length > 0 ? telling : all;
@@ -151,66 +191,88 @@ class StatePlaces {
     // A letter or two fit nearly every address, so then only names count.
     const onlyNames = asked.length === 1 && asked[0].length < 3;
     // By word asked for: how each place has it. The word that the fewest places have goes first, and only those can fit.
-    const HAS = 1, STARTS_NAME = 2, ENDS_NAME = 4, IN_THE_NAME = 8, EXACT = 16;
+    /** The better a word fits, the higher. */
+    const worth = (m: number) => (m & NAME ? 6 : m & ALIAS ? (m & WHOLE && m & EXACT ? 5.5 : 4) : m & KIND ? 2 : 0) + (m & EXACT ? 1 : 0);
     const marks: Marks[] = [];
     let before: Marks | null = null;
     for (const k of lists.map((_, i) => i).sort((a, b) => lists[a].bytes - lists[b].bytes)) {
       const mark = marks[k] = new Marks(famous ? f.s.length('famous') : f.places, lists[k].bytes), only: Marks | null = before;
-      // The very word comes first. Where it is in the name, words that only begin with it do not matter.
-      eachIn(f.s, index, lists[k], (i, bits, exact) => {
-        if ((only && only.get(i) === 0) || (onlyNames && !(bits & IN_NAME))) return;
-        const m = mark.get(i);
-        mark.set(i, m | HAS | (bits & FIRST_IN_NAME ? STARTS_NAME : 0) | (bits & LAST_IN_NAME && !(m & EXACT) ? ENDS_NAME : 0) | (bits & IN_NAME ? IN_THE_NAME | (exact ? EXACT : 0) : 0));
+      eachIn(f.s, index, lists[k], (i, how, exact) => {
+        if ((only && only.get(i) === 0) || (onlyNames && (how === WORD.address || how === WORD.kind))) return;
+        const m = MARK[how] | (exact ? EXACT : 0), old = mark.get(i);
+        if (old === 0 || worth(m) > worth(old) || (worth(m) === worth(old) && m & FIRST)) mark.set(i, m);
       });
       before = mark;
     }
+    const wide = !famous && before!.wide, [fames, brands, joinedWords, partWords] = ['fame', 'brand', 'nameWords', 'nameParts'].map((name) => this.column(name, wide));
     next: for (const which of before!.keys()) {
-      let score = 0, joined = false, named = true;
-      for (const mark of marks) {
+      let score = 0, joined = false, named = true, inName = 0, inAlias = 0, whole = false, ofKind = true;
+      for (const [k, mark] of marks.entries()) {
         const m = mark.get(which);
         if (m === 0) continue next;
-        score += m & EXACT ? 0 : m & IN_THE_NAME ? 1 : 2;
-        joined ||= (m & ENDS_NAME) !== 0;
-        named &&= (m & IN_THE_NAME) !== 0;
+        score += (m & (NAME | ALIAS) ? RANK.name : m & KIND ? RANK.kind : RANK.address) + (m & EXACT ? 0 : k === marks.length - 1 ? RANK.unfinished : RANK.beginning);
+        joined ||= (m & NAME) !== 0 && (m & WHOLE) !== 0;
+        whole ||= (m & ALIAS) !== 0 && (m & WHOLE) !== 0;
+        named &&= (m & (NAME | ALIAS)) !== 0;
+        ofKind &&= (m & KIND) !== 0;
+        if (m & NAME) inName++; else if (m & ALIAS) inAlias++;
       }
-      const i = famous ? f.s.get('famous', which) : which;
-      // A hyphenated name is listed in parts and then as one word: "buc ees" is all of "Buc-ee's", and so is "bucees".
-      const own = f.s.get('nameWords', i), parts = f.s.get('allNameWords', i), length = joined || parts <= own ? own : parts - 1;
-      if (score === 0 && length === asked.length) score -= 2;
-      if (marks[0].get(which) & STARTS_NAME) score -= 1;
-      yield { i, named, score: score + Math.max(0, Math.min(length - asked.length, 6)) * 0.3 - (f.s.get('known', i) / 10) * 3 };
+      const i = famous ? f.s.get('famous', which) : which, fame = fames(i) / 100;
+      const first = whole || inAlias > 1 || marks.some((mark) => mark.get(which) & FIRST);
+      // Any one will do, so what else it is called says nothing.
+      if (ofKind) { /* As good as any. */ } else if (inName > 0) {
+        // A hyphenated name is listed in parts and as one word: "buc ees" is all of "Buc-ee's", and so is "bucees".
+        const more = Math.max(0, (joined ? joinedWords : partWords)(i) - inName - inAlias);
+        score += Math.min(more * RANK.more, RANK.most) - (more === 0 && marks.every((mark) => (mark.get(which) & (NAME | EXACT)) === (NAME | EXACT)) ? RANK.whole : 0);
+        if (!first) score += RANK.later;
+      } else if (inAlias > 0) score += whole ? RANK.wholeAlias : inAlias > 1 ? RANK.alias : RANK.partOfAlias;
+      if (inName + inAlias > 0) score -= RANK.brand * (brands(i) / 100);
+      // Any airport will do for "airport", so then a famous one far away is not what is meant.
+      const anyWillDo = fame > 0 && (ofKind || !named || (inName === 0 && !whole && inAlias === 1));
+      score -= (anyWillDo ? RANK.fameOfKind : RANK.fame) * fame;
+      yield { i, named, score, first, wide, reach: ofKind ? fame / 2 : fame };
     }
   }
 
   findNamed(query: string, limit: number, near?: Point, how: { famous?: boolean; rare?: boolean } = {}): Match[] {
-    const pool = limit + 30, best: { score: number; i: number; named: boolean }[] = [];
-    for (const { i, score: fit, named } of this.matching(query, how)) {
-      // Cities are looked for from anywhere, the more so the larger they are, and landmarks to some extent.
-      const settled = this.f.s.get('settled', i) / 10;
-      let score = fit - Math.max(0, settled - 3);
-      if (near) score += farness(metersBetween(near.lon, near.lat, this.lon(i), this.lat(i)) / 1000) * Math.max(0, 1 - settled / 6) * (this.f.s.get('known', i) >= 10 ? 0.6 : 1);
+    const pool = limit + 30, best: { score: number; i: number; named: boolean; first: boolean }[] = [];
+    let lon: ((i: number) => number) | undefined, lat = lon;
+    for (const { i, score: fit, named, first, wide, reach } of this.matching(query, how)) {
+      if (near) { lon ??= this.column('placeLon', wide); lat ??= this.column('placeLat', wide); }
+      const score = near ? fit + farness(metersBetween(near.lon, near.lat, lon!(i) / E7, lat!(i) / E7) / 1000, reach) : fit;
       if (best.length === pool && score >= best[pool - 1].score) continue;
       const at = best.findIndex((b) => b.score > score);
-      best.splice(at < 0 ? best.length : at, 0, { score, i, named });
+      best.splice(at < 0 ? best.length : at, 0, { score, i, named, first });
       if (best.length > pool) best.pop();
     }
-    // Asking for something in Dallas does not mean Lake Dallas.
     const asked = ` ${words(query).join(' ')}`;
     return best.map((b) => {
       const t = this.f.texts(b.i), city = words(t.city).join(' ');
       let { score } = b;
-      if (city && asked.endsWith(` ${city}`)) score -= 3;
-      // The name of a city alone means the city.
-      if (SETTLED.has(t.kind) && ` ${words(t.name).join(' ')}` === asked) score -= 7;
+      // Asking for something in Dallas does not mean Lake Dallas.
+      if (city && asked.endsWith(` ${city}`) && asked !== ` ${city}`) score -= RANK.city;
+      if (SETTLED.has(t.kind) && !b.first) score += RANK.otherTown;
       return { score, named: b.named, place: this.named(b.i) };
     });
   }
-  /** Cities, towns and villages with this very name, and how large they are. */
+  /** The same with the words that are not in the list replaced by the ones most like them, if there are any. */
+  findMisspelled(query: string, limit: number, near: Point | undefined, famous: boolean): Match[] {
+    const index = famous ? 'famousWord' : 'word', asked = words(query);
+    let changed = 0;
+    const better = asked.map((w, i) => {
+      if (FILLERS.has(w) || wordsLike(this.f.s, index, w, i === asked.length - 1)) return w;
+      const close = closestWord(this.f.s, index, w, i === asked.length - 1);
+      if (close) changed++;
+      return close ?? w;
+    });
+    return changed === 0 ? [] : this.findNamed(better.join(' '), limit, near, { famous }).map((m) => ({ ...m, score: m.score + changed * RANK.misspelled }));
+  }
+  /** Cities, towns and villages with this very name, and how well known they are. */
   settlements(name: string): { place: Place; size: number }[] {
     const asked = words(name).join(' '), found: { place: Place; size: number }[] = [];
     for (const { i } of this.matching(name, { famous: true })) {
-      const size = this.f.s.get('settled', i);
-      if (size > 0 && words(this.f.texts(i).name).join(' ') === asked) found.push({ place: this.named(i), size });
+      const t = this.f.texts(i);
+      if (TOWNS.has(t.kind) && words(t.name).join(' ') === asked) found.push({ place: this.named(i), size: this.f.s.get('fame', i) });
     }
     return found;
   }
@@ -256,7 +318,8 @@ const MOST = 50;
 class Marks {
   private readonly few: Map<number, number> | null;
   private readonly many: Uint8Array;
-  constructor(size: number, bytes: number) { this.few = bytes * 8 < size ? new Map() : null; this.many = new Uint8Array(this.few ? 0 : size); }
+  constructor(size: number, bytes: number) { this.few = bytes < Math.min(size / 8, 20000) ? new Map() : null; this.many = new Uint8Array(this.few ? 0 : size); }
+  get wide(): boolean { return this.few === null; }
   get(i: number): number { return this.few ? this.few.get(i) ?? 0 : this.many[i]; }
   set(i: number, v: number) { if (this.few) this.few.set(i, v); else this.many[i] = v; }
   *keys(): Generator<number> { if (this.few) yield* this.few.keys(); else for (let i = 0; i < this.many.length; i++) if (this.many[i] > 0) yield i; }
@@ -293,17 +356,17 @@ export class PlaceSearch {
     for (const { s, far } of states) if (far < AROUND) found.push(...s.findNamed(query, limit, near)); else found.push(...s.findNamed(query, limit, near, { famous: true }));
     // The state last, such as in "springfield il", or the city, such as in "pizza chicago".
     const { rest, state } = stateIn(query);
-    if (state) for (const { s } of states) if (s.code === state) found.push(...s.findNamed(rest, limit, near).map((m) => ({ ...m, score: m.score - 1.5 - farness(Infinity) / 2 })));
+    if (state) for (const { s } of states) if (s.code === state) found.push(...s.findNamed(rest, limit).map((m) => ({ ...m, score: m.score - 1.5 })));
     found.push(...this.inCity(rest, limit, state, near));
     for (const { s, far } of states) {
       if (found.filter((m) => m.named).length >= limit) break;
       if (far >= AROUND) found.push(...s.findNamed(query, limit, near, { rare: true }));
     }
-    const seen = new Set<string>(), list: Place[] = [];
+    if (!found.some((m) => m.named && m.score < RANK.poor)) for (const { s, far } of states) found.push(...s.findMisspelled(rest, limit, near, far >= AROUND));
+    const list: Place[] = [];
     for (const { place } of inOrder(found)) {
-      const key = `${place.title}|${place.lon}|${place.lat}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
+      // Some are listed twice, a few steps apart.
+      if (list.some((p) => p.title === place.title && metersBetween(p.lon, p.lat, place.lon, place.lat) < 200)) continue;
       list.push(place);
     }
     return [...addresses, ...list].slice(0, limit);
