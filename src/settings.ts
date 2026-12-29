@@ -1,6 +1,7 @@
 /** The settings screen: route options, installed maps, and saved places. */
 import { $, el, icon } from './dom.ts';
 import type { Pack } from './pack.ts';
+import { opened } from './back.ts';
 import { broken, plugin } from './live.ts';
 import { add, remove } from './plugins.ts';
 import { AVOIDABLE, type Avoid } from './preferences.ts';
@@ -84,8 +85,10 @@ export function prepareSettings(store: Store, active: Pack[], openMaps: () => vo
     try { store.restore(await file.text()); draw(); changed(); status.textContent = 'Restored.'; } catch (e) { status.textContent = (e as Error).message; }
   };
 
+  let closed = () => {};
+  function hide() { panel.hidden = true; closed(); }
   function draw() {
-    const close = button('', () => { panel.hidden = true; }, 'icon');
+    const close = button('', hide, 'icon');
     close.ariaLabel = 'Close settings';
     close.append(icon('back'));
     status.textContent = '';
@@ -108,6 +111,6 @@ export function prepareSettings(store: Store, active: Pack[], openMaps: () => vo
     );
     void tellUsage();
   }
-  panel.addEventListener('keydown', (e) => { if (e.key === 'Escape') panel.hidden = true; });
-  return () => { panel.hidden = false; draw(); panel.querySelector('button')?.focus(); };
+  panel.addEventListener('keydown', (e) => { if (e.key === 'Escape') hide(); });
+  return () => { if (panel.hidden) closed = opened(() => { panel.hidden = true; }); panel.hidden = false; draw(); panel.querySelector('button')?.focus(); };
 }

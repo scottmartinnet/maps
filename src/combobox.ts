@@ -1,3 +1,4 @@
+import { opened } from './back.ts';
 import { $, el, icon, type IconName } from './dom.ts';
 
 export interface Option { icon: IconName; title: string; detail: string; pick: () => void }
@@ -5,7 +6,15 @@ export interface Option { icon: IconName; title: string; detail: string; pick: (
 const list = $('#suggestions');
 let options: Option[] = [], current = 0, latest = 0, pending: Promise<void> | null = null, owner: HTMLInputElement | null = null;
 
-export function closeSuggestions() { list.hidden = true; owner = null; latest++; }
+let closed: (() => void) | null = null;
+export function closeSuggestions() {
+  list.hidden = true;
+  owner = null;
+  latest++;
+  const done = closed;
+  closed = null;
+  done?.();
+}
 
 function render() {
   list.replaceChildren(...options.map((o, i) => {
@@ -42,6 +51,7 @@ export function combobox(input: HTMLInputElement, suggest: (query: string) => Pr
   }
   const open = (query: string) => {
     owner = input;
+    closed ??= opened(() => { closed = null; input.blur(); closeSuggestions(); });
     latest++;
     wanted = query;
     // One that belongs to another field ends by itself.

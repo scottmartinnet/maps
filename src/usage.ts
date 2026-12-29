@@ -1,4 +1,5 @@
 /** Recording how the app is used, if that is wanted, and reporting problems. Both go to the address in .env (see tools/usage-store). */
+import { opened } from './back.ts';
 import { createStore, del, get, keys, set } from 'idb-keyval';
 import { el } from './dom.ts';
 import { Recorder } from './recorder.ts';
@@ -37,7 +38,8 @@ export function openReport() {
   const form = el('form', {}, el('h2', { textContent: 'Report a problem' }), text, note, el('div', { className: 'row' }, cancel, send));
   const box = el('dialog', { className: 'report' }, form);
   cancel.onclick = () => box.close();
-  box.onclose = () => box.remove();
+  const closed = opened(() => box.close());
+  box.onclose = () => { box.remove(); closed(); };
   // Not to the map or guidance behind it.
   box.onkeydown = (e) => e.stopPropagation();
   form.onsubmit = async (e) => {

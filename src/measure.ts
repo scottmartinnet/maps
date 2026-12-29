@@ -1,5 +1,6 @@
 /** Measuring a distance over the map: each click adds a point. */
 import type * as maplibre from 'maplibre-gl';
+import { opened } from './back.ts';
 import { $, el } from './dom.ts';
 import { distance } from './format.ts';
 import { metersBetween } from './graph.ts';
@@ -27,5 +28,10 @@ function show() {
   box.replaceChildren(el('span', { textContent: points.length < 2 ? 'Click where to measure to' : distance(meters) }),
     ...(points.length > 1 ? [button('Undo', () => { points.pop(); draw(); })] : []), button('Done', stopMeasuring));
 }
-export function addPoint(lon: number, lat: number) { points.push([lon, lat]); draw(); }
-export function stopMeasuring() { points = []; draw(); }
+let closed = () => {};
+export function addPoint(lon: number, lat: number) {
+  if (!measuring()) closed = opened(stopMeasuring);
+  points.push([lon, lat]);
+  draw();
+}
+export function stopMeasuring() { points = []; draw(); closed(); }

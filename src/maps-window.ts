@@ -1,4 +1,5 @@
 /** The window where maps are downloaded, added and removed. */
+import { opened } from './back.ts';
 import { engine, onProgress } from './client.ts';
 import { el, icon } from './dom.ts';
 import { currentPlace } from './location.ts';
@@ -109,6 +110,10 @@ export function prepareMaps(active: Pack[]): () => void {
     el('footer', {}, note, bar, el('div', { className: 'row' }, addMaps), mapFiles));
   // Adding goes on until it is done.
   box.oncancel = (e) => { if (busy) e.preventDefault(); };
+  let closed = () => {};
+  // Going back while files are being added leaves it open.
+  const open = () => { closed = opened(() => { if (busy) open(); else box.close(); }); };
+  box.onclose = () => closed();
   box.onclick = (e) => { if (e.target === box && !busy) box.close(); };
   box.onkeydown = (e) => e.stopPropagation();
   document.body.append(box);
@@ -126,6 +131,7 @@ export function prepareMaps(active: Pack[]): () => void {
     // Without a position, they are only in order of name. The list waits a moment for it, so that it does not change under the pointer.
     const found = findRegion().catch(() => {}), moment = new Promise((done) => { setTimeout(done, drawn ? 0 : 2000); });
     box.showModal();
+    open();
     message = '';
     note.textContent = 'Checking for newer maps…';
     void Promise.race([found, moment]).then(() => { drawn = true; return drawMaps(); }).catch((e) => { note.textContent = (e as Error).message; });

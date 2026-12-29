@@ -2,6 +2,7 @@ import * as maplibre from 'maplibre-gl';
 import mapWorker from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import { layers, namedFlavor } from '@protomaps/basemaps';
 import { FileSource, PMTiles } from 'pmtiles';
+import { opened } from './back.ts';
 import { $, el } from './dom.ts';
 import { bearing } from './drive.ts';
 import type { Box, Place } from './places.ts';
@@ -366,6 +367,8 @@ export function showMenu(at: maplibre.LngLat, items: [string, () => void][]) {
     return b;
   }));
   menu = new maplibre.Popup({ closeButton: false, anchor: 'top-left' }).setLngLat(at).setDOMContent(box).addTo(map);
+  const mine = menu, closed = opened(() => mine.remove());
+  mine.on('close', closed);
 }
 
 /** Shows a whole region. */

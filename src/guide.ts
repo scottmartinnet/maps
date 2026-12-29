@@ -1,5 +1,6 @@
 /** Guidance on the road, and looking through the steps beforehand. Both show one step at a time over the map. */
 import type { Choice } from './engine.ts';
+import { opened } from './back.ts';
 import { $, el, icon, type IconName } from './dom.ts';
 import { type Fix, type Progress, Drive, MOVING, around } from './drive.ts';
 import { arrival, distance, duration, laneIcon, speed, speedUnit, stepIcon, stepText } from './format.ts';
@@ -148,8 +149,11 @@ export function startDrive(first: Route, store: Store, trip: Trip, simulated = f
     near = true;
   };
   const rest = () => (latest ? [[latest.lon, latest.lat] as [number, number], ...drive.route.points.slice(drive.spot(latest.along).i + 1)] : drive.route.points);
+  let away: (() => void) | null = null;
   const look = (to: typeof view) => {
     view = to;
+    // Going back first returns to the car, and only then ends the drive.
+    if (to === 'follow') { const done = away; away = null; done?.(); } else away ??= opened(() => { away = null; if (!stopped) look('follow'); });
     recenter.hidden = to === 'follow';
     document.body.classList.toggle('overview', to === 'overview');
     showRoad();
@@ -227,6 +231,7 @@ export function startDrive(first: Route, store: Store, trip: Trip, simulated = f
     look('free');
     showNext();
     guide.classList.remove('listing');
+    unlist();
     focus(steps[i].lon, steps[i].lat, 16.5);
   };
   const list = () => { if (latest) listSteps(drive.route.steps, latest.next, -1, peek, () => void change((from, passed) => trip.skip(from, passed))); };
@@ -401,7 +406,11 @@ export function startDrive(first: Route, store: Store, trip: Trip, simulated = f
 
   const stayAwake = () => { if (document.visibilityState === 'visible') navigator.wakeLock?.request('screen').then((l) => { if (stopped) void l.release(); else awake = l; }).catch(() => {}); };
   const summary = el('button', { type: 'button', className: 'summary', ariaLabel: 'Show or hide the steps' });
-  summary.onclick = () => guide.classList.toggle('listing');
+  let unlist = () => {};
+  // On a wide screen the steps are always there.
+  summary.onclick = () => {
+    if (guide.classList.toggle('listing')) { if (innerWidth <= 700) unlist = opened(() => guide.classList.remove('listing')); } else unlist();
+  };
   const message = (text: string) => { after.hidden = true; banner.replaceChildren(el('div', {}, el('span', { textContent: text }))); };
 
   let ending = () => {};

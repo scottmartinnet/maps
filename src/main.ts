@@ -1,4 +1,5 @@
 import type { Choice } from './engine.ts';
+import { back, closeAll, opened, openViews, prepareBack, setViews } from './back.ts';
 import { closeSuggestions, combobox, type Option } from './combobox.ts';
 import { engine, routesWatched } from './client.ts';
 import { $, el, icon, type IconName } from './dom.ts';
@@ -44,22 +45,25 @@ $('#handle').onclick = () => sheet.classList.toggle('small');
 new ResizeObserver(() => document.documentElement.style.setProperty('--covered', `${$('#panel').offsetHeight}px`)).observe($('#panel'));
 
 // What is on the screen ----------------------------------------------------------------------------
-/** Each view is an entry in the browser's history, so back and forward go through them, and a reload keeps the current one. */
-type View = Past & ({ at: 'start' } | { at: 'saved' } | { at: 'results'; query: string; box: Box }
+/** What can be open, one over the other. Going back closes the last one (see back.ts), and a reload keeps them. */
+type View = Past & ({ at: 'start'; /** The map shows somewhere else than where the device is. Under it is the main screen with the map there. */ away?: boolean } | { at: 'saved' } | { at: 'results'; query: string; box: Box }
   | { at: 'place'; place: Place; found?: boolean }
   | { at: 'trip'; ends: (Place | null)[]; guiding?: boolean });
 /** Opening something moves the map, and closing it puts the map back. */
 interface Past {
-  /** How the map was when this view was left. */
+  /** How the map was when something was opened over this. */
   camera?: Camera;
-  /** How it was before anything was opened, and whether it has been moved by hand since. Then it stays where it is. */
-  home?: Camera; touched?: boolean;
-  /** How it was before directions. */
-  before?: Camera;
+  /** Whether the map has been moved by hand since anything was opened. Then it stays where it is. */
+  touched?: boolean;
 }
-let view: View = history.state ?? { at: 'start' };
+const START: View = { at: 'start' };
+let stack = prepareBack<View>(wentBack);
+if (stack[0]?.at !== 'start') stack = [START, ...stack];
 // Guidance needs a press to start with, for its voice.
-if (view.at === 'trip' && view.guiding) { view = { ...view, guiding: false }; history.replaceState(view, ''); }
+{ const last = stack[stack.length - 1]; if (last.at === 'trip' && last.guiding) stack = [...stack.slice(0, -2), { ...last, guiding: false }]; }
+let view = stack[stack.length - 1];
+setViews(stack);
+function setStack(next: View[]) { stack = next; setViews(next); }
 let trip = false;
 /** The start, any stops on the way, and the destination, and points the route was dragged through. Empty ones are still to be chosen. */
 let ends: (Place | null)[] = view.at === 'trip' ? view.ends : [null, null];
@@ -74,30 +78,69 @@ const fillInputs = () => inputs.forEach((input, i) => { if (input !== document.a
 let panned = false;
 /** The latest drive was a real one, and whether it got to its end. */
 let driven = false, there = false;
-/** What a view that is about to open has to know about the ones before. Moving along a route is only looking at it. */
-function past(at: View['at']): Past {
-  if (at === 'start') return {};
-  const now = camera(), first = view.at === 'start';
-  return { home: first ? now : view.home, touched: !first && (view.touched || (panned && view.at !== 'trip')), ...(at === 'trip' && { before: view.at === 'trip' ? view.before : now }) };
-}
+/** Opens a view over the ones it belongs to, in place of any others. */
 function go(to: View, replace = false, move = true) {
-  const next = { ...to, ...past(to.at) };
-  if (!replace) history.replaceState({ ...view, camera: camera() }, '');
+  const near = around !== null;
+  closeAll();
+  const list = view.at === 'results' || view.at === 'saved', last = stack.slice(0, -1), over = view.at === 'start' ? stack
+    : replace ? last
+    : to.at === 'trip' ? (view.at === 'trip' ? last : stack)
+    : to.at === 'place' ? (list ? stack : last)
+    // A search near a place comes back to that place.
+    : near && view.at === 'place' ? stack : mainScreen();
+  // Moving along a route is only looking at it.
+  const touched = view.at !== 'start' && (view.touched || (panned && view.at !== 'trip'));
+  if (over === stack) stack = [...last, { ...view, touched, camera: camera() }];
   panned = false;
   // The map now shows something else than where the device is.
   if (to.at !== 'start') follow(false);
-  if (replace) history.replaceState(next, ''); else history.pushState(next, '');
+  const next = { ...to, touched };
+  setStack([...(over === stack || over === last ? over : stack.slice(0, over.length)), next]);
   apply(next, move);
 }
-addEventListener('popstate', (e: PopStateEvent) => {
-  const next: View = e.state ?? { at: 'start' };
+const mainScreen = () => stack.filter((v) => v.at === 'start');
+/** On the main screen, going back first returns the map to where the device is. */
+function checkAway() {
+  const here = lastPosition();
+  if (view.at !== 'start' || !here || guiding()) return;
+  const [w, s, e, n] = visibleBox(), away = here.lon < w || here.lon > e || here.lat < s || here.lat > n;
+  if (away === (view.away ?? false)) return;
+  setStack(away ? [stack[0], { at: 'start', away }] : [stack[0]]);
+  view = stack[stack.length - 1];
+}
+/** Moves the map to where the device is. From far away it does so at once. */
+function returnHere(here: { lon: number; lat: number }) {
+  const { lon, lat } = camera(), [w, s, e, n] = visibleBox(), far = Math.abs(here.lon - lon) > 3 * (e - w) || Math.abs(here.lat - lat) > 3 * (n - s);
+  if (far) void appear(() => focus(here.lon, here.lat, undefined, { north: true, animate: false })); else focus(here.lon, here.lat, undefined, { north: true });
+}
+/** Closes everything. */
+function goHome(): Camera | null {
+  const main = mainScreen(), { camera } = main[main.length - 1], stay = view.touched || panned;
+  closeAll();
+  panned = false;
+  setStack(main);
+  apply(main[main.length - 1], false);
+  return stay ? null : camera ?? null;
+}
+/** Something was closed: shows what was under it, with the map as it was. */
+function wentBack() {
+  const before = view;
+  stack = stack.slice(0, openViews());
+  const next = stack[stack.length - 1];
+  if (before.at === 'start') {
+    view = next;
+    const here = lastPosition();
+    if (here) returnHere(here);
+    return;
+  }
   // Back from guidance: the trip is still there.
-  if (guiding() && next.at === 'trip') { 
+  if (guiding() && next.at === 'trip') {
+    view = next;
     stopGuide();
     look();
     const here = driven ? lastPosition() : null, { from } = setting;
     if (there && here) {
-      go({ at: 'start' }, true, false);
+      goHome();
       focus(here.lon, here.lat, 16, { north: true });
       return;
     }
@@ -118,12 +161,11 @@ addEventListener('popstate', (e: PopStateEvent) => {
     focus(here.lon, here.lat, 16, { north: true });
     return;
   }
-  if (next.at === 'trip' && next.guiding) { next.guiding = undefined; history.replaceState(next, ''); }
-  const stay = panned && view.at !== 'trip', back = next.camera;
+  const stay = (panned && before.at !== 'trip') || (next.at === 'start' && before.touched), { camera } = next;
   panned = false;
-  apply(next, !stay && !back, stay || back !== undefined);
-  if (back && !stay) goTo(back);
-});
+  apply(next, !stay && !camera, stay || camera !== undefined);
+  if (camera && !stay) goTo(camera);
+}
 setMode(view.at === 'trip');
 drawStops();
 show('Loading the map…');
@@ -159,6 +201,8 @@ void appear(() => {}, 2500);
 // Older builds of the maps in use are no longer needed.
 void engine.tidy().catch(() => {});
 map.on('moveend', (e) => { if (e.originalEvent) panned = true; });
+map.on('moveend', checkAway);
+onPosition(checkAway);
 map.on('moveend', () => { const c = map.getCenter(); store.view = { lon: c.lng, lat: c.lat, zoom: map.getZoom() }; });
 
 // Traffic -----------------------------------------------------------------------------------------
@@ -241,7 +285,7 @@ function apply(next: View, move: boolean, still = false) {
     const { place: p, found } = next;
     store.addRecent(p);
     pin.setLngLat([p.lon, p.lat]).addTo(map);
-    show(...placeCard(p, store, { directions: directionsTo, nearby: searchNear, saved: drawSaved, back: found ? () => history.back() : undefined }, move));
+    show(...placeCard(p, store, { directions: directionsTo, nearby: searchNear, saved: drawSaved, back: found ? back : undefined }, move));
     const [w, s, e, n] = visibleBox();
     if (move) focus(p.lon, p.lat); else if (found && !still && (p.lon < w || p.lon > e || p.lat < s || p.lat > n)) focus(p.lon, p.lat, map.getZoom());
   }
@@ -350,9 +394,8 @@ combobox(query, (text) => options(text, around ?? middle(), (p) => { query.blur(
 $('#explore').onsubmit = $('#trip').onsubmit = (e) => e.preventDefault();
 /** Closes a search or a place. */
 function close() {
-  const { home, touched } = view, stay = touched || panned;
-  go({ at: 'start' });
-  if (home && !stay) goTo(home);
+  const was = goHome();
+  if (was) goTo(was);
 }
 $('#clear').onclick = () => { close(); query.focus(); };
 $('#go').onclick = () => { if (view.at === 'place') void directionsTo(view.place); else void directionsTo(null); };
@@ -381,10 +424,10 @@ function drawMarkers() {
 const finding = el('progress', { value: 0, ariaLabel: 'Finding routes' });
 let choices: Choice[] = [], chosen = 0, asked = 0, working = false, locating = false;
 
-/** Changes to a trip do not add to the history. */
+/** Changes to a trip are not something new to go back from. */
 function keepEnds() {
   view = { ...view, at: 'trip', ends };
-  history.replaceState(view, '');
+  setStack([...stack.slice(0, -1), view]);
 }
 /** Changes the list of stops itself: adding, removing or reordering. */
 function setStops(stops: (Place | null)[], move = false) {
@@ -446,12 +489,7 @@ async function directionsTo(p: Place | null) {
   const home = store.named('home');
   if (home && home.title !== p?.title) setEnd(0, home, true); else if (p) inputs[0].focus();
 }
-function leaveDirections() {
-  const to = ends[ends.length - 1], { before } = view, place = to && !to.live ? to : null;
-  go(place ? { at: 'place', place } : { at: 'start' }, false, false);
-  if (before && (!place || sees(before, place))) goTo(before); else if (place) focus(place.lon, place.lat, before && before.zoom > 11 ? before.zoom : 15);
-}
-$('#back').onclick = leaveDirections;
+$('#back').onclick = back;
 $('#swap').onclick = () => setStops(ends.toReversed(), true);
 onRouteDrag((from, to, done) => {
   const r = choices[chosen]?.route;
@@ -566,6 +604,8 @@ async function update(move = false) {
 }
 
 function render() {
+  // Something else than a search along the route is shown from here on.
+  if (closeAlong) { const close = closeAlong; closeAlong = null; close(); drawResults([], () => {}); }
   drawRoutes(choices.map((c) => ({ points: c.route.points, label: duration(c.route.seconds) })), chosen, choose);
   const shown = choices[chosen]?.route;
   drawSlow(shown ? new Drive(shown).slowParts(0, Infinity) : []);
@@ -623,7 +663,8 @@ let setting: { /** Null if the routes were never shown. */ camera: Camera | null
 function guide(start: () => void, seen = true) {
   driven = there = false;
   setting = { camera: seen ? camera() : null, ends, choices, chosen, live, counted, from: lastPosition() };
-  history.pushState({ ...view, ends, guiding: true }, '');
+  closeAll();
+  setStack([...stack, { ...view, at: 'trip', ends, guiding: true }]);
   start();
   look();
 }
@@ -644,7 +685,7 @@ function tools(r: Route): Node {
 /** Goes on from a position on the way, along a route to the stops still ahead. */
 function goOn(from: Place, later: (Place | null)[], choice: Choice) {
   ends = [from, ...later];
-  history.replaceState({ ...view, ends, guiding: true }, '');
+  setStack([...stack.slice(0, -1), { ...view, at: 'trip', ends, guiding: true }]);
   choices = [choice];
   chosen = 0;
   drawMarkers();
@@ -681,14 +722,15 @@ const underway: Trip = {
     drawSaved();
   },
   arrived() { there = driven; },
-  leave: () => history.back(),
+  leave: back,
 };
 const PARKED = 'Parked car';
+let closeAlong: (() => void) | null = null;
 /** Searches along the route. Each place found comes with the time it adds. */
 function showAlong(r: Route) {
   const mine = asked, field = el('input', { placeholder: 'Search along the route', ariaLabel: 'Search along the route', enterKeyHint: 'search' });
-  const form = el('form', { className: 'along', autocomplete: 'off' }, field), list = el('div'), back = el('button', { type: 'button', className: 'link' }, icon('back'), 'Back to the route');
-  back.onclick = () => { drawResults([], () => {}); render(); };
+  const form = el('form', { className: 'along', autocomplete: 'off' }, field), list = el('div'), leave = el('button', { type: 'button', className: 'link' }, icon('back'), 'Back to the route');
+  leave.onclick = () => { closeAlong?.(); render(); };
   form.onsubmit = async (e) => {
     e.preventDefault();
     const text = field.value.trim();
@@ -711,7 +753,8 @@ function showAlong(r: Route) {
       rows[i].querySelector('em')!.textContent = more === null ? 'No way there' : more < 45 ? 'On the way' : `+${duration(more)}`;
     }
   };
-  show(back, form, list);
+  show(leave, form, list);
+  closeAlong = opened(() => { closeAlong = null; drawResults([], () => {}); if (mine === asked && list.isConnected) render(); });
   field.focus();
 }
 
