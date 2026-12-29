@@ -1,0 +1,61 @@
+# maps
+
+**[maps.scottmartin.net](https://maps.scottmartin.net)**
+
+Maps, place search and spoken turn-by-turn directions for the United States, all worked out in your browser.
+Once a map is installed, it works without a connection.
+
+- **Directions**: several stops, other routes to choose from, avoiding tolls or highways, and an easy-driving option with few hard turns.
+- **Guidance**: spoken directions, lanes, speed limits, and a new route when you leave the old one.
+- **Search**: places, addresses, street corners and kinds of places, in this area or along your route.
+- **Your places**: saved places with notes and lists, and backups.
+
+## Install a map
+
+The country comes in eight regions, from about 1 to 3.6 GB each. Everything together is 18 GB.
+
+1. Open **Settings → Maps** and download a region. On a computer, **Everything** downloads them all; allow the browser to
+   download multiple files if it asks.
+2. When the downloads are finished, choose **Add from files** and select them all.
+3. The maps are now copied into the browser, so the downloaded files can be deleted.
+
+The files are also on the [releases page](https://github.com/scottmartinnet/maps/releases/tag/maps). To get them all with
+[GitHub's command line tool](https://cli.github.com):
+
+    gh release download maps --repo scottmartinnet/maps
+
+## Privacy
+
+There is no account. Searches and routes are worked out on your device, and your places stay in your browser. Clearing the
+site's data deletes them and the maps, so keep a copy with **Settings → Save a backup**.
+
+Two things send data, and only if you use them. **Record usage data** is off until you turn it on, and sends the trips you
+drive, including positions. **Report a problem** sends what you write, what is on the screen and what happened in the ten
+minutes before. Both are deleted after 90 days.
+
+A plugin that you add can see everything in the app, so only add one you trust.
+
+## Run it
+
+    npm install
+    npm run dev
+
+`npm test` runs the tests. Pushing to `main` runs them and deploys to GitHub Pages. To record usage data or take reports,
+a copy of this app needs [a store of its own](tools/usage-store): change or empty the address in `.env`.
+
+`npm run pack south-central` builds the map of a region from the sources below; the regions are listed in
+`tools/regions.ts`. It needs a lot of disk space and up to 11 GB of memory. `npm run publish-maps` uploads the maps that
+are built to a GitHub release, and writes the list of them that the site offers to `public/maps.json`.
+
+## Credits
+
+- Roads, places and background map: © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, under the
+  [Open Database License](https://opendatacommons.org/licenses/odbl/)
+- More places: [Overture Maps Foundation](https://overturemaps.org), see its [sources and licences](https://docs.overturemaps.org/attribution/)
+- Background tiles and style: [Protomaps](https://protomaps.com), drawn by [MapLibre](https://maplibre.org)
+- Opening hours: [opening_hours.js](https://github.com/opening-hours/opening_hours.js) (LGPL-3.0)
+- Fonts: Noto Sans and Figtree (SIL Open Font License)
+
+## License
+
+The code is under the [MIT License](LICENSE). The map files have the terms of their sources, linked above.

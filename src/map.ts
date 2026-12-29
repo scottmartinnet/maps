@@ -33,7 +33,7 @@ function style(background: boolean): maplibre.StyleSpecification {
     version: 8,
     glyphs: `${here}basemap/fonts/{fontstack}/{range}.pbf`,
     sprite: `${here}basemap/sprites/v4/${look}`,
-    sources: background ? { protomaps: { type: 'vector', tiles: ['installed://{z}/{x}/{y}'], maxzoom: 14, attribution: '© OpenStreetMap, Overture Maps Foundation' } } : {},
+    sources: background ? { protomaps: { type: 'vector', tiles: ['installed://{z}/{x}/{y}'], maxzoom: 14, attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a>, <a href="https://docs.overturemaps.org/attribution/" target="_blank">Overture Maps Foundation</a>' } } : {},
     layers: background ? layers('protomaps', flavor, { lang: 'en' }) : [{ id: 'background', type: 'background', paint: { 'background-color': flavor.earth } }],
   };
 }
