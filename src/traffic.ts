@@ -48,8 +48,8 @@ export class TrafficMap {
     }
   }
   private cell(lon: number, lat: number, dx = 0, dy = 0): number { return (Math.floor(lon / this.size) + dx) * 1e6 + Math.floor(lat / this.size) + dy; }
-  /** The traffic at a point, for someone going that way. 0 if it is not known. */
-  private levelAt(lon: number, lat: number, way: number): number {
+  /** The traffic at a point, for someone going that way, and how far off it is in meters. Level 0 if it is not known. */
+  nearest(lon: number, lat: number, way: number): { level: number; off: number } {
     const kx = Math.cos((lat * Math.PI) / 180) * 111320, ky = 110540;
     let level = 0, least = this.within;
     for (const id of this.cells.get(this.cell(lon, lat)) ?? []) {
@@ -59,7 +59,7 @@ export class TrafficMap {
       const t = Math.max(0, Math.min(1, -(ax * dx + ay * dy) / (dx * dx + dy * dy))), off = Math.hypot(ax + t * dx, ay + t * dy);
       if (off < least) { least = off; level = s.level; }
     }
-    return level;
+    return { level, off: least };
   }
 
   /** What the traffic means for each road of a layer. A road only counts if traffic is known along at least half of it. Null if there is none here. */
@@ -85,7 +85,7 @@ export class TrafficMap {
     for (let i = 1; i < p.length; i++) {
       const [a, b] = [p[i - 1], p[i]], parts = Math.ceil(metersBetween(a[0], a[1], b[0], b[1]) / SPACING), way = bearing(a[0], a[1], b[0], b[1]);
       for (let k = 0; k < parts; k++) {
-        const t = (k + 0.5) / parts, level = this.levelAt(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, way);
+        const t = (k + 0.5) / parts, { level } = this.nearest(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, way);
         samples++;
         if (level === 0) continue;
         known++;

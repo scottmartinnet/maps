@@ -9,7 +9,7 @@ import { plugin, routesNow, trafficIn, underwayNow } from './live.ts';
 import { closing } from './hours.ts';
 import { currentPlace, follow, lastPosition, onPosition, prepareLocation } from './location.ts';
 import { metersBetween } from './graph.ts';
-import { type Camera, type End, appear, camera, dark, drawOutline, drawPlaces, drawRoutes, drawSlow, drawTraffic, chooseOther, fit, focus, goTo, hit, include, map, marker, onRouteDrag, prepareMap, recolor, sees, setScale, showMenu, showRegion, viaMarker, visibleBox } from './map.ts';
+import { type Camera, type End, appear, camera, dark, drawOutline, drawPlaces, drawRoutes, drawSlow, drawTraffic, chooseOther, fit, focus, goTo, hit, include, map, marker, onRouteDrag, prepareMap, recolor, sees, setScale, showMenu, showRegion, tilesOf, viaMarker, visibleBox } from './map.ts';
 import { prepareMaps } from './maps-window.ts';
 import { addPoint, measuring, stopMeasuring } from './measure.ts';
 import { buildOf } from './pack.ts';
@@ -165,15 +165,23 @@ const trafficOn = () => plugin !== null && store.traffic;
 let live = false, trafficAsked = 0;
 /** The traffic the last routes were worked out with. */
 let counted: Traffic | null = null;
+/** What the traffic on the map was drawn for, and when. */
+let painted = { tiles: '', at: 0 };
 /** Draws the traffic in view, if wanted. */
-async function showTraffic() {
+async function showTraffic(again = true) {
   const mine = ++trafficAsked;
-  if (!trafficOn() || map.getZoom() < 9) { drawTraffic([]); return; }
-  const b = map.getBounds(), now = await trafficIn([[b.getWest(), b.getSouth(), b.getEast(), b.getNorth()]]);
-  if (mine === trafficAsked && now) drawTraffic(now.lines);
+  if (!trafficOn() || map.getZoom() < 9) { painted.tiles = ''; void drawTraffic(null); return; }
+  const b = map.getBounds(), close = map.getZoom() >= 14 ? tilesOf([b.getWest(), b.getSouth(), b.getEast(), b.getNorth()]) : null;
+  // Close up, all of each map tile is painted, so that a drive needs it anew only now and then.
+  const tiles = close ? `${Math.floor(map.getZoom())} ${close.join()}` : '';
+  if (!again && tiles && tiles === painted.tiles && Date.now() - painted.at < 60_000) return;
+  const now = await trafficIn([close ?? [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()]]);
+  if (mine !== trafficAsked || !now) return;
+  painted = { tiles, at: Date.now() };
+  await drawTraffic(now);
 }
 let settled = 0;
-map.on('moveend', () => { clearTimeout(settled); settled = window.setTimeout(showTraffic, 400); });
+map.on('moveend', () => { clearTimeout(settled); settled = window.setTimeout(() => void showTraffic(false), 400); });
 setInterval(() => { if (trafficOn() && document.visibilityState === 'visible') void showTraffic(); }, 120_000);
 async function findRoutes(stops: Place[], tell: (share: number) => void): Promise<Choice[]> {
   const answer = trafficOn() ? await routesNow(stops, store.avoid, tell) : { found: await routesWatched(tell, stops, store.avoid, null), live: false, traffic: null };

@@ -6,7 +6,8 @@ import { $, el } from './dom.ts';
 import { bearing } from './drive.ts';
 import type { Box, Place } from './places.ts';
 import type { Units } from './store.ts';
-import type { TrafficLine } from './traffic.ts';
+import { type Painted, type RoadShape, paint } from './traffic-paint.ts';
+import { type Traffic, TrafficMap } from './traffic.ts';
 
 type Point = [number, number];
 type Line = { points: Point[]; label: string };
@@ -96,7 +97,7 @@ function colors(): Record<string, Record<string, unknown>> {
     others: { 'line-color': night ? '#5d7387' : '#8fa5b7' }, 'others-casing': { 'line-color': night ? '#374b5c' : '#6c8599' },
     chosen: { 'line-color': night ? '#ff7a2e' : '#ea5b0c' },
     near: { 'line-color': ['step', ['get', 'slow'], night ? '#ff7a2e' : '#ea5b0c', 1.2, '#f2b632', 2, '#c92a2a', 3, '#74102f'] },
-    traffic: { 'line-color': ['match', ['get', 'level'], 1, night ? '#2f7f86' : '#58a9ae', 2, '#e9b22c', 3, '#d8432f', 4, '#8a1538', night ? '#8b97a3' : '#4b5563'] },
+    traffic: { 'line-color': ['match', ['get', 'level'], 1, night ? '#356f7b' : '#83b9c0', 2, '#e9b22c', 3, '#d8432f', 4, '#8a1538', night ? '#8b97a3' : '#4b5563'] },
     measure: { 'line-color': night ? '#fff' : '#202124' },
     'saved-names': names, 'results-names': names,
   };
@@ -108,7 +109,7 @@ export function recolor() {
   const own = colors();
   map.setStyle(style(), { transformStyle: (before, after) => {
     const plain = new Map(after.layers.map((l) => [l.id, l]));
-    return { ...after, sources: before!.sources, layers: before!.layers.map((l) => plain.get(l.id) ?? { ...l, paint: { ...l.paint, ...own[l.id] } } as typeof l) };
+    return { ...after, sources: before!.sources, layers: before!.layers.map((l) => plain.get(l.id) ?? { ...l, paint: { ...l.paint, ...own['source' in l && l.source === 'traffic' ? 'traffic' : l.id] } } as typeof l) };
   } });
   placeNames();
 }
@@ -143,18 +144,23 @@ async function drawMap() {
     paint: { 'line-color': ['step', ['get', 'slow'], '#f2b632', 2, '#c92a2a', 3, '#74102f'], 'line-width': 6 },
   }, names);
   map.addLayer({ id: 'near', ...near, paint: { ...own.near, 'line-width': 6 } }, names);
-  // Beside the middle of the road, on the side that traffic drives.
+  // Right on top of each kind of road and as wide, so that it is the road that has the color, also where another one crosses over it.
   source('traffic');
-  const width = (narrow: number, wide: number): maplibre.ExpressionSpecification => ['interpolate', ['linear'], ['zoom'], 10, narrow, 17, wide];
-  map.addLayer({
-    id: 'traffic', type: 'line', source: 'traffic', layout: { 'line-join': 'round' },
-    paint: {
-      ...own.traffic,
-      'line-opacity': ['match', ['get', 'level'], 1, 0.6, 1],
-      'line-width': width(1.2, 4), 'line-offset': width(0.8, 4),
-      'line-dasharray': ['match', ['get', 'level'], 5, ['literal', [2, 1]], ['literal', [1]]],
-    },
-  }, labels);
+  for (const { kind, id } of PAINTED) {
+    const order = map.getLayersOrder(), next = order[order.indexOf(id) + 1], [type, curve, zoom, ...stops] = map.getPaintProperty(id, 'line-width') as [string, unknown, unknown, ...number[]];
+    // From far away a road is thinner than a color can be seen.
+    const least = kind === 'highway' ? 2.4 : kind === 'major' ? 1.6 : 0;
+    const wide = (near: string, far = near) => [type, curve, zoom, ...stops.map((v, i) => (i % 2 === 0 ? v : ['*', Math.max(v, least), ['get', stops[i - 1] > 12 ? near : far]]))] as unknown as maplibre.ExpressionSpecification;
+    map.addLayer({
+      id: `traffic-${id}`, type: 'line', source: 'traffic', filter: ['==', ['get', 'layer'], id], layout: { 'line-join': 'round', 'line-sort-key': ['get', 'level'] },
+      paint: {
+        ...own.traffic,
+        'line-width': wide('share'),
+        'line-offset': wide('side', kind === 'highway' ? 'far' : 'side'),
+        'line-dasharray': ['match', ['get', 'level'], 5, ['literal', [2, 1]], ['literal', [1]]],
+      },
+    }, next);
+  }
   source('turn');
   for (const [id, color, width] of [['turn-casing', '#14304a', 13], ['turn', '#fff', 7]] as const) {
     map.addLayer({ id, type: 'line', source: 'turn', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': color, 'line-width': width } });
@@ -217,8 +223,35 @@ export function drawTurns(list: { lon: number; lat: number; text: string; icon: 
   turns.forEach((t) => t.remove());
   turns = list.map((t, i) => new maplibre.Marker({ element: el('div', { className: `turn${i === 0 ? ' next' : ''}` }, t.icon, el('span', { textContent: t.text })), anchor: 'bottom-left', offset: [10, -10] }).setLngLat([t.lon, t.lat]).addTo(map));
 }
-export const drawTraffic = (lines: TrafficLine[]) =>
-  setData('traffic', lines.map((l) => ({ type: 'Feature', properties: { level: l.level }, geometry: { type: 'LineString', coordinates: l.points } })));
+/** The outer edge of all the closest map tiles that an area is in. */
+export function tilesOf([west, south, east, north]: Box): Box {
+  const n = 2 ** 14, a = maplibre.MercatorCoordinate.fromLngLat([west, north]), b = maplibre.MercatorCoordinate.fromLngLat([east, south]);
+  const from = new maplibre.MercatorCoordinate(Math.floor(a.x * n) / n, Math.floor(a.y * n) / n).toLngLat(), to = new maplibre.MercatorCoordinate(Math.ceil(b.x * n) / n, Math.ceil(b.y * n) / n).toLngLat();
+  return [from.lng, to.lat, to.lng, from.lat];
+}
+/** Which kinds of roads show traffic, and the layers of the background map that draw them. */
+const PAINTED = ['highway', 'major', 'link', 'minor'].flatMap((kind) => ['roads', 'roads_tunnels', 'roads_bridges'].map((part) => ({ kind, part, id: `${part}_${kind}` })));
+/** The roads as the background map draws them here. */
+function roadsInView(): RoadShape[] {
+  // Only the closest tiles say which roads are one-way.
+  const known = map.getZoom() >= 14;
+  return map.querySourceFeatures('protomaps', { sourceLayer: 'roads', filter: ['in', 'kind', 'highway', 'major_road', 'minor_road'] }).flatMap(({ geometry: g, properties: p }) => {
+    const lines = g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : [], kind = p.is_link ? 'link' : p.kind.replace('_road', '');
+    const layer = `${p.is_tunnel ? 'roads_tunnels' : p.is_bridge ? 'roads_bridges' : 'roads'}_${kind}`;
+    return lines.map((points) => ({ points: points as Point[], layer, ways: p.oneway === 'yes' || p.kind === 'highway' ? 1 : known ? 2 : undefined }));
+  });
+}
+let traffic: { from: Traffic; on: TrafficMap } | null = null;
+/** Paints the roads in view in the colors of the traffic. */
+export async function drawTraffic(now: Traffic | null) {
+  if (!now) { traffic = null; setData('traffic', []); return; }
+  if (traffic?.from !== now) traffic = { from: now, on: new TrafficMap(now) };
+  const mine = traffic;
+  // The map is never idle while it follows a car.
+  while (!map.areTilesLoaded()) { await new Promise((next) => { setTimeout(next, 100); }); if (traffic !== mine) return; }
+  const pixel = (78271.5 * Math.cos((map.getCenter().lat * Math.PI) / 180)) / 2 ** map.getZoom();
+  setData('traffic', paint(roadsInView(), mine.on, pixel).map(({ points, ...properties }: Painted) => ({ type: 'Feature', properties, geometry: { type: 'LineString', coordinates: points } })));
+}
 export const drawPlaces = (id: 'saved' | 'results', places: Place[]) => setData(id, places.map(placeFeature));
 export const drawOutline = (rings: Point[][]) =>
   setData('outline', rings.map((ring) => ({ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [ring] } })));

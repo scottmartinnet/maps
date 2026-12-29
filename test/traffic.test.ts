@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { AVOID } from '../src/preferences.ts';
 import { Engine } from '../src/engine.ts';
 import { TrafficMap, type TrafficLine } from '../src/traffic.ts';
+import { paint } from '../src/traffic-paint.ts';
 import { at, noPlaces, town } from './town.ts';
 
 const line = (level: number, ...ks: string[]): TrafficLine => ({ level, points: ks.map((k) => { const p = at(k); return [p.lon, p.lat]; }) });
@@ -51,4 +52,18 @@ test('under way with several stops, the later ones stay', () => {
   const { same } = engine.underway([{ ...place('14,0'), heading: 90 }, stops[2]], route, 1, AVOID, null);
   assert.deepEqual(same.steps.filter((s) => s.kind === 'arrive').at(-1)!.name, '12,3');
   assert.equal(same.legs.length, 2);
+});
+
+const shape = (ways: 1 | 2 | undefined, ...ks: string[]) => ({ points: ks.map((k): [number, number] => { const p = at(k); return [p.lon, p.lat]; }), layer: 'roads_major', ways });
+const painted = (road: ReturnType<typeof shape>, ...lines: TrafficLine[]) => paint([road], new TrafficMap({ within: 10, lines }), 1).map(({ level, share, side }) => ({ level, share, side }));
+test('a road takes the color of its traffic, each half its own', () => {
+  assert.deepEqual(painted(shape(1, '0,0', '8,0'), line(3, '0,0', '8,0')), [{ level: 3, share: 1, side: 0 }]);
+  assert.deepEqual(painted(shape(2, '0,0', '8,0'), line(3, '0,0', '8,0'), line(1, '8,0', '0,0')), [{ level: 3, share: 0.5, side: 0.25 }, { level: 1, share: 0.5, side: -0.25 }]);
+  // Known one way only, along a road that was drawn the other way.
+  assert.deepEqual(painted(shape(2, '8,0', '0,0'), line(4, '0,0', '8,0')), [{ level: 4, share: 0.5, side: -0.25 }]);
+  assert.deepEqual(painted(shape(undefined, '8,0', '0,0'), line(4, '0,0', '8,0')), [{ level: 4, share: 1, side: 0 }]);
+  assert.deepEqual(painted(shape(1, '0,0', '8,0')), []);
+});
+test('the color changes where the traffic does', () => {
+  assert.deepEqual(painted(shape(1, '0,0', '16,0'), line(1, '0,0', '8,0'), line(4, '8,0', '16,0')).map((p) => p.level), [1, 4]);
 });
