@@ -44,6 +44,31 @@ test('finds the route again further on after a detour', () => {
   assert.equal(p.next, 2);
   assert.ok(Math.abs(p.meters - 500) < 2);
 });
+test('finds the car behind where it seemed to be, and announces the turn again', () => {
+  const d = new Drive(route);
+  d.move(fix(0, 1700));
+  const early: (string | null)[] = [];
+  // Standing at a light without a signal, while it seems to go on past the turn.
+  for (let i = 0; i < 40; i++) early.push(d.coast(1)?.say ?? null);
+  assert.ok(early.includes('Turn right onto B Street'));
+  assert.ok(d.move({ ...fix(300, 2000, 90) }).along > 2290);
+  const p = [0, 1, 2, 3].map(() => d.move(fix(0, 1705, null, 0))).at(-1)!;
+  assert.ok(!p.lost && Math.abs(p.along - 1705) < 2);
+  let again: string | null = null;
+  for (let y = 1710; y <= 2000; y += 15) again = d.move(fix(0, y)).say ?? again;
+  assert.equal(again, 'Turn right onto B Street');
+});
+test('has arrived for good, but only by a real position', () => {
+  const d = new Drive(route);
+  d.move(fix(800, 2000, 90));
+  for (let i = 0; i < 60; i++) assert.ok(!d.coast(1)?.arrived);
+  assert.ok(d.move(fix(980, 2000, 90)).arrived);
+  for (let i = 0; i < 6; i++) { const p = d.move(fix(950, 1900 - i * 15, 180)); assert.ok(p.arrived && !p.lost && p.say === null); }
+});
+test('says which way to set off, but not to someone already driving', () => {
+  assert.equal(new Drive(route).move(fix(0, 100)).say, 'Head north on A Street');
+  assert.equal(new Drive(route, true).move(fix(0, 100)).say, null);
+});
 test('speaks of roads and distances the way people do', () => {
   assert.equal(spoken('Merge onto I 35 North'), 'Merge onto I-35 North');
   assert.equal(spoken('US 183 / FM 620'), 'U.S. one eighty-three and F M six twenty');

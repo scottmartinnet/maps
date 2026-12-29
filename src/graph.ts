@@ -28,6 +28,10 @@ export const BEARING = 360 / 256;
 
 /** What the signs along a road say. */
 export interface Note {
+  /** What else OpenStreetMap says about the road, in its own words, such as { lanes: "3", maxheight: "13'6\"" }. Most of it is not used yet. */
+  facts?: Record<string, string>;
+  /** What there is along the road, such as a railway crossing, and how many meters after its beginning. */
+  things?: Record<string, number[]>;
   /** Exit number, such as "234B". */
   exit?: string;
   /** Where a ramp leads, according to its sign. */
@@ -35,7 +39,10 @@ export interface Note {
   /** What each lane is for at the end of the road, from the left, in OpenStreetMap's words, such as "through;right". */
   lanes?: string[];
 }
-export interface Info { source: string; dataDate: string; bbox: [west: number, south: number, east: number, north: number] }
+export interface Info {
+  /** The times at which turns are banned and roads are closed (see clock.ts). */
+  rules?: string[];
+  source: string; dataDate: string; bbox: [west: number, south: number, east: number, north: number] }
 
 const RAD = Math.PI / 180;
 

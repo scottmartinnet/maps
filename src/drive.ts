@@ -31,6 +31,8 @@ export const MOVING = 2;
 const ARRIVED = 30;
 /** Without a signal, how long to go on along the route at the last speed, in seconds. */
 const COASTING = 90;
+/** How far back the car may really be, in meters: about as far as it can seem to go in that time. */
+const BEHIND = 3000;
 /** When to speak, in meters, or seconds at the present speed. */
 const SPEAK = {
   /** At the turn. Never closer than this many meters. */
@@ -60,9 +62,13 @@ export class Drive {
   private segment = 0;
   private strays = 0;
   private readonly said = new Set<string>();
+  /** The trip is over. Whatever way the car takes from here, such as around a parking lot, is its own business. */
+  private over = false;
 
-  constructor(route: Route) {
+  /** `underway`: the car is moving already, so there is no need to say which way to set off. */
+  constructor(route: Route, underway = false) {
     this.route = route;
+    if (underway) this.said.add('start');
     this.renew(route);
   }
 
@@ -116,6 +122,8 @@ export class Drive {
   coast(seconds: number): Progress | null {
     const { last } = this;
     if (!last || this.strays > 0 || (last.speed ?? 0) < MOVING || this.coasted + seconds > COASTING) return null;
+    // It may just as well be waiting at the last light. Only a real position tells that it has arrived.
+    if (this.along + last.speed! * seconds > this.length - ARRIVED) return null;
     const { lon, lat, bearing } = this.spot(this.along + last.speed! * seconds), coasted = this.coasted + seconds;
     const p = this.move({ ...last, lon, lat, heading: bearing });
     this.coasted = coasted;
@@ -129,32 +137,45 @@ export class Drive {
     const { route: { points, steps, legEnds }, far, starts } = this;
     const limit = clamp(fix.accuracy, 35, 100), total = far[far.length - 1];
     // The stretch just ahead comes first: a route can pass the same spot twice.
-    let match = this.nearest(fix, this.segment, far[this.segment] + 600);
+    let match = this.nearest(fix, this.segment, this.along + 600);
     if (match.off > limit) {
       const anywhere = this.nearest(fix, this.segment, Infinity);
       if (anywhere.off <= limit) match = anywhere;
+      else {
+        // Or it never got as far as it seemed, such as when it stood at a light without a signal.
+        const back = this.nearest(fix, far.findIndex((m) => m >= far[this.segment] - BEHIND), far[this.segment]);
+        if (back.off <= limit) match = back;
+      }
     }
     const off = match.off > limit;
     this.strays = off ? this.strays + 1 : 0;
     if (!off) this.segment = match.i;
     const along = off ? far[this.segment] : match.along;
+    if (along < this.along - 50) this.unsay(along);
     this.along = along;
     const [a, b] = [points[this.segment], points[this.segment + 1] ?? points[this.segment]];
 
     let next = starts.findIndex((s, i) => i > 0 && s > along + 5);
-    if (next < 0) next = steps.length - 1;
+    const left = total - along;
+    if (!off && left < ARRIVED) this.over = true;
+    const arrived = this.over;
+    if (next < 0 || arrived) next = steps.length - 1;
     const toNext = Math.max(0, starts[next] - along), current = steps[next - 1], length = starts[next] - starts[next - 1];
     const seconds = steps.slice(next).reduce((t, s) => t + s.seconds, 0) + (length > 0 ? current.seconds * Math.min(1, toNext / length) : 0);
-    const left = total - along, arrived = !off && left < ARRIVED;
     const share = far[this.segment + 1] > far[this.segment] ? (along - far[this.segment]) / (far[this.segment + 1] - far[this.segment]) : 0;
     return {
-      next, toNext, meters: left, seconds, arrived, lost: this.strays >= 3,
+      next, toNext, meters: left, seconds, arrived, lost: this.strays >= 3 && !arrived,
       lon: off ? fix.lon : a[0] + (b[0] - a[0]) * share, lat: off ? fix.lat : a[1] + (b[1] - a[1]) * share,
       bearing: off && fix.heading !== null ? fix.heading : bearing(a, b),
       passed: legEnds ? legEnds.filter((end) => far[Math.min(end, points.length) - 1] <= along + ARRIVED).length : 0,
       along, mph: off ? 0 : this.stretch(along)?.mph ?? 0,
       say: off ? null : this.speak(next, toNext, fix.speed ?? 13, length),
     };
+  }
+
+  /** The car is further back than it seemed. Turns after this were announced too early, so they are announced again. */
+  private unsay(along: number) {
+    this.starts.forEach((at, i) => { if (at > along) this.said.delete(`${this.route.steps[i].at} now`); });
   }
 
   /** The closest point of the route between a segment and a distance from the start. */

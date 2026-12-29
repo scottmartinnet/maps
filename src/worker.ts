@@ -22,7 +22,9 @@ async function load(packs: Pack[]): Promise<Engine> {
     const [roads, shortcuts, places] = await Promise.all(STATE_FILES.map(async (f) => fileSource(await packFile(p, `${state}.${f}`))));
     return { roads, shortcuts, places };
   })));
-  return new Engine(new Roads(...states), new PlaceSearch(...states.map((s) => new PlacesFile(s.places))));
+  // Large, and not needed to begin with.
+  const { Rules } = await import('./clock.ts');
+  return new Engine(new Roads(...states), new PlaceSearch(...states.map((s) => new PlacesFile(s.places))), new Rules());
 }
 
 const api = {
@@ -40,7 +42,16 @@ const api = {
   detour: async (stops: Place[], leg: number, place: Place, avoid: Avoid) => (await open()).detour(stops, leg, place, avoid),
   pointAt: async (lon: number, lat: number) => (await open()).pointAt(lon, lat),
   underway: async (stops: Place[], route: Route, passed: number, avoid: Avoid, traffic: Traffic | null) => (await open()).underway(stops, route, passed, avoid, traffic),
-  routes: async (stops: Place[], avoid: Avoid, traffic: Traffic | null) => (await open()).routes(stops, avoid, traffic),
+  /** With a `watch`, tells how much of the work is done, under that number. */
+  async routes(stops: Place[], avoid: Avoid, traffic: Traffic | null, watch?: number) {
+    let told = 0;
+    return (await open()).routes(stops, avoid, traffic, watch === undefined ? undefined : (share) => {
+      const now = performance.now();
+      if (now - told < 50) return;
+      told = now;
+      postMessage({ watch, share });
+    });
+  },
 };
 export type Api = typeof api;
 

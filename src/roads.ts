@@ -36,7 +36,7 @@ export function tileOrder(key: number): number {
 }
 
 /** How many of each thing a layer has, at the start of its first part. `above` counts the junctions of more important layers, `main` those of the main one. */
-const COUNTS = ['junctions', 'above', 'main', 'roads', 'arrivals', 'strays', 'bans', 'chains', 'near'] as const;
+const COUNTS = ['junctions', 'above', 'main', 'roads', 'arrivals', 'strays', 'bans', 'chains', 'near', 'timed', 'shut'] as const;
 type Counts = Record<(typeof COUNTS)[number], number>;
 /**
  * A reference inside a tile to a junction or road that may be in another tile: which of `near` it is, its layer, and its place there.
@@ -63,6 +63,10 @@ const HOT = {
   banFrom: [Uint32Array, (c: Counts) => c.bans], banTo: [Uint32Array, (c: Counts) => c.bans],
   /** Banned sequences of three or more roads, which end on a road of this layer: count, reference, reference, ... */
   chains: [Uint32Array, (c: Counts) => c.chains],
+  /** The same at certain times only, and which of the file's rules says when. */
+  timedFrom: [Uint32Array, (c: Counts) => c.timed], timedTo: [Uint32Array, (c: Counts) => c.timed], timedRule: [Uint32Array, (c: Counts) => c.timed],
+  /** Roads that are closed at certain times. */
+  shutRoad: [Uint32Array, (c: Counts) => c.shut], shutRule: [Uint32Array, (c: Counts) => c.shut],
   flags: [Uint16Array, (c: Counts) => c.roads],
   mph: [Uint8Array, (c: Counts) => c.roads], roadClass: [Uint8Array, (c: Counts) => c.roads],
   /** Signals along the road that belong to no junction. */
@@ -161,6 +165,8 @@ export class Layer {
   readonly back: Uint8Array; readonly lit: Uint8Array; readonly exits: Uint8Array; readonly arrivalBearing: Uint8Array; readonly arrivalKind: Uint8Array;
   readonly strayAt: Uint32Array; readonly stray: Uint32Array; readonly banFrom: Uint32Array; readonly banTo: Uint32Array; readonly chains: Uint32Array;
   private readonly near: Int32Array;
+  /** By road, for those where the time matters: the moves banned at times, as references, and the times it is closed. Null if there are none. */
+  readonly timed: Map<number, { bans: [to: number, rule: string][]; shut: string[] }> | null = null;
   /** By junction at the state line: what the same junction is in the files next to this one, as numbers. */
   readonly beyond: Map<number, number[]> | null;
   private readonly tiles: (Tile | undefined)[] = [];
@@ -174,6 +180,8 @@ export class Layer {
   // Working space of the search. By road: the cost of getting to its end, the road before, and whether it is settled.
   slot = -1;
   cost!: Float64Array; prev!: Int32Array; done!: Uint8Array;
+  /** The seconds it takes to get there. The cost has the preferences on top. */
+  spent!: Float32Array;
   /** Roads to discourage, for finding an alternative. */
   marked: Uint8Array | null = null;
   /** By junction: the least time still needed from there, and the least important road class worth following there. */
@@ -191,6 +199,11 @@ export class Layer {
     this.midSignals = h.midSignals; this.bearingStart = h.bearingStart; this.bearingEnd = h.bearingEnd; this.sinceLight = h.sinceLight;
     this.back = h.back; this.lit = h.lit; this.exits = h.exits; this.arrivalBearing = h.arrivalBearing; this.arrivalKind = h.arrivalKind;
     this.strayAt = h.strayAt; this.stray = h.stray; this.banFrom = h.banFrom; this.banTo = h.banTo; this.chains = h.chains; this.near = h.near;
+    if (c.timed + c.shut === 0) return;
+    const timed = this.timed = new Map(), rules = tile.roads.info.rules!;
+    const of = (i: number) => { let t = timed.get(i); if (!t) timed.set(i, t = { bans: [], shut: [] }); return t; };
+    h.timedFrom.forEach((i, k) => of(i).bans.push([h.timedTo[k], rules[h.timedRule[k]]]));
+    h.shutRoad.forEach((i, k) => of(i).shut.push(rules[h.shutRule[k]]));
   }
   /** Names, shapes and signs. */
   get cold(): Cold { return (this.rest ??= this.tile.roads.readCold(this)); }

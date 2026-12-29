@@ -103,7 +103,7 @@ export interface Trip {
   /** A new route from a position to the stops still ahead. Gives nothing if there is none. */
   reroute(from: Place, passed: number): Promise<Choice | null>;
   /** The rest of the route with the times of now, and other ways to go. */
-  look(from: Place, passed: number, route: Route): Promise<{ same: Route; others: Choice[]; live: boolean } | null>;
+  look(from: Place, passed: number, route: Route): Promise<{ same: Route; others: Choice[]; banned: boolean; live: boolean } | null>;
   /** Goes another way that `look` found. */
   take(other: Choice, from: Place, passed: number): void;
   /** Leaves out the next stop. */
@@ -270,7 +270,7 @@ export function startDrive(first: Route, store: Store, trip: Trip, simulated = f
   }
   /** Goes on with another route. */
   function follow(route: Route) {
-    drive = new Drive(route);
+    drive = new Drive(route, (fix?.speed ?? 0) > MOVING);
     others = [];
     listed = null;
     peeking = null;
@@ -307,6 +307,8 @@ export function startDrive(first: Route, store: Store, trip: Trip, simulated = f
     const mine = drive, from = here(), { passed } = latest, found = await trip.look(from, passed, drive.route).catch(() => null);
     looking = false;
     if (stopped || !found || drive !== mine || !latest) return;
+    // Slower than expected, and now a turn on the way will be banned.
+    if (found.banned) { void change((at, n) => trip.reroute(at, n)); return; }
     drive.renew(found.same);
     // Another way only counts until the place where it leaves this one.
     const own = new Map(drive.route.points.map((p, i) => [String(p), i]));

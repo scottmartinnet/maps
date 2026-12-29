@@ -1,11 +1,12 @@
 import type { Choice } from './engine.ts';
 import { closeSuggestions, combobox, type Option } from './combobox.ts';
-import { engine } from './client.ts';
+import { engine, routesWatched } from './client.ts';
 import { $, el, icon, type IconName } from './dom.ts';
 import { arrival, REASONS, distance, duration, mainRoad, setUnits, stepIcon, stepText } from './format.ts';
 import { Drive } from './drive.ts';
 import { type Trip, guiding, startDrive, startPreview, stopGuide } from './guide.ts';
 import { plugin, routesNow, trafficIn, underwayNow } from './live.ts';
+import { closing } from './hours.ts';
 import { currentPlace, prepareLocation } from './location.ts';
 import { metersBetween } from './graph.ts';
 import { dark, drawMap, drawOutline, drawPlaces, drawRoutes, drawSlow, drawTraffic, chooseOther, fit, focus, hit, map, marker, onRouteDrag, prepareMap, setScale, showMenu, showRegion, viaMarker, visibleBox } from './map.ts';
@@ -128,8 +129,8 @@ async function showTraffic() {
 let settled = 0;
 map.on('moveend', () => { clearTimeout(settled); settled = window.setTimeout(showTraffic, 400); });
 setInterval(() => { if (trafficOn() && document.visibilityState === 'visible') void showTraffic(); }, 120_000);
-async function findRoutes(stops: Place[]): Promise<Choice[]> {
-  const answer = trafficOn() ? await routesNow(stops, store.avoid) : { found: await engine.routes(stops, store.avoid, null), live: false, traffic: null };
+async function findRoutes(stops: Place[], tell: (share: number) => void): Promise<Choice[]> {
+  const answer = trafficOn() ? await routesNow(stops, store.avoid, tell) : { found: await routesWatched(tell, stops, store.avoid, null), live: false, traffic: null };
   ({ live, traffic: counted } = answer);
   recorder.note('routes', null, { stops, avoid: store.avoid, choices: answer.found, traffic: counted });
   return answer.found;
@@ -296,6 +297,8 @@ function drawMarkers() {
     return [m];
   }) : [];
 }
+/** How far along the work on the routes is. */
+const finding = el('progress', { value: 0, ariaLabel: 'Finding routes' });
 let choices: Choice[] = [], chosen = 0, asked = 0, working = false, locating = false;
 
 /** Changes to a trip do not add to the history. */
@@ -450,7 +453,7 @@ async function update(move = false) {
   render();
   if (working) {
     let problem = '';
-    const found = await findRoutes(stops).catch((e: Error) => { problem = e.message; return []; });
+    const found = await findRoutes(stops, (share) => { if (mine === asked) finding.value = share; }).catch((e: Error) => { problem = e.message; return []; });
     // The trip changed while this one was worked out.
     if (mine !== asked) return;
     choices = found;
@@ -474,9 +477,9 @@ function render() {
     return;
   }
   if (!trip) { showHome(); return; }
-  if (locating && ends.at(-1)) { show('Finding your location…'); return; }
+  if (locating && ends.at(-1) && ends.includes(null)) { show('Finding your location…'); return; }
   if (ends.includes(null)) { show(`Choose a ${ends[0] || locating ? 'destination' : 'start'}: search, or click the map.`); return; }
-  if (working) { show('Finding routes…'); return; }
+  if (working) { finding.value = 0; show(el('div', { className: 'finding' }, 'Finding routes…', finding)); return; }
   if (choices.length === 0) { show(`No route found between these places on the installed maps.`); return; }
   const routes = choices.map((c) => c.route);
   show(el('div', { className: 'routes' }, ...choices.map(({ route, note }, i) => {
@@ -486,9 +489,28 @@ function render() {
     b.ariaPressed = String(i === chosen);
     b.onclick = () => choose(i);
     return b;
-  })), tools(routes[chosen]), ...warnings(routes[chosen]), ...details(routes[chosen]));
+  })), hoursAtStops(routes[chosen]), tools(routes[chosen]), ...warnings(routes[chosen]), ...details(routes[chosen]));
 }
 function choose(i: number) { chosen = i; render(); }
+/** Says so if a stop is closed on arriving there, or closes soon after. It is filled in when that is known. */
+function hoursAtStops(r: Route): Node {
+  const box = el('div'), stops = ends.slice(1).filter((p) => p && !p.via) as Place[], now = Date.now();
+  let seconds = 0, k = 0;
+  for (const s of r.steps) {
+    seconds += s.seconds;
+    if (s.kind !== 'arrive') continue;
+    const p = stops[k++], at = new Date(now + seconds * 1000), line = el('p', { className: 'warning', hidden: true });
+    box.append(line);
+    // An address has no hours.
+    if (!p || p.street || p.live) continue;
+    void engine.details(p.title, p.lon, p.lat).then(async (d) => {
+      const text = d?.hours ? await closing(d.hours, p.lon, p.lat, at) : '';
+      line.hidden = !text;
+      line.textContent = `${p.title}: ${text}.`;
+    }).catch(() => {});
+  }
+  return box;
+}
 
 /** What can be done with a route. Following it only makes sense from where the device is. */
 function tools(r: Route): Node {
@@ -519,7 +541,7 @@ function goOn(from: Place, later: (Place | null)[], choice: Choice) {
   drawMarkers();
 }
 async function newWay(from: Place, later: (Place | null)[]): Promise<Choice | null> {
-  const [best] = await findRoutes([from, ...later] as Place[]);
+  const [best] = await findRoutes([from, ...later] as Place[], () => {});
   if (!best) return null;
   recorder.note('new route', { stops: [from, ...later], avoid: store.avoid, choice: best, traffic: counted });
   goOn(from, later, best);

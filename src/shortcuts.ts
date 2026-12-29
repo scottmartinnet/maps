@@ -55,7 +55,7 @@ export class Block {
 
   // Working space of a search, by way in.
   slot = -1;
-  cost!: Float64Array; prev!: Int32Array; done!: Uint8Array;
+  cost!: Float64Array; spent!: Float32Array; prev!: Int32Array; done!: Uint8Array;
 
   constructor(file: RoadFile, s: Sections, i: number) {
     const [a, b] = s.all('insStart').subarray(i, i + 2), [c, d] = s.all('outsStart').subarray(i, i + 2), first = s.all('costsStart')[i];

@@ -1,5 +1,7 @@
 import { Corners } from './corners.ts';
-import { sideOf } from './graph.ts';
+import { Effort } from './effort.ts';
+import { metersBetween, sideOf } from './graph.ts';
+import type { Rules } from './clock.ts';
 import { type Box, type Details, type Place, PlaceSearch } from './places.ts';
 import { type Avoid, EASY, NO_PREFERENCES, PREFERENCES, avoiding } from './preferences.ts';
 import type { Roads } from './roads.ts';
@@ -21,8 +23,9 @@ export class Engine {
   private readonly router: Router;
   private readonly places: PlaceSearch;
   private readonly corners: Corners;
-  constructor(roads: Roads, places: PlaceSearch) {
-    this.router = new Router(roads, NO_PREFERENCES);
+  /** Without `rules`, turns and roads that are closed at certain times count as open. */
+  constructor(roads: Roads, places: PlaceSearch, rules: Rules | null = null) {
+    this.router = new Router(roads, NO_PREFERENCES, rules);
     this.places = places;
     this.corners = new Corners(roads);
   }
@@ -58,6 +61,7 @@ export class Engine {
     const { router } = this, [a, b, c] = [stops[leg], place, stops[leg + 1]].map((p) => this.spot(p));
     if (!a || !b || !c) return null;
     router.prefer(avoiding(avoid, PREFERENCES));
+    router.startsAt = Date.now();
     const [direct, there, on] = [router.route(a, c), router.route(a, b), router.route(b, c)];
     return direct && there && on ? Math.max(0, there.seconds + on.seconds - direct.seconds) : null;
   }
@@ -77,31 +81,39 @@ export class Engine {
     return this.router.snap(at.lon, at.lat, street, heading, listed !== null);
   }
 
-  /** Routes through all the stops in order: the best, and others worth offering. The traffic given also counts for detours asked about later. */
-  routes(stops: Place[], avoid: Avoid, traffic: Traffic | null = null): Choice[] {
-    this.router.expect(traffic && new TrafficMap(traffic));
-    return this.choose(stops, avoid).map((c) => ({ ...c, route: arriving(c.route, stops) }));
+  /** Routes through all the stops in order: the best, and others worth offering. The traffic given also counts for detours asked about later. `tell` hears how much of the work is done, from 0 to 1. */
+  routes(stops: Place[], avoid: Avoid, traffic: Traffic | null = null, tell?: (share: number) => void, now = Date.now()): Choice[] {
+    const { router } = this, legs = stops.slice(1).map((p, i) => metersBetween(stops[i].lon, stops[i].lat, p.lon, p.lat)), each = legs.map((_, i) => i);
+    router.expect(traffic && new TrafficMap(traffic));
+    router.startsAt = now;
+    if (tell) router.effort = new Effort(legs, single(stops) ? [0, 0, 0] : oneAnswer(stops) ? each : [...each, ...each], tell);
+    try { return this.choose(stops, avoid).map((c) => ({ ...c, route: arriving(c.route, stops) })); } finally { router.effort = null; }
   }
   private choose(stops: Place[], avoid: Avoid): Choice[] {
     const { heading } = stops[0];
-    if (stops.length === 2 && heading === undefined) return this.between(stops[0], stops[1], avoid);
+    if (single(stops)) return this.between(stops[0], stops[1], avoid);
     const { router } = this, spots = stops.map((p) => this.spot(p));
     router.prefer(avoiding(avoid, PREFERENCES));
-    const legs: Route[] = [];
+    const legs: Route[] = [], starts: number[] = [], now = router.startsAt;
     for (let i = 1; i < stops.length; i++) {
+      starts.push(now + legs.reduce((t, l) => t + l.seconds, 0) * 1000);
+      router.startsAt = starts[i - 1];
       const from = spots[i - 1], to = spots[i];
       // Drive on through a point the route was dragged to, without turning around there.
       const leg = from && to && router.route(from, to, stops[i - 1].via ? legs.at(-1)?.edges.at(-1) : i === 1 && heading !== undefined ? router.facing(from, heading) : undefined);
       if (!leg) return [];
+      router.effort?.next();
       legs.push(leg);
     }
     const count = stops.filter((p) => !p.via).length - 1;
     const choices: Choice[] = [{ route: join(legs, stops), note: count > 1 ? `${avoid.easy ? 'Easiest' : 'Best for you'} · ${count} stops` : '' }];
     // A dragged route is the one that was asked for, and someone already driving needs one answer.
-    if (heading !== undefined || stops.some((p) => p.via)) return choices;
+    if (oneAnswer(stops)) return choices;
     // Another way for one of the legs, whichever costs the least.
     const others = legs.flatMap((leg, i) => {
+      router.startsAt = starts[i];
       const other = router.alternative(spots[i]!, spots[i + 1]!, [leg]);
+      router.effort?.next();
       return other ? [{ i, other, more: total(other) - total(leg) }] : [];
     }).sort((a, b) => a.more - b.more).slice(0, 2);
     for (const { i, other } of others) choices.push({ route: join(legs.toSpliced(i, 1, other), stops), note: `Another way to ${stops[i + 1].title}` });
@@ -110,26 +122,27 @@ export class Engine {
 
   /**
    * For someone under way: the rest of their route with the times of now, and up to two other ways to the next stop, each with the rest of the trip.
-   * `passed` is how many legs are behind.
+   * `passed` is how many legs are behind. `banned`: a turn on the way will be banned by the time they get there.
    */
-  underway(stops: Place[], route: Route, passed: number, avoid: Avoid, traffic: Traffic | null): { same: Route; others: Choice[] } {
+  underway(stops: Place[], route: Route, passed: number, avoid: Avoid, traffic: Traffic | null, now = Date.now()): { same: Route; others: Choice[]; banned: boolean } {
     const { router } = this;
     router.expect(traffic && new TrafficMap(traffic));
     router.prefer(avoiding(avoid, PREFERENCES));
+    router.startsAt = now;
     const again = route.legs.map((l) => router.describe(l.edges, l.start, l.end, 0));
     const names = [stops[0], ...Array.from({ length: passed }, () => stops[0]), ...stops.slice(1)];
     const same = arriving(join(again, names), names);
     const [from, to] = stops, a = this.spot(from), leg = route.legs[passed];
-    if (!a || !leg) return { same, others: [] };
+    if (!a || !leg) return { same, others: [], banned: false };
     const facing = from.heading === undefined ? undefined : router.facing(a, from.heading);
-    const at = leg.edges.indexOf(facing ?? a.edge), rest = at < 0 ? null : router.describe(leg.edges.slice(at), a, leg.end, 0);
+    const at = leg.edges.indexOf(facing ?? a.edge), rest = at < 0 ? null : router.describe(leg.edges.slice(at), a, leg.end, 0), banned = rest !== null && router.banned(rest.edges, a);
     const best = router.route(a, leg.end, facing);
-    if (!best || !rest) return { same, others: [] };
+    if (!best || !rest) return { same, others: [], banned };
     const others: Route[] = best.edges.join() === rest.edges.join() ? [] : [best];
     const other = router.alternative(a, leg.end, [rest, ...others], facing);
     if (other) others.push(other);
     const later = again.slice(passed + 1);
-    return { same, others: others.map((r) => ({ route: arriving(join([r, ...later], stops), stops), note: to.title })) };
+    return { same, others: others.map((r) => ({ route: arriving(join([r, ...later], stops), stops), note: to.title })), banned };
   }
 
   /** The best route first, then others worth offering. None if a place is off the map or cannot be reached. */
@@ -140,8 +153,10 @@ export class Engine {
     router.prefer(mine);
     const best = router.route(a, b);
     if (!best) return [];
+    router.effort?.next();
     router.prefer(plain);
     const quick = router.route(a, b)!;
+    router.effort?.next();
     router.prefer(mine);
     if (avoid.easy) {
       const other = router.alternative(a, b, [best]), longer = Math.round((best.seconds - quick.seconds) / 60);
@@ -149,7 +164,7 @@ export class Engine {
     }
     const same = best.edges.join() === quick.edges.join();
     const choices: Choice[] = [{ route: best, note: same ? 'Fastest, and best for you' : 'Best for you' }];
-    if (!same) choices.push({ route: { ...quick, penalties: router.price(quick.edges) }, note: 'Fastest' });
+    if (!same) choices.push({ route: { ...quick, penalties: router.price(quick.edges, a) }, note: 'Fastest' });
     const other = router.alternative(a, b, choices.map((c) => c.route));
     if (other) choices.push({ route: other, note: '' });
     return choices;
@@ -174,6 +189,10 @@ function openLefts(r: Route): string {
   return n === 0 ? 'no lefts across traffic without a light' : `${n} left${n > 1 ? 's' : ''} across traffic without a light`;
 }
 
+/** A trip that is answered with the best way, the fastest one and another. */
+const single = (stops: Place[]) => stops.length === 2 && stops[0].heading === undefined;
+/** Other ways are of no use to someone already driving, or who dragged the route to where they want it. */
+const oneAnswer = (stops: Place[]) => stops[0].heading !== undefined || stops.some((p) => p.via);
 const total = (r: Route) => r.seconds + r.penaltySeconds;
 
 /** One route out of the legs between stops. The legs themselves stay as they are. */

@@ -1,5 +1,5 @@
 /** Traffic: asks the plugin, if there is one, and routes with the answer. */
-import { engine } from './client.ts';
+import { engine, routesWatched } from './client.ts';
 import { metersBetween } from './graph.ts';
 import type { Box, Place } from './places.ts';
 import { kept } from './plugins.ts';
@@ -65,9 +65,14 @@ async function settle<T>(first: T, ask: (now: Traffic) => Promise<T>, lines: (fo
   }
   return { found, live, traffic };
 }
-/** Routes with traffic. `live` says whether the traffic was known. */
-export const routesNow = async (stops: Place[], avoid: Avoid) =>
-  settle(await engine.routes(stops, avoid, null), (now) => engine.routes(stops, avoid, now), (found) => found.map((c) => c.route.points));
+/** How much of the work is done when each round of routes is over: the one without traffic, and those with it. Few trips need the last ones. */
+const DONE = [0.4, 0.85, 0.94, 0.98, 1];
+/** Routes with traffic. `live` says whether the traffic was known. `tell` hears how much of the work is done, from 0 to 1. */
+export const routesNow = async (stops: Place[], avoid: Avoid, tell: (share: number) => void) => {
+  let round = 0;
+  const ask = (now: Traffic | null) => { const from = round > 0 ? DONE[round - 1] : 0, to = DONE[round++]; return routesWatched((s) => tell(from + (to - from) * s), stops, avoid, now); };
+  return settle(await ask(null), ask, (found) => found.map((c) => c.route.points));
+};
 /** The rest of a route being driven, and other ways to go, with traffic. */
 export const underwayNow = async (stops: Place[], route: Route, passed: number, avoid: Avoid) =>
   settle(await engine.underway(stops, route, passed, avoid, null), (now) => engine.underway(stops, route, passed, avoid, now), (found) => [found.same, ...found.others.map((c) => c.route)].map((r) => r.points));

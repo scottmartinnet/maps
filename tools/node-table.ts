@@ -46,7 +46,7 @@ export class NodeTable {
     return i;
   }
   set(id: number, node: OsmNode) {
-    if (this.place(id, Math.round(node.lon * 1e7), Math.round(node.lat * 1e7)) && node.tags?.highway) this.tag(id, node.tags);
+    if (this.place(id, Math.round(node.lon * 1e7), Math.round(node.lat * 1e7)) && node.tags) this.tag(id, node.tags);
   }
   /** Sets a position, in 1/1e7 degrees. False if the node was not noted. */
   place(id: number, lon: number, lat: number): boolean {
@@ -58,6 +58,7 @@ export class NodeTable {
   }
   /** Lets go of the memory. */
   clear() { this.use({ slots: new SharedArrayBuffer(8), lon: new SharedArrayBuffer(4), lat: new SharedArrayBuffer(4) }); this.tags.clear(); }
+  tagsOf(id: number): Tags | undefined { return this.tags.get(id); }
   tag(id: number, tags: Tags) { this.tags.set(id, tags); }
   has(id: number): boolean {
     const i = this.find(id);

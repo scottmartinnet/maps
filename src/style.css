@@ -211,6 +211,9 @@ body.guiding .me i::after { content: ''; position: absolute; inset: 7px 9px 9px;
 #ahead { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 4px 18px; }
 #ahead svg { width: 20px; height: 20px; }
 #ahead [aria-current] { background: var(--tint); box-shadow: 0 0 0 6px var(--tint); }
+/* Only when it takes a moment, so that a short trip does not flash it. */
+.finding progress { display: block; width: 100%; margin-top: 10px; accent-color: var(--fill); animation: appear 0.2s 0.4s backwards; }
+@keyframes appear { from { opacity: 0; } }
 #progress { border-top: 1px solid var(--line) !important; display: flex; align-items: center; gap: 8px; padding: 10px 14px 10px 18px; }
 #progress > div { flex: 1; min-width: 0; }
 .summary { flex: 1; min-width: 0; }

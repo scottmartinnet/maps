@@ -26,6 +26,10 @@ interface Arrays {
   notedEdge: Uint32Array; noteOf: Uint32Array;
   /** Banned moves: from edge banA[i] directly to edge banB[i]. */
   banA: Uint32Array; banB: Uint32Array;
+  /** The same at certain times only: from, to, and which of `info.rules` says when. */
+  timedBans: [a: number, b: number, rule: number][];
+  /** Edges that are closed at certain times. */
+  shut: [edge: number, rule: number][];
   /** Banned sequences of three or more edges, packed as count, edge, edge, ... */
   banChains: Uint32Array;
 }

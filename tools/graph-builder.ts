@@ -1,4 +1,5 @@
 import { BEARING, E7, Flag, RoadClass, bearing, metersBetween } from '../src/graph.ts';
+import { closures, directions, timedBan } from './conditions.ts';
 import { type Graph, derive } from './network.ts';
 import { Growing, type NodeTable } from './node-table.ts';
 
@@ -23,7 +24,7 @@ const NO_THROUGH = new Set(['private', 'residents', 'delivery', 'military', 'cus
 const LOTS = new Set(['parking_aisle', 'driveway', 'drive-through']);
 const UNPAVED = new Set(['unpaved', 'gravel', 'fine_gravel', 'dirt', 'ground', 'grass', 'sand', 'earth', 'compacted', 'pebblestone', 'mud']);
 
-interface Road { roadClass: number; flags: number; forward: boolean; backward: boolean; mph: [number, number]; /** Whether a limit is posted, by direction. */ posted: [boolean, boolean] }
+interface Road { roadClass: number; flags: number; forward: boolean; backward: boolean; mph: [number, number]; /** Whether a limit is posted, by direction. */ posted: [boolean, boolean]; /** When it is closed, by direction (see conditions.ts). */ shut: [string[], string[]] }
 
 export function parseMph(v: string | undefined): number | null {
   const m = v?.match(/^(\d+(?:\.\d+)?)\s*(mph)?/);
@@ -39,7 +40,9 @@ export function classify(t: Tags): Road | null {
   if (roadClass === undefined || t.area === 'yes') return null;
   const access = t.motorcar ?? t.motor_vehicle ?? t.vehicle ?? t.access;
   // A permit is for staff, such as on the Capitol grounds. Private roads stay, because people live on them.
-  if (access === 'no' || access === 'permit' || t.hov === 'designated' || t.service === 'emergency_access') return null;
+  const barred = access === 'no' || access === 'permit', shut = closures(t, barred), hours = directions(t);
+  // One that is open at certain times can stay.
+  if ((barred && !(shut[0].length && shut[1].length)) || t.hov === 'designated' || t.service === 'emergency_access') return null;
 
   let flags = 0;
   if (link) flags |= Flag.link;
@@ -55,17 +58,47 @@ export function classify(t: Tags): Road | null {
   let forward = true, backward = true;
   if (t.oneway === '-1') forward = false;
   else if (['yes', 'true', '1'].includes(t.oneway) || (t.oneway !== 'no' && (roadClass === RoadClass.motorway || flags & Flag.roundabout))) backward = false;
-  else if (t.oneway === 'reversible') return null;
+  else if (t.oneway === 'reversible' && !hours?.reversible) return null;
 
   const known = parseMph(t.maxspeed);
   const fallback = (link && DEFAULT_LINK_MPH[roadClass]) || DEFAULT_MPH[roadClass];
   const limits = [parseMph(t['maxspeed:forward']) ?? known, parseMph(t['maxspeed:backward']) ?? known];
   return {
     roadClass, flags, forward, backward, mph: [limits[0] ?? fallback, limits[1] ?? fallback], posted: [limits[0] !== null, limits[1] !== null],
+    shut: [[...shut[0], ...(hours?.closed[0] ?? [])], [...shut[1], ...(hours?.closed[1] ?? [])]],
   };
 }
 
-export interface BuildReport { nodes: number; edges: number; bans: number; chains: number; skippedRestrictions: number; isolated: number; lights: number }
+/** What else is kept about a road. Things nearly all roads have in common are left out. */
+const FACTS = ['lanes', 'change:lanes', 'hov', 'hov:lanes', 'hov:minimum', 'hov:conditional', 'hov:lanes:conditional', 'lanes:conditional',
+  'maxheight', 'maxweight', 'maxweight:conditional', 'maxwidth', 'maxlength', 'maxspeed:advisory', 'maxspeed:variable', 'maxspeed:conditional',
+  'surface', 'smoothness', 'lit', 'bridge', 'tunnel', 'covered', 'ford', 'toll:hov', 'toll:conditional', 'charge', 'seasonal', 'winter_service',
+  'hazard', 'traffic_calming', 'motorroad', 'expressway', 'shoulder', 'access:conditional', 'motor_vehicle:conditional'];
+const PLAIN = new Set(['no', 'none', 'default', 'below_default', 'asphalt', 'paved']);
+/** By the beginning of a tag, which of those it may be about, to pass over the many tags that are not. */
+const FACT_WORDS = new Set(FACTS.map((k) => k.split(':')[0])), FACT_PARTS = FACTS.map((k) => { const [base, when] = k.split(':conditional'); return { k, base, end: when === undefined ? '' : ':conditional' }; });
+function factsOf(t: Tags, back: boolean, oneWay: boolean): Record<string, string> | undefined {
+  const facts: Record<string, string> = {};
+  let some = false;
+  for (const k in t) if (FACT_WORDS.has(k.split(':', 1)[0])) { some = true; break; }
+  if (!some) return undefined;
+  for (const { k, base, end } of FACT_PARTS) {
+    // Lists of lanes without a direction are only clear when there is one.
+    const v = t[`${base}:${back ? 'backward' : 'forward'}${end}`] ?? (base.endsWith(':lanes') && !oneWay ? undefined : t[k]);
+    if (v && v.length < 200 && (k === 'lit' || !PLAIN.has(v))) facts[k] = v;
+  }
+  return Object.keys(facts).length > 0 ? facts : undefined;
+}
+/** What a node on a road says there is, other than the signs that have their own place in the graph. */
+export function thingAt(t: Tags): string | null {
+  if (/level_crossing$/.test(t.railway ?? '')) return t.railway;
+  if (t.highway === 'speed_camera' || t.highway === 'mini_roundabout') return t.highway;
+  if (t.traffic_calming && t.traffic_calming !== 'no') return t.traffic_calming;
+  if (['toll_booth', 'gate', 'lift_gate', 'swing_gate', 'height_restrictor', 'border_control', 'cattle_grid'].includes(t.barrier)) return t.barrier;
+  return t.ford && t.ford !== 'no' ? 'ford' : t.hazard ? `hazard:${t.hazard}` : null;
+}
+
+export interface BuildReport { timedBans: number; shut: number; nodes: number; edges: number; bans: number; chains: number; skippedRestrictions: number; isolated: number; lights: number }
 
 export function buildGraph(
   ways: OsmWay[], osmNodes: NodeTable, relations: OsmRelation[], info: Graph['info'],
@@ -105,7 +138,7 @@ export function buildGraph(
     refs: number[]; first: number; back: boolean; roadClass: number; flags: number; mph: number; meters: number;
     label: number; tags: Tags; geom: number; steps: number; count: number; twin: Edge | null; id: number; mid: number;
   }
-  const edges: Edge[] = [];
+  const edges: Edge[] = [], shutOf = new Map(roads.filter((w) => w.road.shut.flat().length > 0).map((w) => [w.id, w.road.shut]));
   const geomLon = new Growing(Int16Array), geomLat = new Growing(Int16Array);
   /** Adds a road's shape: whole steps from each point to the next, none longer than fits. */
   const addShape = (refs: number[]) => {
@@ -224,10 +257,11 @@ export function buildGraph(
   const cutOff = edges.filter((e) => !main(e.from) || !main(e.to));
   if (cutOff.length < edges.length / 2) for (const e of cutOff) e.flags |= Flag.isolated;
 
-  const bans = new Set<string>(), chains: number[][] = [];
+  const bans = new Set<string>(), chains: number[][] = [], timed = new Map<string, [number, number, number]>(), rules: string[] = [], ruleIndex = new Map<string, number>();
+  const ruleOf = (times: string) => { let i = ruleIndex.get(times); if (i === undefined) ruleIndex.set(times, i = rules.push(times) - 1); return i; };
   let skipped = 0;
   for (const r of relations) {
-    const rule = r.tags['restriction:motorcar'] ?? r.tags.restriction;
+    const sometimes = timedBan(r.tags), rule = sometimes?.rule ?? r.tags['restriction:motorcar'] ?? r.tags.restriction;
     if (!rule) { skipped++; continue; }
     if (/motorcar|motor_vehicle/.test(r.tags.except ?? '')) continue;
     const role = (name: string) => r.members.filter((m) => m.role === name);
@@ -239,9 +273,11 @@ export function buildGraph(
       const b = new Set(tos.flatMap((m) => (byWay.get(m.ref) ?? []).filter((e) => e.from === node)));
       if (b.size === 0) continue;
       for (const x of a) for (const y of out(node)) {
-        if (rule.startsWith('only_') ? !b.has(y) && y !== x.twin : b.has(y)) bans.add(`${x.id},${y.id}`);
+        if (rule.startsWith('only_') ? !b.has(y) && y !== x.twin : b.has(y)) {
+          if (sometimes) timed.set(`${x.id},${y.id},${sometimes.times}`, [x.id, y.id, ruleOf(sometimes.times)]); else bans.add(`${x.id},${y.id}`);
+        }
       }
-    } else if (via.length > 0 && via.every((m) => m.type === 'way') && rule.startsWith('no_')) {
+    } else if (!sometimes && via.length > 0 && via.every((m) => m.type === 'way') && rule.startsWith('no_')) {
       const order = [...via.map((m) => m.ref)], target = tos[0]?.ref;
       const walk = (path: Edge[], used: number) => {
         if (path.length > 12) return;
@@ -255,7 +291,22 @@ export function buildGraph(
     } else skipped++;
   }
 
-  // 4. Signs.
+  const shut = edges.flatMap((e): Graph['shut'] => shutOf.get(e.way)?.[e.back ? 1 : 0].map((times) => [e.id, ruleOf(times)]) ?? []);
+
+  // 4. Signs, and other things worth knowing.
+  const factsBy = new Map<Tags, (Record<string, string> | undefined)[]>();
+  const thingsOn = (e: Edge): Record<string, number[]> | null => {
+    let found: Record<string, number[]> | null = null;
+    // A thing at a junction is noted once, by the roads that lead to it.
+    for (let k = 1; k < e.count; k++) {
+      const tags = osmNodes.tagsOf(refAt(e, k)), thing = tags && thingAt(tags);
+      if (!thing) continue;
+      let walked = 0;
+      for (let i = 1; i <= k; i++) { const p = pos(refAt(e, i)), q = pos(refAt(e, i - 1)); walked += metersBetween(q.lon, q.lat, p.lon, p.lat); }
+      ((found ??= {})[thing] ??= []).push(Math.round(walked));
+    }
+    return found;
+  };
   const noteIndex = new Map<string, number>(), notes: Graph['notes'] = [], notedEdge: number[] = [], noteIds: number[] = [];
   const signs = (text?: string) => text?.split(';').map((x) => x.trim()).filter(Boolean).slice(0, 2) ?? [];
   for (const e of edges) {
@@ -269,6 +320,14 @@ export function buildGraph(
     }
     const lanes = t[e.back ? 'turn:lanes:backward' : 'turn:lanes:forward'] ?? (e.twin ? undefined : t['turn:lanes']);
     if (lanes && /[a-z]/.test(lanes.replaceAll('none', ''))) note.lanes = lanes.split('|');
+    // The pieces of a road have the same tags.
+    let known = factsBy.get(t);
+    if (!known) factsBy.set(t, known = []);
+    const which = (e.back ? 1 : 0) + (e.twin ? 2 : 0);
+    if (!(which in known)) known[which] = factsOf(t, e.back, !e.twin);
+    const facts = known[which], things = thingsOn(e);
+    if (facts) note.facts = facts;
+    if (things) note.things = things;
     const key = JSON.stringify(note);
     if (key === '{}') continue;
     let i = noteIndex.get(key);
@@ -302,7 +361,7 @@ export function buildGraph(
   };
   const pairs = [...bans].map((k) => k.split(',').map(Number));
   const graph: Graph = {
-    labels, notes, notedEdge: Uint32Array.from(notedEdge), noteOf: Uint32Array.from(noteIds), info, border: edgeNodes, nodeSignal, firstOut, to, ...derived,
+    labels, notes, notedEdge: Uint32Array.from(notedEdge), noteOf: Uint32Array.from(noteIds), info: { ...info, rules }, timedBans: [...timed.values()], shut, border: edgeNodes, nodeSignal, firstOut, to, ...derived,
     nodeLon: Int32Array.from(nodeIds, (id) => Math.round(pos(id).lon * E7)), nodeLat: Int32Array.from(nodeIds, (id) => Math.round(pos(id).lat * E7)),
     reverse: Int32Array.from(edges, (e) => e.twin?.id ?? -1),
     meters: Float32Array.from(edges, (e) => e.meters), mph: Uint8Array.from(edges, (e) => e.mph),
@@ -318,7 +377,7 @@ export function buildGraph(
   };
   return {
     graph,
-    report: { nodes: nodeCount, edges: n, bans: pairs.length, chains: chains.length, skippedRestrictions: skipped, isolated: cutOff.length, lights: new Set(lit.map((x) => nodeSignal[x])).size },
+    report: { nodes: nodeCount, edges: n, bans: pairs.length, timedBans: timed.size, shut: shut.length, chains: chains.length, skippedRestrictions: skipped, isolated: cutOff.length, lights: new Set(lit.map((x) => nodeSignal[x])).size },
   };
 }
 

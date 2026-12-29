@@ -25,7 +25,7 @@ export function file(streets: Streets, signs: Record<string, Tags> = {}, rules: 
   const ways: OsmWay[] = streets.map(([name, pts, tags], i) => ({ id: i + 1, refs: pts.map(id), tags: { highway: 'residential', name, ...tags } }));
   const wayId = (name: string) => ways.find((w) => w.tags.name === name)!.id;
   const relations: OsmRelation[] = rules.map(([restriction, from, via, to], i) => ({
-    id: i + 1, tags: { type: 'restriction', restriction },
+    id: i + 1, tags: { type: 'restriction', [restriction.includes('@') ? 'restriction:conditional' : 'restriction']: restriction },
     members: [
       { type: 'way', ref: wayId(from), role: 'from' },
       ...(via.includes(',') ? [{ type: 'node', ref: id(via), role: 'via' }] : [{ type: 'way', ref: wayId(via), role: 'via' }]),

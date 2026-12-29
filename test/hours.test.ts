@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readHours } from '../src/hours.ts';
+import { closing, readHours } from '../src/hours.ts';
 
-const at = (text: string, when: string) => readHours(text, -97.7, 30.3, new Date(when)).then((h) => h && { ...h, line: h.line.replace(/\u202f/g, ' '), week: h.week.map((d) => d.join(': ').replace(/\u202f/g, ' ')) });
+const at = (text: string, when: string) => readHours(text, -97.7, 30.3, new Date(`${when}:00-06:00`)).then((h) => h && { ...h, line: h.line.replace(/\u202f/g, ' '), week: h.week.map((d) => d.join(': ').replace(/\u202f/g, ' ')) });
 
 test('puts opening hours into words', async () => {
   // A Monday.
@@ -17,4 +17,16 @@ test('handles late nights, round the clock and nonsense', async () => {
   const always = (await at('24/7', '2027-01-11T23:00'))!;
   assert.deepEqual([always.open, always.line, always.week[3]], [true, '', 'Thursday: Open 24 hours']);
   assert.equal(await at('ask inside!!', '2027-01-11T23:00'), null);
+});
+test('tells who arrives too late, by the clock at the place', async () => {
+  const say = async (text: string, when: string, lon = -97.7, lat = 30.3) => (await closing(text, lon, lat, new Date(`${when}:00-06:00`))).replaceAll('\u202f', ' ');
+  const shop = 'Mo-Fr 08:00-18:00';
+  assert.equal(await say(shop, '2027-01-11T18:10'), 'Closes 6 PM, 10 min before you arrive');
+  assert.equal(await say(shop, '2027-01-11T17:45'), 'Closes 6 PM, 15 min after you arrive');
+  assert.equal(await say(shop, '2027-01-11T12:00'), '');
+  assert.equal(await say(shop, '2027-01-15T22:00'), 'Closed when you arrive. Opens 8 AM Mon');
+  assert.equal(await say(shop, '2027-01-11T06:00'), 'Closed when you arrive. Opens 8 AM');
+  // An hour behind, in El Paso.
+  assert.equal(await say(shop, '2027-01-11T18:10', -106.49, 31.76), '');
+  assert.equal(await say('ask inside!!', '2027-01-11T18:10'), '');
 });

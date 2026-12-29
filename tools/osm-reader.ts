@@ -7,7 +7,7 @@ import { inflateSync } from 'node:zlib';
 import { parse } from 'osm-pbf-parser-node';
 import { Blob, BlobHeader } from 'osm-pbf-parser-node/proto/fileformat.js';
 import { PrimitiveBlock } from 'osm-pbf-parser-node/proto/osmformat.js';
-import { type OsmNode, type OsmRelation, type OsmWay, type Tags, classify } from './graph-builder.ts';
+import { type OsmNode, type OsmRelation, type OsmWay, type Tags, classify, thingAt } from './graph-builder.ts';
 import { NodeTable, type SharedNodes } from './node-table.ts';
 import { isAddress, isDoor, isNamed } from './osm-select.ts';
 
@@ -75,7 +75,7 @@ function placeNodes(block: Buffer, table: NodeTable): TaggedNode[] {
       if (tags[k] !== 0) {
         const t: Tags = {};
         for (; tags[k] !== 0; k += 2) t[text(tags[k])] = text(tags[k + 1]);
-        if ((noted && (t.highway || isDoor(t))) || isAddress(t) || isNamed(t)) found.push({ id, lon: x / 1e7, lat: y / 1e7, tags: t });
+        if ((noted && (t.highway || thingAt(t) || isDoor(t))) || isAddress(t) || isNamed(t)) found.push({ id, lon: x / 1e7, lat: y / 1e7, tags: t });
       }
       k++;
     }

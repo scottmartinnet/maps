@@ -73,6 +73,9 @@ export function encodeRoads(g: Graph, connecting: Set<number> = new Set()): Uint
     const chain = Array.from(g.banChains.subarray(i + 1, i + 1 + g.banChains[i])), last = chain[chain.length - 1], list = chains.get(last);
     if (list) list.push(chain); else chains.set(last, [chain]);
   }
+  const timedBans = new Map<number, [number, number][]>(), shut = new Map<number, number[]>();
+  for (const [a, b, rule] of g.timedBans) { const list = timedBans.get(a); if (list) list.push([b, rule]); else timedBans.set(a, [[b, rule]]); }
+  for (const [e, rule] of g.shut) { const list = shut.get(e); if (list) list.push(rule); else shut.set(e, [rule]); }
   g.notedEdge.forEach((e, i) => noteOn.set(e, g.noteOf[i]));
 
   const leaving = (e: number) => g.bearingStart[e] * BEARING, arriving = (e: number) => g.bearingEnd[e] * BEARING;
@@ -121,9 +124,11 @@ export function encodeRoads(g: Graph, connecting: Set<number> = new Set()): Uint
         }
         arrivalStart[i + 1] = arrivalBearing.length;
       });
-      const banFrom: number[] = [], banTo: number[] = [], ends: number[] = [];
+      const banFrom: number[] = [], banTo: number[] = [], ends: number[] = [], timed: [number, number, number][] = [], closed: [number, number][] = [];
       mine.forEach((e, i) => {
         for (const to of bans.get(e) ?? []) { banFrom.push(i); banTo.push(road(to)); }
+        for (const [to, rule] of timedBans.get(e) ?? []) timed.push([i, road(to), rule]);
+        for (const rule of shut.get(e) ?? []) closed.push([i, rule]);
         for (const chain of chains.get(e) ?? []) ends.push(chain.length, ...chain.map(road));
       });
       const to = Uint32Array.from(mine, (e) => junction(g.to[e]));
@@ -140,7 +145,7 @@ export function encodeRoads(g: Graph, connecting: Set<number> = new Set()): Uint
       listed.forEach((list, c) => { cellStart[c + 1] = cellStart[c] + list.length; });
       const counts = {
         junctions: own.length, above, main: layer === 0 ? 0 : t.nodes[0].length, roads: mine.length, arrivals: arrivalBearing.length,
-        strays: stray.length, bans: banFrom.length, chains: ends.length, near: 0,
+        strays: stray.length, bans: banFrom.length, chains: ends.length, near: 0, timed: timed.length, shut: closed.length,
       };
       const flags = Uint16Array.from(mine, (e) => {
         const light = g.nodeSignal[g.to[e]];
@@ -152,6 +157,8 @@ export function encodeRoads(g: Graph, connecting: Set<number> = new Set()): Uint
         near: Int32Array.from(near), nodeLon: Int32Array.from(own, (n) => g.nodeLon[n]), nodeLat: Int32Array.from(own, (n) => g.nodeLat[n]),
         arrivalStart, firstOut, to, meters: Float32Array.from(mine, (e) => g.meters[e]), strayAt, stray,
         banFrom: Uint32Array.from(banFrom), banTo: Uint32Array.from(banTo), chains: Uint32Array.from(ends),
+        timedFrom: Uint32Array.from(timed, (t) => t[0]), timedTo: Uint32Array.from(timed, (t) => t[1]), timedRule: Uint32Array.from(timed, (t) => t[2]),
+        shutRoad: Uint32Array.from(closed, (c) => c[0]), shutRule: Uint32Array.from(closed, (c) => c[1]),
         flags, mph: Uint8Array.from(mine, (e) => g.mph[e]), roadClass: Uint8Array.from(mine, (e) => g.roadClass[e]),
         midSignals: Uint8Array.from(mine, (e) => g.midSignals[e]),
         bearingStart: Uint8Array.from(mine, (e) => g.bearingStart[e]), bearingEnd: Uint8Array.from(mine, (e) => g.bearingEnd[e]),

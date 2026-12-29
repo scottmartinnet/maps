@@ -7,7 +7,7 @@ import { createOSMStream } from 'osm-pbf-parser-node';
 import { metersBetween } from '../src/graph.ts';
 import { type NamedPlace, type Street, encodePlaces } from '../src/places-file.ts';
 import { buildShortcuts, connectingRoads } from './build-shortcuts.ts';
-import { buildGraph, classify, type OsmRelation, type OsmWay, type Tags } from './graph-builder.ts';
+import { buildGraph, classify, thingAt, type OsmRelation, type OsmWay, type Tags } from './graph-builder.ts';
 import { type OverturePlace, cityName, kindWords, mergeOverture, phoneNumber, readable, webAddress } from './merge-places.ts';
 import { Fame, factsAbout, fetchFame, isAbout, otherNames, townFame } from './fame.ts';
 import { type Ring, contains, joinRings, simplify } from './outlines.ts';
@@ -101,7 +101,7 @@ nodes.seal();
 const doors = new Map<number, { main: boolean; lon: number; lat: number }>();
 progress(`${ways.length} roads, ${named.length} named outlines`);
 for await (const list of osm.nodes(nodes)) for (const { id, lon, lat, tags } of list) {
-  if (tags.highway) nodes.tag(id, tags);
+  if (tags.highway || thingAt(tags)) nodes.tag(id, tags);
   if (isDoor(tags)) doors.set(id, { main: tags.entrance === 'main', lon, lat });
   if (isAddress(tags)) addresses.push({ tags: addressTags(tags), lon, lat });
   if (isNamed(tags)) named.push({ tags, lon, lat });
