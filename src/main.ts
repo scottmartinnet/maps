@@ -944,3 +944,4 @@ prepareUsage(store, () => ({ app: __BUILD__, maps: store.map, device: navigator.
 void prepareLocation((e) => show(e.message));
 apply(view, !last || view.at === 'trip');
 ends.forEach((p, i) => { if (p?.live) void useLocation(i); });
+if (pack) void store.renew((p) => engine.namedAt(p.title, p.lon, p.lat)).then(() => { if (view.at === 'start') render(); }).catch((e) => console.warn(e));

@@ -1,6 +1,7 @@
 /** The card of one place: what is known about it, and what can be done with it. */
 import { engine } from './client.ts';
-import { el, icon, type IconName } from './dom.ts';
+import { copier, el, icon, type IconName } from './dom.ts';
+import { addressOf } from './format.ts';
 import { readHours } from './hours.ts';
 import { drawOutline, fit } from './map.ts';
 import type { Details, Place } from './places.ts';
@@ -14,6 +15,8 @@ export interface CardActions {
   back?: () => void;
 }
 
+/** Coordinates, which a spot without an address has instead. */
+const POINT = /^-?\d+\.\d+, -?\d+\.\d+$/;
 /** `fits` moves the map to show the whole outline, if there is one. */
 export function placeCard(p: Place, store: Store, on: CardActions, fits: boolean): Node[] {
   const facts = el('div', { className: 'facts' }), head = el('div'), actions = el('div', { className: 'actions' }), notes = el('div');
@@ -27,7 +30,10 @@ export function placeCard(p: Place, store: Store, on: CardActions, fits: boolean
     const toggle = (kind: SavedAs) => () => { store.toggle(p, kind); on.saved(); draw(); };
     const go = action('directions', 'Directions', false, () => on.directions(p));
     go.className = 'main';
-    head.replaceChildren(el('h1', { textContent: star?.name || p.title }), ...[star?.name ? p.title : '', p.kind, p.detail].filter(Boolean).map((t) => el('p', { textContent: t! })));
+    head.replaceChildren(el('h1', { textContent: star?.name || p.title }), ...[star?.name ? p.title : '', p.kind].filter(Boolean).map((t) => el('p', { textContent: t! })),
+      ...(p.detail ? [copier(addressOf(p), POINT.test(p.detail) ? 'coordinates' : 'address', p.detail)] : []),
+      // An address is a spot too. A larger place has no single one.
+      ...(p.street ? [p].map(({ lon, lat }) => { const at = `${lat.toFixed(6)}, ${lon.toFixed(6)}`; return copier(at, 'coordinates', at); }) : []));
     actions.replaceChildren(go,
       action('star', star ? 'Saved' : 'Save', !!star, toggle('star')),
       action('search', 'Nearby', false, () => on.nearby(p)),
@@ -64,10 +70,11 @@ export function placeCard(p: Place, store: Store, on: CardActions, fits: boolean
     return el('div', { className: 'notes' }, name, note, chips);
   }
   async function drawFacts(d: Details) {
-    const link = (name: IconName, href: string, text: string) => el('a', { href, target: name === 'web' ? '_blank' : '', rel: 'noopener noreferrer' }, icon(name), text);
+    const link = (name: IconName, href: string, text: string, what: string, copied = text) =>
+      el('div', {}, el('a', { href, target: name === 'web' ? '_blank' : '', rel: 'noopener noreferrer' }, icon(name), text), copier(copied, what));
     facts.replaceChildren(
-      ...(d.phone ? [link('phone', `tel:+1${d.phone.replace(/\D/g, '')}`, d.phone)] : []),
-      ...(d.website ? [link('web', d.website, new URL(d.website).hostname.replace(/^www\./, ''))] : []));
+      ...(d.phone ? [link('phone', `tel:+1${d.phone.replace(/\D/g, '')}`, d.phone, 'phone number')] : []),
+      ...(d.website ? [link('web', d.website, new URL(d.website).hostname.replace(/^www\./, ''), 'web address', d.website)] : []));
     const h = d.hours ? await readHours(d.hours, p.lon, p.lat) : null;
     if (!h) { if (d.hours) facts.prepend(el('p', {}, icon('clock'), d.hours)); return; }
     facts.prepend(el('details', {}, el('summary', {}, icon('clock'), el('span', {}, el('span', { className: h.open ? 'open' : 'closed', textContent: h.open ? 'Open' : 'Closed' }), h.line && ` · ${h.line}`)),

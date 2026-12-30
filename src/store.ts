@@ -74,6 +74,18 @@ export class Store {
   addRecent(p: Place) {
     if (!p.live) this.write('recents', [p, ...this.recents.filter((r) => !same(r, p))].slice(0, 20));
   }
+  /** Brings what is told about the recent and saved places up to date with the maps. `find` gives the place as it is now, if it is still listed. */
+  async renew(find: (p: Place) => Promise<Place | null>) {
+    const now = new Map<string, Place>(), key = (p: Place) => `${p.title} ${p.lon} ${p.lat}`;
+    for (const p of [...this.recents, ...this.saved.map((s) => s.place)]) {
+      // Addresses and points are not listed.
+      const listed = p.street || !p.kind || now.has(key(p)) ? null : await find(p);
+      if (listed) now.set(key(p), listed);
+    }
+    const fresh = (p: Place): Place => { const n = now.get(key(p)); return n ? { ...p, detail: n.detail, kind: n.kind } : p; };
+    this.write('recents', this.recents.map(fresh));
+    this.write('saved', this.saved.map((s) => ({ ...s, place: fresh(s.place) })));
+  }
   clearRecents() { this.write('recents', []); }
 
   /** Home and work always come first, then the others, the one driven to last before the rest. */

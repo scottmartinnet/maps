@@ -18,6 +18,8 @@ export function arrival(seconds: number, now = new Date()): string {
   const end = new Date(now.getTime() + seconds * 1000), today = end.toDateString() === now.toDateString();
   return end.toLocaleTimeString([], { weekday: today ? undefined : 'short', hour: 'numeric', minute: '2-digit' });
 }
+/** A place's address as someone would write it down. Without a number in front, the title belongs to it. */
+export const addressOf = ({ title, detail }: { title: string; detail: string }) => (/^-?\d/.test(detail) ? detail : [title, detail].filter(Boolean).join(', '));
 let metric = false;
 /** A speed, given in miles per hour. */
 export const speed = (mph: number): number => Math.round(metric ? mph * 1.609344 : mph);

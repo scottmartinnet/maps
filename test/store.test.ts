@@ -77,3 +77,14 @@ test('keeps my own names, notes and lists with a saved place', () => {
   s.toggle(place('A'), 'star');
   assert.deepEqual(s.lists, ['Food']);
 });
+test('brings listed places up to date, and leaves the rest and all that was noted alone', async () => {
+  const s = store(), listed = { ...place('Shop'), kind: 'Shop', detail: '1 Main Street, Old Town, Austin, TX' }, gone = { ...place('Gone'), kind: 'Bar', detail: 'Austin, TX' };
+  for (const p of [{ ...place('1 Main Street'), street: 'Main Street' }, gone, listed]) s.addRecent(p);
+  s.toggle(listed, 'star');
+  s.describe(listed, { name: 'Mine', note: 'Closed on Mondays' });
+  const asked: string[] = [];
+  await s.renew(async (p) => { asked.push(p.title); return p.title === 'Shop' ? { ...listed, detail: '1 Main Street, Austin, TX' } : null; });
+  assert.deepEqual(asked, ['Shop', 'Gone']);
+  assert.deepEqual(s.recents.map((p) => p.detail), ['1 Main Street, Austin, TX', 'Austin, TX', '']);
+  assert.deepEqual([s.saved[0].place.detail, s.saved[0].name, s.saved[0].note], ['1 Main Street, Austin, TX', 'Mine', 'Closed on Mondays']);
+});

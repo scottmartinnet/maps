@@ -84,10 +84,11 @@ class StatePlaces {
   }
   private lon(i: number): number { return this.f.s.get('placeLon', i) / E7; }
   private lat(i: number): number { return this.f.s.get('placeLat', i) / E7; }
+  /** The neighborhood is only told where there is no city. It can be searched for all the same. */
   private named(i: number): Place {
     const t = this.f.texts(i);
     return {
-      title: t.name, detail: [t.address, t.area, t.city, this.code].filter((x, k, all) => x && all.indexOf(x) === k).join(', '),
+      title: t.name, detail: [t.address, t.city || t.area, this.code].filter((x, k, all) => x && all.indexOf(x) === k).join(', '),
       lon: this.lon(i), lat: this.lat(i), kind: t.kind,
     };
   }

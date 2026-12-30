@@ -19,6 +19,8 @@ export function onPointing(e: HTMLElement, act: (on: boolean) => void) {
 /** Line drawings on a 24 by 24 grid. */
 const ICONS = {
   close: 'M6 6l12 12M18 6L6 18',
+  copy: 'M9 9h11v11H9zM15 9V4H4v11h5',
+  done: 'M5 12.5l5 5L19.5 7',
   back: 'M20 12H5M11 6l-6 6 6 6',
   add: 'M12 5v14M5 12h14',
   grip: 'M5 9h14M5 15h14',
@@ -72,4 +74,18 @@ export function icon(name: IconName): SVGSVGElement {
   path.setAttribute('d', ICONS[name]);
   svg.append(path);
   return svg;
+}
+
+/** A button that copies a text. `shown` is what it reads, or nothing for only the sign. */
+export function copier(text: string, what: string, shown = ''): HTMLButtonElement {
+  const label = `Copy the ${what}`, words = el('span', { textContent: shown }), sign = el('i', {}, icon('copy'));
+  const b = el('button', { type: 'button', className: 'copy', title: label, ariaLabel: shown ? `${shown}. ${label}` : label }, ...(shown ? [words] : []), sign);
+  let timer = 0;
+  b.onclick = async () => {
+    const ok = await navigator.clipboard.writeText(text).then(() => true, () => false);
+    sign.replaceChildren(icon(ok ? 'done' : 'close'), ok ? 'Copied' : 'Not allowed by the browser');
+    clearTimeout(timer);
+    timer = window.setTimeout(() => sign.replaceChildren(icon('copy')), 1200);
+  };
+  return b;
 }
