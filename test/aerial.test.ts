@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { type Matrix, cityOf, countryOf } from '../src/aerial-tile.ts';
+import { type Matrix, aboutPicture, cityOf, countryOf } from '../src/aerial-tile.ts';
 import type { TileId } from '../src/traffic-tile.ts';
 
 const over = (lon: number, lat: number, z: number): TileId => {
@@ -47,9 +47,19 @@ test('elsewhere, one picture of the survey close up, over a larger one', () => {
   const tile = over(-95.37, 29.76, 18), [base, fine] = countryOf(tile, 1024);
   assert.equal(base.pictures.length, 1);
   assert.match(base.pictures[0].url, /\/16\//);
-  assert.ok(fine.size < 1024 && fine.size > 200);
+  assert.ok(fine.size < 1024 && fine.size > 400);
   const [left, top] = place(base.matrix, 0, 0), [right, bottom] = place(base.matrix, 256, 256);
   assert.ok(left <= 0 && top <= 0 && right >= 1024 && bottom >= 1024);
   assert.equal(countryOf(over(-95.37, 29.76, 12), 1024).length, 1);
   assert.equal(countryOf(over(-95.37, 29.76, 12), 1024)[0].pictures.length, 16);
+});
+test('what is told about a picture is where it is from, when it was taken and its best detail', async () => {
+  const never = () => { throw new Error('asked'); }, survey = (Name: string, QQDATE: number) => async () => ({ features: [{ attributes: { Name, QQDATE } }] });
+  assert.deepEqual(await aboutPicture(-97.7431, 30.2672, never), { from: 'City of Austin', taken: 'January 2025', pixel: 0.1524 });
+  assert.deepEqual(await aboutPicture(-95.3677, 29.7604, survey('m_2909514_sw_15_060_20241013', Date.UTC(2024, 9, 13))), { from: 'USDA', taken: 'October 13, 2024', pixel: 0.6 });
+  assert.equal((await aboutPicture(-80.2, 25.77, survey('m_2508015_sw_17_030_20251117', Date.UTC(2025, 10, 17)))).pixel, 0.3);
+  // The survey has nothing there.
+  const { from, pixel } = await aboutPicture(-104.99, 39.74, async () => ({ features: [] }));
+  assert.ok(from === 'USGS' && pixel > 1.7 && pixel < 2, `${from} ${pixel}`);
+  await assert.rejects(aboutPicture(-95.3677, 29.7604, async () => ({ error: {} })));
 });

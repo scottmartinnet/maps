@@ -30,6 +30,11 @@ export function distance(meters: number): string {
   const miles = meters / 1609.344;
   return miles < 0.1 ? `${Math.max(10, Math.round((meters * 3.28084) / 10) * 10)} ft` : `${miles.toFixed(miles < 10 ? 1 : 0)} mi`;
 }
+/** The width of a pixel of a picture. */
+export function pixelSize(meters: number): string {
+  const [size, unit] = metric ? (meters < 1 ? [meters * 100, 'cm'] : [meters, 'm']) : meters < 0.3 ? [meters * 39.3701, 'inches'] : [meters * 3.28084, 'feet'], round = Math.round(size);
+  return `${round.toLocaleString('en-US')} ${round === 1 && unit === 'feet' ? 'foot' : unit} per pixel`;
+}
 /** A distance the way someone in the passenger seat would say it. */
 export function spokenDistance(meters: number): string {
   if (metric) {

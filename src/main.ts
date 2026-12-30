@@ -3,7 +3,7 @@ import { back, closeAll, closeLast, opened, openViews, prepareBack, setViews } f
 import { closeSuggestions, combobox, type Option } from './combobox.ts';
 import { engine, routesWatched } from './client.ts';
 import { $, el, icon, type IconName, onPointing } from './dom.ts';
-import { arrival, REASONS, distance, duration, mainRoad, setUnits, stepIcon, stepText } from './format.ts';
+import { arrival, REASONS, distance, duration, mainRoad, pixelSize, setUnits, stepIcon, stepText } from './format.ts';
 import { Drive } from './drive.ts';
 import { type Trip, guiding, laneRow, startDrive, startPreview, stopGuide, useSettings } from './guide.ts';
 import { plugin, routesNow, underwayNow } from './live.ts';
@@ -12,7 +12,7 @@ import { onKeys } from './keys.ts';
 import type { MapMouseEvent } from 'maplibre-gl';
 import { currentPlace, follow, lastPosition, onPosition, prepareLocation, pressLocate } from './location.ts';
 import { metersBetween } from './graph.ts';
-import { type Camera, type End, appear, camera, dark, drawOutline, drawPlaces, drawRoutes, drawSlow, chooseOther, fit, focus, goTo, hit, include, map, marker, onResult, onRouteDrag, pointOut, prepareMap, recolor, sees, setScale, showMenu, showRegion, showTraffic, viaMarker, visibleBox } from './map.ts';
+import { type Camera, type End, aboutAerial, appear, camera, dark, drawOutline, drawPlaces, drawRoutes, drawSlow, chooseOther, fit, focus, goTo, hit, include, map, marker, onResult, onRouteDrag, pointOut, prepareMap, recolor, sees, setScale, showMenu, showRegion, showTraffic, viaMarker, visibleBox } from './map.ts';
 import { prepareMaps } from './maps-panel.ts';
 import { addPoint, measuring, stopMeasuring } from './measure.ts';
 import { buildOf } from './pack.ts';
@@ -908,8 +908,16 @@ map.on('contextmenu', (e) => {
   showMenu(e.lngLat, [[spot, () => navigator.clipboard.writeText(spot), 'Copied'], ['Directions from here', end(0)], ['Directions to here', end(ends.length - 1)],
     ...(trip ? (ends.includes(null) ? [] : [['Add a stop here', async () => setStops([...ends, await at()], true)] as [string, () => void]]) : [['What is here?', async () => openPlace(await at(), false)] as [string, () => void],
       ['Search nearby', async () => { const p = await at(); openPlace(p, false); searchNear(p); }] as [string, () => void]]),
-    ['Measure distance', () => { stopMeasuring(); addPoint(lng, lat); }]]);
+    ['Measure distance', () => { stopMeasuring(); addPoint(lng, lat); }]], aboutPicture(e.lngLat));
 });
+/** Tells about the picture under a spot, in the aerial view. */
+function aboutPicture(at: MapMouseEvent['lngLat']): Node | undefined {
+  const about = aboutAerial(at);
+  if (!about) return undefined;
+  const line = el('p', { textContent: 'Aerial picture…' });
+  about.then(({ from, taken, pixel }) => line.replaceChildren(`${from}, ${taken}`, el('br'), pixelSize(pixel)), () => { line.textContent = 'No answer about this picture'; });
+  return line;
+}
 
 const zoomKey = (by: 1 | -1) => () => {
   // The map does this itself when it has the focus.

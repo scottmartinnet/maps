@@ -96,6 +96,8 @@ summary { cursor: pointer; color: var(--dim); font-size: 13px; }
 .maplibregl-popup-tip { display: none; }
 .menu button { display: block; width: 100%; padding: 8px 18px; font-size: 14px; }
 .menu button:hover { background: var(--soft); }
+/* Two lines from the start, so that the menu keeps its size. */
+.menu p { min-height: calc(2lh + 14px); margin: 6px 0 -2px; padding: 8px 18px 6px; border-top: 1px solid var(--line); color: var(--dim); font-size: 13px; }
 
 :is(.locate, .aerial) button { display: grid; place-items: center; color: var(--dim); }
 :is(.locate, .aerial) svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }

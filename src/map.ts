@@ -3,7 +3,7 @@ import mapWorker from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import { layers, namedFlavor } from '@protomaps/basemaps';
 import { FileSource, PMTiles } from 'pmtiles';
 import { opened } from './back.ts';
-import { USGS } from './aerial-tile.ts';
+import { type About, USGS, aboutPicture } from './aerial-tile.ts';
 import type { Made, Wanted } from './aerial-worker.ts';
 import { $, el } from './dom.ts';
 import { type Spot, smoothPlaces } from './curve.ts';
@@ -69,6 +69,9 @@ maplibre.addProtocol('aerial', async ({ url }, { signal }) => {
 export function showAerial(on: boolean) { wantsAerial = on; aerialFails = false; changeAerial(); }
 for (const change of ['online', 'offline']) addEventListener(change, () => { aerialFails = false; changeAerial(); });
 const hasAerial = () => wantsAerial && !aerialFails && !driving && navigator.onLine;
+/** What is known about the best picture of a spot, or null while the map is shown. */
+export const aboutAerial = ({ lng, lat }: maplibre.LngLat): Promise<About> | null => (aerial !== 'on' ? null
+  : aboutPicture(lng, lat, async (url) => (await fetch(url, { signal: AbortSignal.timeout(8000) })).json()));
 /** The map stays until the pictures are there, so that nothing is empty for a moment. */
 function changeAerial() {
   if (!map.getSource('measure') || hasAerial() === (aerial !== 'off')) return;
@@ -482,8 +485,8 @@ export type End = 'from' | 'stop' | 'to';
 export const marker = (end: End, draggable = false) => new maplibre.Marker({ element: el('div', { className: `pin ${end}` }), draggable });
 
 let menu: maplibre.Popup | null = null;
-/** An item with `done` stays for a moment, to say so. */
-export function showMenu(at: maplibre.LngLat, items: [text: string, act: () => unknown, done?: string][]) {
+/** An item with `done` stays for a moment, to say so. `note` goes below them. */
+export function showMenu(at: maplibre.LngLat, items: [text: string, act: () => unknown, done?: string][], note?: Node) {
   menu?.remove();
   const box = el('div', { className: 'menu' }, ...items.map(([text, act, done]) => {
     const b = el('button', { type: 'button', textContent: text });
@@ -494,8 +497,10 @@ export function showMenu(at: maplibre.LngLat, items: [text: string, act: () => u
       setTimeout(() => mine?.remove(), 900);
     };
     return b;
-  }));
-  menu = new maplibre.Popup({ closeButton: false, anchor: 'top-left' }).setLngLat(at).setDOMContent(box).addTo(map);
+  }), ...(note ? [note] : []));
+  // Towards the middle of the map, so that all of it can be seen.
+  const { x, y } = map.project(at), { clientWidth, clientHeight } = map.getContainer();
+  menu = new maplibre.Popup({ closeButton: false, anchor: `${y > clientHeight * 0.6 ? 'bottom' : 'top'}-${x > clientWidth * 0.6 ? 'right' : 'left'}` }).setLngLat(at).setDOMContent(box).addTo(map);
   const mine = menu, closed = opened(() => mine.remove());
   mine.on('close', closed);
 }
