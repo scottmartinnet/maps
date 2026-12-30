@@ -5,9 +5,10 @@ import { chime } from './chime.ts';
 import { $, el, icon, type IconName } from './dom.ts';
 import { type Fix, type Progress, Drive, MOVING, around } from './drive.ts';
 import { arrival, distance, duration, laneIcon, speed, speedUnit, stepIcon, stepText } from './format.ts';
+import { easing, framing } from './framing.ts';
 import { metersBetween } from './graph.ts';
 import { onMove, placeDot, releaseDot } from './location.ts';
-import { appear, chase, drawAhead, drawNear, drawOthers, drawSlow, drawTurn, drawTurns, fit, focus, forDriving, map } from './map.ts';
+import { BELOW, appear, chase, drawAhead, drawNear, drawOthers, drawSlow, drawTurn, drawTurns, fit, focus, forDriving, map } from './map.ts';
 import type { Place } from './places.ts';
 import type { Route, Step } from './router.ts';
 import type { Store, Voice } from './store.ts';
@@ -19,6 +20,8 @@ const guide = $('#guide'), banner = $('#banner'), after = $('#after'), offer = $
 const LOOK = 60;
 /** A faster way is worth mentioning from this many seconds, and this share of what is left. */
 const WORTH = 120, WORTH_SHARE = 0.05;
+/** Room to leave between the next turn and the edge of the map, in pixels. */
+const MARGIN = 60;
 /** Miles per hour over the limit that are let go. */
 const TOLERANCE = 5;
 /** Without a new position for this long, in seconds, the car is assumed to go on along the route. */
@@ -159,9 +162,14 @@ export function startDrive(first: Route, store: Store, trip: Trip, start: [lon: 
   let kept: number | null = null, zooming = false;
   const zoom = () => {
     if (kept !== null) return kept;
-    const v = fix?.speed ?? 0, usual = v > 25 ? 15.3 : v > 13 ? 16.2 : 17;
-    return latest && latest.toNext < 180 && !latest.lost ? Math.max(usual, 17) : usual;
+    const p = latest!, now = performance.now(), box = map.getContainer().getBoundingClientRect(), middle = box.top + box.height * (0.5 + BELOW);
+    // On a phone the next step covers the top of the map.
+    const covered = Math.max(box.top, ...[banner, after].map((part) => part.getBoundingClientRect()).filter((b) => b.height > 0 && b.left < box.right && b.right > box.left).map((b) => b.bottom));
+    const best = framing(drive, p.along, store.northUp ? 0 : p.bearing, { up: middle - covered - MARGIN, down: box.bottom - middle - MARGIN, side: box.width / 2 - MARGIN });
+    zoomed = { level: near && zoomed ? easing(zoomed.level, best, Math.min(2, (now - zoomed.at) / 1000)) : best, at: now };
+    return zoomed.level;
   };
+  let zoomed: { level: number; at: number } | null = null;
   /** The map is at the car. From the whole route it goes there at once, and from then on it moves along. */
   let near = false;
   const center = () => {
@@ -176,7 +184,7 @@ export function startDrive(first: Route, store: Store, trip: Trip, start: [lon: 
     view = to;
     // Going back first returns to the car, and only then ends the drive.
     if (to === 'follow') { const done = away; away = null; done?.(); } else away ??= opened(() => { away = null; if (!stopped) look('follow'); });
-    if (to === 'follow') { kept = null; zooming = false; }
+    if (to === 'follow') { kept = zoomed = null; zooming = false; }
     recenter.hidden = to === 'follow';
     document.body.classList.toggle('overview', to === 'overview');
     showRoad();

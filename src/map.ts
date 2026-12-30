@@ -352,9 +352,11 @@ export function visibleBox(): Box {
   const a = map.unproject([p.left ?? 0, h - (p.bottom ?? 0)]), b = map.unproject([w - (p.right ?? 0), p.top ?? 0]);
   return [Math.min(a.lng, b.lng), Math.min(a.lat, b.lat), Math.max(a.lng, b.lng), Math.max(a.lat, b.lat)];
 }
+/** How far below the middle of the map a moving car is, as a share of its height. */
+export const BELOW = 0.2;
 /** Keeps a moving car in the lower part of the map, so that more of the road ahead is in view. The events have `chasing`, unlike those of moving it by hand. */
 export function chase(lon: number, lat: number, bearing: number, zoom: number, animate = true) {
-  map.easeTo({ center: [lon, lat], bearing, zoom, offset: [0, map.getContainer().clientHeight * 0.2], duration: 1100, easing: (t) => t, animate }, { chasing: true });
+  map.easeTo({ center: [lon, lat], bearing, zoom, offset: [0, map.getContainer().clientHeight * BELOW], duration: 1100, easing: (t) => t, animate }, { chasing: true });
 }
 /** `by` is the press that asked for it, which makes it count as moving the map by hand. `north` also turns the map north. */
 export function focus(lon: number, lat: number, zoom = Math.max(map.getZoom(), 15), { by, north, animate = true }: { by?: Event; north?: boolean; animate?: boolean } = {}) {
