@@ -1,6 +1,6 @@
 name: Build maps
 
-# Builds the maps of one region from nothing, to see that it works and what it takes. Nothing is put on offer.
+# Builds the maps of one region or all of them from nothing, to see that it works and what it takes. Nothing is put on offer.
 on:
   workflow_dispatch:
     inputs:
@@ -8,17 +8,16 @@ on:
         description: Region to build
         type: choice
         default: mid-atlantic
-        options: [northeast, mid-atlantic, southeast, great-lakes, plains, south-central, mountain, pacific]
+        options: [all, northeast, mid-atlantic, southeast, great-lakes, plains, south-central, mountain, pacific]
 
 permissions:
   contents: read
 
 jobs:
-  build:
+  # What all regions need is downloaded only once, to go easy on the servers.
+  shared:
     runs-on: ubuntu-latest
-    timeout-minutes: 350
-    env:
-      REGION: ${{ inputs.region }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -26,6 +25,39 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - run: node --input-type=module -e "import { fetchFame } from './tools/fame.ts'; import { fetchOutlines } from './tools/state-line.ts'; await fetchOutlines(); await fetchFame();"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shared
+          path: |
+            data/divisions/states.json
+            data/fame/towns.json
+            data/fame/qrank
+          if-no-files-found: error
+          retention-days: 1
+
+  build:
+    needs: shared
+    strategy:
+      # One that fails does not stop the others.
+      fail-fast: false
+      matrix:
+        region: ${{ fromJSON(inputs.region == 'all' && '["northeast","mid-atlantic","southeast","great-lakes","plains","south-central","mountain","pacific"]' || format('["{0}"]', inputs.region)) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      REGION: ${{ matrix.region }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: shared
+          path: data
       - name: Build
         run: |
           df -BM --output=avail . | tail -1 | tr -dc 0-9 > "$RUNNER_TEMP/before"
