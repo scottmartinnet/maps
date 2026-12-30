@@ -55,7 +55,8 @@ a copy of this app needs [a store of its own](tools/usage-store): change or empt
 and so are finished states, so running it again only does what is left. States are built as many at once as there are cores
 and memory for: the largest takes about 8 GB. `npm run pack south-central` builds one region; they are listed in
 `tools/regions.ts`. `npm run publish-maps` uploads the maps that
-are built to a GitHub release, and writes the list of them that the site offers to `public/maps.json`.
+are built to a GitHub release, and writes the list of them that the site offers to `public/maps.json`. GitHub builds and publishes all
+of them by itself every three months (`.github/workflows/maps.yml`).
 
 `public/world.pmtiles` is the coarse map of the world that shows where no map is installed. `node tools/build-world.ts`
 makes it anew.
