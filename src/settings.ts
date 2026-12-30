@@ -4,6 +4,7 @@ import { opened } from './back.ts';
 import { broken, plugin } from './live.ts';
 import type { MapsPanel } from './maps-panel.ts';
 import { add, remove } from './plugins.ts';
+import { KEYS } from './keys.ts';
 import { AVOIDABLE, type Avoid } from './preferences.ts';
 import type { Store, Theme, Units, Voice } from './store.ts';
 import { canReport, openReport, recorder } from './usage.ts';
@@ -150,7 +151,8 @@ export function prepareSettings(store: Store, maps: MapsPanel, changed: () => vo
     Routes: () => [drawAvoid(), el('p', { className: 'note', textContent: 'If there is no other way, the route uses one anyway and says so.' })],
     Voice: drawVoice,
     Display: () => [select<Units>('Distances', [['mi', 'Miles'], ['km', 'Kilometers']], store.units, (v) => { store.units = v; }),
-      select<Theme>('Appearance', [['auto', 'Same as this device'], ['light', 'Light'], ['dark', 'Dark']], store.theme, (v) => { store.theme = v; })],
+      select<Theme>('Appearance', [['auto', 'Same as this device'], ['light', 'Light'], ['dark', 'Dark']], store.theme, (v) => { store.theme = v; }),
+      el('div', { className: 'keys' }, el('h2', { textContent: 'Keyboard' }), el('dl', {}, ...KEYS.flatMap(([key, what]) => [el('dt', {}, el('kbd', { textContent: key })), el('dd', { textContent: what })])))],
     Maps: () => [maps.node,
       el('h2', { textContent: 'Plugin' }), drawPlugin(), pluginFile, pluginNote,
       el('p', { className: 'note', textContent: 'Kept in this browser. A plugin can see everything in this app, so only add one you trust.' })],

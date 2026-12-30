@@ -52,9 +52,11 @@ function button(name: IconName, label: string, act: () => void) {
   b.onclick = act;
   return b;
 }
+/** The lanes before a turn, with the right ones marked. */
+export const laneRow = (s: Step, shown = true) =>
+  el('div', { className: 'lanes' }, ...(shown && s.lanes ? s.lanes : []).map((l) => el('i', { className: l.use ? 'use' : '' }, icon(laneIcon(l, s.kind)))));
 function showStep(s: Step, far: string, lanes = true) {
-  banner.replaceChildren(icon(stepIcon(s)), el('div', {}, el('strong', { textContent: far }), el('span', { textContent: stepText(s) }),
-    el('div', { className: 'lanes' }, ...(lanes && s.lanes ? s.lanes : []).map((l) => el('i', { className: l.use ? 'use' : '' }, icon(laneIcon(l, s.kind)))))));
+  banner.replaceChildren(icon(stepIcon(s)), el('div', {}, el('strong', { textContent: far }), el('span', { textContent: stepText(s) }), laneRow(s, lanes)));
 }
 /** The steps beside the map on a wide screen, and behind the bar at the bottom on a phone. */
 function listSteps(steps: Step[], from: number, current: number, pick: (i: number) => void, skip?: () => void) {

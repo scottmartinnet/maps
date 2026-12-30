@@ -1,25 +1,27 @@
 import type { Choice } from './engine.ts';
-import { back, closeAll, opened, openViews, prepareBack, setViews } from './back.ts';
+import { back, closeAll, closeLast, opened, openViews, prepareBack, setViews } from './back.ts';
 import { closeSuggestions, combobox, type Option } from './combobox.ts';
 import { engine, routesWatched } from './client.ts';
-import { $, el, icon, type IconName } from './dom.ts';
+import { $, el, icon, type IconName, onPointing } from './dom.ts';
 import { arrival, REASONS, distance, duration, mainRoad, setUnits, stepIcon, stepText } from './format.ts';
 import { Drive } from './drive.ts';
-import { type Trip, guiding, startDrive, startPreview, stopGuide } from './guide.ts';
+import { type Trip, guiding, laneRow, startDrive, startPreview, stopGuide } from './guide.ts';
 import { plugin, routesNow, underwayNow } from './live.ts';
 import { closing } from './hours.ts';
+import { onKeys } from './keys.ts';
 import type { MapMouseEvent } from 'maplibre-gl';
-import { currentPlace, follow, lastPosition, onPosition, prepareLocation } from './location.ts';
+import { currentPlace, follow, lastPosition, onPosition, prepareLocation, pressLocate } from './location.ts';
 import { metersBetween } from './graph.ts';
-import { type Camera, type End, appear, camera, dark, drawOutline, drawPlaces, drawRoutes, drawSlow, chooseOther, fit, focus, goTo, hit, include, map, marker, onRouteDrag, prepareMap, recolor, sees, setScale, showMenu, showRegion, showTraffic, viaMarker, visibleBox } from './map.ts';
+import { type Camera, type End, appear, camera, dark, drawOutline, drawPlaces, drawRoutes, drawSlow, chooseOther, fit, focus, goTo, hit, include, map, marker, onResult, onRouteDrag, pointOut, prepareMap, recolor, sees, setScale, showMenu, showRegion, showTraffic, viaMarker, visibleBox } from './map.ts';
 import { prepareMaps } from './maps-panel.ts';
 import { addPoint, measuring, stopMeasuring } from './measure.ts';
 import { buildOf } from './pack.ts';
 import { placeCard } from './place-card.ts';
 import type { Box, Place } from './places.ts';
 import { NEVER } from './preferences.ts';
-import type { Route } from './router.ts';
+import type { Route, Step } from './router.ts';
 import { prepareSettings } from './settings.ts';
+import { legsOf, size } from './steps.ts';
 import { type Saved, Store } from './store.ts';
 import { isNight } from './sun.ts';
 import type { Traffic } from './traffic.ts';
@@ -39,6 +41,8 @@ const savedTitle = (s: Saved) => (s.as === 'home' ? 'Home' : s.as === 'work' ? '
 for (const [id, name] of Object.entries({ clear: 'close', go: 'directions', menu: 'settings', tripMenu: 'settings', back: 'back', swap: 'swap' } as const)) $(`#${id}`).append(icon(name));
 
 function show(...nodes: (Node | string)[]) {
+  // What the mouse was on is gone.
+  pointOut(null);
   content.replaceChildren(...nodes);
   sheet.hidden = nodes.length === 0;
   sheet.classList.remove('small');
@@ -52,6 +56,16 @@ function showBriefly(...nodes: (Node | string)[]) {
   sheet.style.setProperty('--was', `${was}px`);
 }
 $('#handle').onclick = () => sheet.classList.toggle('small');
+// On a wide screen, the panel can make room for the map.
+const foldButton = $('#fold');
+function fold(away: boolean) {
+  document.body.classList.toggle('folded', away);
+  foldButton.replaceChildren(icon(away ? 'previous' : 'next'));
+  foldButton.ariaLabel = foldButton.title = away ? 'Show the panel' : 'Hide the panel';
+}
+const folded = () => document.body.classList.contains('folded');
+fold(false);
+foldButton.onclick = () => fold(!folded());
 // What goes right above the panel on a phone.
 new ResizeObserver(() => document.documentElement.style.setProperty('--covered', `${$('#panel').offsetHeight}px`)).observe($('#panel'));
 
@@ -93,6 +107,7 @@ let driven = false, there = false;
 function go(to: View, replace = false, move = true) {
   const near = around !== null;
   closeAll();
+  if (to.at !== 'start') fold(false);
   const list = view.at === 'results' || view.at === 'saved', last = stack.slice(0, -1), over = view.at === 'start' ? stack
     : replace ? last
     : to.at === 'trip' ? (view.at === 'trip' ? last : stack)
@@ -237,15 +252,24 @@ async function findRoutes(places: Place[], tell: (share: number) => void): Promi
 const pin = marker('to'), area = $('#area');
 /** What the red dots on the map stand for. */
 let results: Place[] = [], pickResult = (_i: number) => {};
+/** Their rows in the list. */
+let resultRows: HTMLElement[] = [];
 /** Search around this place instead of the middle of the map. */
 let around: Place | null = null;
 
 const drawSaved = () => { drawPlaces('saved', store.saved.map((s) => ({ ...s.place, title: savedTitle(s) }))); if (view.at === 'start') drawShortcuts(); };
-function drawResults(found: Place[], pick: (i: number) => void) {
+function drawResults(found: Place[], pick: (i: number) => void, rows: HTMLElement[] = []) {
   results = found;
+  resultRows = rows;
+  rows.forEach((b, i) => onPointing(b, (on) => pointOut(on ? found[i] : null, found[i].title)));
   pickResult = pick;
   drawPlaces('results', found);
 }
+// The other way around: the row of the dot that the mouse is on.
+onResult((i) => {
+  resultRows.forEach((b, k) => b.classList.toggle('pointed', k === i));
+  resultRows[i]?.scrollIntoView({ block: 'nearest' });
+});
 /** Shows a view. `move` brings what it is about onto the map. `still` leaves the map alone even if that is not in view. */
 function apply(next: View, move: boolean, still = false) {
   view = next;
@@ -309,12 +333,13 @@ async function showResults({ query: text, box }: { query: string; box: Box }, mo
   if (found.length === 1) { go({ at: 'place', place: found[0] }, true, move); return; }
   if (found.length === 0) { show(`Nothing found for “${text}” on the installed maps.`); return; }
   const pick = (i: number) => openPlace(found[i], false, true), center = { lon: (box[0] + box[2]) / 2, lat: (box[1] + box[3]) / 2 };
-  drawResults(found, pick);
-  show(el('ol', { className: 'rows found' }, ...found.map((p, i) => {
+  const rows = found.map((p, i) => {
     const b = placeRow(p, 'pin', p.title, distance(metersBetween(center.lon, center.lat, p.lon, p.lat)));
     b.onclick = () => pick(i);
-    return el('li', {}, b);
-  })));
+    return b;
+  });
+  drawResults(found, pick, rows);
+  show(el('ol', { className: 'rows found' }, ...rows.map((b) => el('li', {}, b))));
   const outside = found.some((p) => p.lon < box[0] || p.lon > box[2] || p.lat < box[1] || p.lat > box[3]);
   if (move || (outside && !still)) fit(found.map((p) => [p.lon, p.lat]));
 }
@@ -766,8 +791,8 @@ function showAlong(r: Route) {
     // The leg it belongs to is the first one that ends after it.
     const leg = (i: number) => (r.legEnds ? Math.max(0, r.legEnds.findIndex((end) => found[i].at < end)) : 0);
     const pick = (i: number) => setStops(ends.toSpliced(leg(i) + 1, 0, found[i].place), true);
-    drawResults(found.map((f) => f.place), pick);
     const rows = found.map(({ place }, i) => { const b = placeRow(place, 'pin', place.title, '…'); b.onclick = () => pick(i); return b; });
+    drawResults(found.map((f) => f.place), pick, rows);
     list.replaceChildren(el('ol', { className: 'rows found' }, ...rows.map((b) => el('li', {}, b))));
     fit([...r.points, ...found.map((f): [number, number] => [f.place.lon, f.place.lat])]);
     const stops = ends as Place[];
@@ -791,11 +816,24 @@ function details(r: Route): Node[] {
   const row = (lead: Node | string, text: string, end: string, lon: number, lat: number) => {
     const b = el('button', { type: 'button' }, lead, el('span', { textContent: text }), el('em', { textContent: end }));
     b.onclick = () => focus(lon, lat, 17);
+    onPointing(b, (on) => pointOut(on ? { lon, lat } : null, text, lead instanceof Node ? lead.cloneNode(true) : undefined));
     return el('li', {}, b);
   };
+  const stepRow = (s: Step) => {
+    const li = row(icon(stepIcon(s)), stepText(s), s.kind === 'arrive' ? '' : distance(s.meters), s.lon, s.lat);
+    // Only if some of them are wrong.
+    if (s.lanes?.some((l) => !l.use)) li.querySelector('span')!.append(laneRow(s));
+    return li;
+  };
+  const list = (steps: Step[]) => el('ol', { className: 'rows' }, ...steps.map(stepRow)), legs = legsOf(r.steps);
+  const measures = ({ meters, seconds }: { meters: number; seconds: number }) => `${duration(seconds)} · ${distance(meters)}`;
   const penalties = r.penalties.filter((p) => p.seconds < NEVER), cost = penalties.reduce((t, p) => t + p.seconds, 0);
   return [
-    el('ol', { className: 'rows' }, ...r.steps.map((s) => row(icon(stepIcon(s)), stepText(s), s.kind === 'arrive' ? '' : distance(s.meters), s.lon, s.lat))),
+    ...legs.flatMap(({ parts, end, ...leg }) => [
+      ...(legs.length > 1 ? [el('h2', { className: 'leg' }, end.home ? 'Home' : end.name || 'Destination', el('small', { textContent: measures(leg) }))] : []),
+      ...parts.map(({ title, steps }) => (title ? el('details', { className: 'part' }, el('summary', {}, icon('next'), el('span', {}, title, el('small', { textContent: measures(size(steps)) }))), list(steps)) : list(steps))),
+      list([end]),
+    ]),
     el('details', {}, el('summary', { textContent: `Preference cost: ${cost} s` }),
       el('ol', { className: 'rows' }, ...penalties.map((p) => row('', `${REASONS[p.reason]}: ${p.onto}`, `+${p.seconds} s`, p.lon, p.lat)))),
     el('p', { className: 'note', textContent: live ? `Traffic as of ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}. Quiet streets have none on record.` : trafficOn() ? 'Traffic cannot be reached right now. Times do not include it.' : 'Times do not include traffic.' }),
@@ -844,9 +882,32 @@ map.on('contextmenu', (e) => {
     const p = await at();
     if (trip) setEnd(i, p, ends[i === 0 ? 1 : 0] !== null); else if (i === 0) go({ at: 'trip', ends: [p, null] }, false, false); else void directionsTo(p);
   };
-  showMenu(e.lngLat, [['Directions from here', end(0)], ['Directions to here', end(ends.length - 1)],
-    ...(trip ? (ends.includes(null) ? [] : [['Add a stop here', async () => setStops([...ends, await at()], true)] as [string, () => void]]) : [['What is here?', async () => openPlace(await at(), false)] as [string, () => void]]),
+  const spot = `${lat.toFixed(6)}, ${lng.toFixed(6)}`;
+  showMenu(e.lngLat, [[spot, () => navigator.clipboard.writeText(spot), 'Copied'], ['Directions from here', end(0)], ['Directions to here', end(ends.length - 1)],
+    ...(trip ? (ends.includes(null) ? [] : [['Add a stop here', async () => setStops([...ends, await at()], true)] as [string, () => void]]) : [['What is here?', async () => openPlace(await at(), false)] as [string, () => void],
+      ['Search nearby', async () => { const p = await at(); openPlace(p, false); searchNear(p); }] as [string, () => void]]),
     ['Measure distance', () => { stopMeasuring(); addPoint(lng, lat); }]]);
+});
+
+const zoomKey = (by: 1 | -1) => () => {
+  // The map does this itself when it has the focus.
+  if (document.activeElement === map.getCanvas()) return false;
+  if (by > 0) map.zoomIn(); else map.zoomOut();
+};
+const besides = (act: () => void) => () => { if (guiding() || !pack) return false; act(); };
+onKeys({
+  '/': besides(() => {
+    fold(false);
+    const open = ends.indexOf(null);
+    (trip ? inputs[open < 0 ? inputs.length - 1 : open] : query).focus();
+  }),
+  d: besides(() => { if (!trip) $('#go').click(); }),
+  p: besides(() => fold(!folded())),
+  l: besides(pressLocate),
+  '+': zoomKey(1), '=': zoomKey(1), '-': zoomKey(-1),
+  // On the main screen, it only closes what is open over the map.
+  escape: () => { if (guiding()) return false; if (!closeLast() && view.at !== 'start') back(); },
+  '?': besides(() => openSettings('Display')),
 });
 
 drawSaved();

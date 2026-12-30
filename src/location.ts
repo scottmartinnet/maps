@@ -84,6 +84,8 @@ export async function currentPlace(): Promise<Place> {
   return { title: 'Your location', detail: '', lon: longitude, lat: latitude, live: true };
 }
 
+/** Does what the button does. */
+export const pressLocate = () => button.click();
 /** Adds the button, and the dot at once if the page was allowed to see the position before. */
 export async function prepareLocation(failed: (e: Error) => void) {
   map.addControl({

@@ -8,6 +8,14 @@ export function el<K extends keyof HTMLElementTagNameMap>(
   return e;
 }
 
+/** Calls `act` while the mouse is on something, or the keyboard, with whether it is. A finger only presses. */
+export function onPointing(e: HTMLElement, act: (on: boolean) => void) {
+  e.onpointerenter = (p) => { if (p.pointerType === 'mouse') act(true); };
+  e.onpointerleave = (p) => { if (p.pointerType === 'mouse') act(false); };
+  e.onfocus = () => { if (e.matches(':focus-visible')) act(true); };
+  e.onblur = () => act(false);
+}
+
 /** Line drawings on a 24 by 24 grid. */
 const ICONS = {
   close: 'M6 6l12 12M18 6L6 18',

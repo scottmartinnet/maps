@@ -232,6 +232,22 @@ const slowFeature = ({ slow, points }: Slow) => ({ type: 'Feature' as const, pro
 export const drawSlow = (parts: Slow[]) => setData('slow', parts.map(slowFeature));
 /** What is left of the route being driven, apart from the part right in front of the car. */
 export const drawAhead = (points: Point[]) => setData('chosen', points.length > 1 ? [lineFeature(points, 0)] : []);
+let pointed: maplibre.Marker[] = [];
+/** Points out a spot, with a label, while the mouse is on it in a list. Null takes it away. */
+export function pointOut(at: { lon: number; lat: number } | null, text = '', sign?: Node) {
+  pointed.forEach((m) => m.remove());
+  pointed = !at ? [] : [
+    new maplibre.Marker({ element: el('div', { className: 'spot' }) }),
+    new maplibre.Marker({ element: el('div', { className: 'turn next pointed' }, ...(sign ? [sign] : []), el('span', { textContent: text })), anchor: 'bottom-left', offset: [10, -10] }),
+  ].map((m) => m.setLngLat([at.lon, at.lat]).addTo(map));
+}
+/** Tells which search result the mouse is on, or -1. */
+export function onResult(act: (i: number) => void) {
+  let last = -1;
+  const tell = (i: number) => { if (i !== last) act(last = i); };
+  map.on('mousemove', 'results', (e) => tell(Number(e.features?.[0]?.properties.index ?? -1)));
+  map.on('mouseleave', 'results', () => tell(-1));
+}
 /** The part right in front of the car. It is small, so it can be drawn anew for every frame. */
 export const drawNear = (points: Point[], slow: Slow[]) => setData('near', points.length > 1 ? [{ slow: 1, points }, ...slow].map(slowFeature) : []);
 let pickOther = (_i: number) => {};
@@ -352,11 +368,17 @@ export type End = 'from' | 'stop' | 'to';
 export const marker = (end: End, draggable = false) => new maplibre.Marker({ element: el('div', { className: `pin ${end}` }), draggable });
 
 let menu: maplibre.Popup | null = null;
-export function showMenu(at: maplibre.LngLat, items: [string, () => void][]) {
+/** An item with `done` stays for a moment, to say so. */
+export function showMenu(at: maplibre.LngLat, items: [text: string, act: () => unknown, done?: string][]) {
   menu?.remove();
-  const box = el('div', { className: 'menu' }, ...items.map(([text, act]) => {
+  const box = el('div', { className: 'menu' }, ...items.map(([text, act, done]) => {
     const b = el('button', { type: 'button', textContent: text });
-    b.onclick = () => { menu?.remove(); act(); };
+    b.onclick = async () => {
+      const mine = menu;
+      if (!done) { mine?.remove(); act(); return; }
+      try { await act(); b.textContent = done; } catch { b.textContent = 'Not allowed by the browser'; }
+      setTimeout(() => mine?.remove(), 900);
+    };
     return b;
   }));
   menu = new maplibre.Popup({ closeButton: false, anchor: 'top-left' }).setLngLat(at).setDOMContent(box).addTo(map);

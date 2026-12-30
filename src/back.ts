@@ -67,6 +67,13 @@ export function opened(close: () => void): () => void {
   };
 }
 export const closeAll = () => { shut(0); follow(); };
+/** Closes what was opened last over the view, if there is anything. */
+export function closeLast(): boolean {
+  if (layers.length === 0) return false;
+  shut(layers.length - 1);
+  follow();
+  return true;
+}
 /** Closes the last view, with all that is open over it. */
 export function back() {
   shut(0);

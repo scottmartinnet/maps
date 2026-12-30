@@ -247,12 +247,47 @@ body.guiding .me i::after { content: ''; position: absolute; inset: 7px 9px 9px;
 #guide .icon:disabled { opacity: .35; }
 #guide #leave { background: var(--bad); color: var(--card); }
 
+/* What the mouse is on in a list, shown on the map, and the other way around. */
+.spot { width: 20px; height: 20px; border-radius: 50%; background: var(--route); border: 4px solid #fff; box-shadow: 0 0 0 2px #14304a; z-index: 2; pointer-events: none; }
+.turn.pointed { max-width: 280px; z-index: 2; }
+.rows button.pointed { background: var(--soft); }
+.rows .lanes { gap: 4px; margin-top: 4px; }
+#panel .rows .lanes svg { width: 17px; height: 17px; }
+.rows .lanes i { opacity: .55; }
+.rows .lanes .use { opacity: 1; }
+.rows .lanes .use svg { color: var(--accent); }
+#content .leg { margin-top: 20px; }
+#content .leg small { font-weight: 400; }
+.part { margin: 0; }
+.part summary { display: flex; align-items: center; gap: 14px; padding: 9px 0; border-bottom: 1px solid var(--line); color: inherit; font-size: 15px; list-style: none; }
+.part summary::-webkit-details-marker { display: none; }
+.part summary:hover { background: var(--soft); }
+.part summary svg { color: var(--dim); transition: rotate .15s; }
+.part[open] summary svg { rotate: 90deg; }
+.part .rows { margin: 0 0 0 36px; }
+.part + .rows { margin-top: 0; }
+
+.keys dl { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; margin: 10px 0 0; }
+.keys dd { margin: 0; }
+kbd { display: inline-block; min-width: 28px; padding: 2px 8px; border-radius: 6px; background: var(--soft); font: inherit; font-size: 13px; text-align: center; }
+@media (hover: none) { .keys { display: none; } }
+
+#fold { position: absolute; top: 50%; right: var(--dock); translate: 0 -50%; z-index: 2; padding: 14px 3px; line-height: 0; border: 1px solid var(--line); border-right: 0; border-radius: 9px 0 0 9px; background: var(--card); color: var(--dim); }
+#fold:hover { color: var(--text); }
+#fold svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+body.guiding #fold { display: none; }
+@media (min-width: 701px) {
+  body.folded:not(.guiding) { --dock: 0px; }
+  body.folded #panel { display: none; }
+}
+
 /* On a phone everything sits at the bottom, within reach of a thumb, with the search box lowest. */
 @media (max-width: 700px), (pointer: coarse) {
   #map { bottom: auto; height: var(--tall, 100%); }
 }
 @media (max-width: 700px) {
   :root { --dock: 0px; }
+  #fold { display: none; }
   #panel { inset: auto 0 0; width: auto; max-height: 100dvh; border: 0; border-radius: 14px 14px 0 0; box-shadow: 0 -2px 14px #14304a33; }
   #sheet, #suggestions { order: -1; flex: 0 1 auto; border-radius: 14px 14px 0 0 !important; }
   #sheet { max-height: calc(var(--tall, 100vh) * .45); min-height: min(var(--was, 0px), calc(var(--tall, 100vh) * .45)); }
