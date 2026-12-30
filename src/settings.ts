@@ -93,62 +93,72 @@ export function prepareSettings(store: Store, maps: MapsPanel, changed: () => vo
   const voiceNote = el('p', { className: 'note', role: 'status' }), voiceBar = el('progress', { hidden: true, max: DOWNLOAD, ariaLabel: 'Preparing the voice' });
   /** How long it takes to make speech is not known, so then the bar only shows that something goes on. */
   function making() { voiceBar.hidden = false; voiceBar.removeAttribute('value'); voiceNote.textContent = 'Preparing the voice…'; }
-  /** The voice being downloaded, if any. */
+  /** The voice being downloaded or made ready, if any. */
   let fetching = '';
-  function drawVoice(): Node[] {
-    const speaker = el('select', { disabled: fetching !== '' }, el('option', { value: '', textContent: 'Built-in' }),
-      ...Object.entries(VOICES).map(([kind, ids]) => { const g = el('optgroup', { label: kind }); g.append(...ids.map((id) => el('option', { value: id, textContent: voiceName(id) }))); return g; }));
-    speaker.value = fetching || store.speaker;
-    speaker.onchange = () => void useVoice(speaker.value);
-    const listen = button('Listen', async () => {
-      // Puts it in order, if something is wrong with it.
-      if (store.speaker && announcer.problem) { void useVoice(store.speaker); return; }
-      readySound();
-      listen.disabled = true;
-      voiceNote.textContent = '';
-      // Most often it was made before.
-      const soon = setTimeout(making, 200);
-      await sample(() => { clearTimeout(soon); if (!fetching) { voiceBar.hidden = true; voiceNote.textContent = ''; } });
-      listen.disabled = false;
-      if (fetching) return;
-      voiceNote.textContent = store.speaker ? announcer.problem : '';
-    });
-    listen.disabled = fetching !== '';
-    if (!fetching && store.speaker && announcer.problem) voiceNote.textContent = announcer.problem;
-    const remove = button('Delete voices', async () => {
-      store.speaker = '';
-      await removeVoices();
-      drawTab();
-      voiceNote.textContent = 'Deleted.';
-    });
-    remove.hidden = true;
-    if (!fetching) void installed().then((there) => { remove.hidden = !there; });
-    return [el('label', { className: 'select' }, 'Voice', speaker),
-      el('div', { className: 'row' }, listen, remove), voiceBar, voiceNote];
+  const voices = new Map(['', ...Object.values(VOICES).flat()].map((id) => {
+    const b = button(id ? voiceName(id) : 'Built-in', () => { if (id === store.speaker && !announcer.problem) void listen(); else void useVoice(id); });
+    return [id, b];
+  }));
+  const deleteVoices = button('Delete voices', async () => {
+    store.speaker = '';
+    await removeVoices();
+    markVoices();
+    voiceNote.textContent = 'Deleted.';
+  });
+  /** Shows which voice is in use, and whether there are any to delete. */
+  function markVoices() {
+    for (const [id, b] of voices) { b.ariaPressed = String(id === (fetching || store.speaker)); b.disabled = fetching !== '' && id !== fetching; }
+    void installed().then((there) => { deleteVoices.hidden = !there || fetching !== ''; });
   }
-  async function useVoice(id: string) {
+  const drawVoice = (): Node[] => {
+    markVoices();
+    if (!fetching && store.speaker) voiceNote.textContent = announcer.problem;
+    const kind = (name: string, ids: string[]) => [el('h2', { textContent: name }), el('div', { className: 'voices' }, ...ids.map((id) => voices.get(id)!))];
+    return [...kind('This device', ['']), ...Object.entries(VOICES).flatMap(([name, ids]) => kind(name, ids)),
+      el('div', { className: 'row' }, deleteVoices), el('div', { className: 'making' }, voiceBar, voiceNote)];
+  };
+  /** Goes up when something else is to be heard. */
+  let turn = 0;
+  /** Says something in the voice in use. */
+  async function listen() {
+    if (fetching) return;
+    const mine = ++turn, now = () => mine === turn && !fetching;
     readySound();
     voiceNote.textContent = '';
-    if (!id) { store.speaker = ''; announcer.renew(); changed(); return; }
-    fetching = id;
-    drawTab();
-    making();
+    // Most often it was made before.
+    const soon = setTimeout(() => { if (now()) making(); }, 200);
+    await sample(() => { clearTimeout(soon); if (now()) { voiceBar.hidden = true; voiceNote.textContent = ''; } });
+    if (now() && store.speaker) voiceNote.textContent = announcer.problem;
+  }
+  async function useVoice(id: string) {
+    if (fetching) return;
+    readySound();
+    turn++;
+    voiceBar.hidden = true;
+    voiceNote.textContent = '';
     let problem = '';
-    try {
-      await install(id, (bytes) => {
-        if (bytes >= DOWNLOAD) { making(); return; }
-        voiceBar.value = bytes;
-        voiceNote.textContent = `Downloading ${Math.round(bytes / 1e6)} of ${Math.round(DOWNLOAD / 1e6)} MB. Keep this page open.`;
-      });
-      store.speaker = id;
-      announcer.renew();
-      changed();
-    } catch (e) { problem = `This voice could not be used: ${(e as Error).message}`; }
-    fetching = '';
+    if (id) {
+      fetching = id;
+      markVoices();
+      // Not for one that is there already.
+      const soon = setTimeout(making, 200);
+      try {
+        await install(id, (bytes) => {
+          clearTimeout(soon);
+          if (bytes >= DOWNLOAD) { making(); return; }
+          voiceBar.hidden = false;
+          voiceBar.value = bytes;
+          voiceNote.textContent = `Downloading ${Math.round(bytes / 1e6)} of ${Math.round(DOWNLOAD / 1e6)} MB. Keep this page open.`;
+        }, announcer.problem !== '');
+      } catch (e) { problem = `This voice could not be used: ${(e as Error).message}`; }
+      clearTimeout(soon);
+      fetching = '';
+    }
+    if (!problem) { store.speaker = id; announcer.renew(); changed(); }
     voiceBar.hidden = true;
     voiceNote.textContent = problem;
-    drawTab();
-    if (!problem && box.open && tab === 'Voice') void sample();
+    markVoices();
+    if (!problem && box.open && tab === 'Voice') void listen();
   }
 
   // The window

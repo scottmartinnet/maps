@@ -7,4 +7,4 @@ export const VOICES: Record<string, string[]> = {
 };
 /** What would be read wrongly, in other words: a single A is a letter here, as in "exit 237-A" or "Avenue A". */
 export const forKokoro = (text: string) => text.replace(/(?<=[a-z])-([A-Z])\b/g, ' $1').replace(/(?<=\w )A\b/g, 'eigh');
-export const voiceName = (id: string) => id.charAt(3).toUpperCase() + id.slice(4) + (id.startsWith('b') ? ' (British)' : '');
+export const voiceName = (id: string) => id.charAt(3).toUpperCase() + id.slice(4);

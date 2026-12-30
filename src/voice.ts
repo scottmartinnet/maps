@@ -61,7 +61,7 @@ function start(): Worker {
     if ('progress' in data) { progress(data.progress); return; }
     const asked = waiting.get(data.id);
     waiting.delete(data.id);
-    if ('error' in data) asked?.fail(new Error(data.error === 'missing' ? 'Some files of this voice are not in this browser. Press Listen to download them.' : data.error));
+    if ('error' in data) asked?.fail(new Error(data.error === 'missing' ? 'Some files of this voice are not in this browser. Choose it again in the settings to download them.' : data.error));
     else asked?.done(data.clip);
     clearTimeout(leaving);
     if (waiting.size === 0) leaving = window.setTimeout(() => dismiss(''), IDLE);
@@ -93,16 +93,19 @@ export function prepareVoice(store: Store) { speaker = () => store.speaker; }
 
 const SAMPLE = 'In half a mile, turn right onto Main Street';
 /** Lets the voice in use be heard. `heard` is called when it begins, as it may have to be made first. */
-export const sample = (heard = () => {}) => { announcer.hush(); begins = heard; return announcer.say(SAMPLE, 60_000).finally(() => { begins = () => {}; heard(); }); };
-/** Downloads what a voice needs, if it is not there yet, and shows that it works. */
-export async function install(id: string, tell: (bytes: number) => void) {
+export const sample = (heard = () => {}) => { announcer.hush(); begins = heard; return announcer.say(SAMPLE, 60_000).finally(() => { if (begins === heard) begins = () => {}; heard(); }); };
+/** Downloads what a voice needs, if it is not there yet, and shows that it works. `again` does so even if it has worked before. */
+export async function install(id: string, tell: (bytes: number) => void, again = false) {
   // Another voice only needs small files.
   const large = (await caches.has(MODEL_CACHE)) && (await (await caches.open(MODEL_CACHE)).keys()).some((r) => r.url.endsWith('.onnx'));
+  await clips.open();
+  if (large && !again && clips.has(id, SAMPLE)) return;
   progress = large ? () => {} : tell;
   // Asks the browser not to clear the files when space runs low.
   await navigator.storage.persist?.();
   try { await clips.put(id, SAMPLE, await ask(SAMPLE, id, true)); } finally { progress = () => {}; }
 }
+/** Whether any voice was downloaded. */
 export const installed = () => caches.has(MODEL_CACHE);
 /** Removes all voices and what they have said. */
 export async function removeVoices() {

@@ -129,6 +129,12 @@ summary { cursor: pointer; color: var(--dim); font-size: 13px; }
 .settings .body > h2:first-child { margin-top: 4px; }
 .settings .body .note { margin: 10px 0 0; }
 .settings .select { padding: 9px 0; }
+.voices { display: flex; flex-wrap: wrap; gap: 8px; }
+.voices button { min-width: 84px; color: inherit; }
+.voices [aria-pressed=true] { background: var(--fill); color: #fff; }
+/* What goes on with a voice is always in view. */
+.settings .making { position: sticky; bottom: -12px; margin: 0 -22px; padding: 0 22px 10px; background: var(--card); }
+.settings .making:not(:has(progress:not([hidden]), .note:not(:empty))) { display: none; }
 .tabs { display: flex; flex: none; gap: 4px; overflow-x: auto; padding: 8px 14px; border-bottom: 1px solid var(--line); }
 .tabs button { padding: 6px 12px; border-radius: 8px; color: var(--dim); font-weight: 500; }
 .tabs [aria-selected=true] { background: var(--fill); color: #fff; }
@@ -181,7 +187,8 @@ body.measuring .maplibregl-canvas-container { cursor: crosshair; }
 .found button[aria-current] { background: var(--tint); }
 .found b { font-weight: 500; }
 .select { display: flex; align-items: center; justify-content: space-between; padding: 5px 0; }
-.select select { font: inherit; color: inherit; background: var(--soft); border: 0; border-radius: 9px; padding: 6px 10px; }
+/* The border keeps the arrow away from the edge, which padding does not. */
+.select select { font: inherit; color: inherit; background: var(--soft); border: 0 solid var(--soft); border-right-width: 10px; border-radius: 9px; padding: 6px 4px 6px 12px; }
 
 /* A long press must not select text, and neither must one that opens a menu right under the finger. */
 #map, #guide, #shortcuts { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
