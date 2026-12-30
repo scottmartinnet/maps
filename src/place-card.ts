@@ -19,9 +19,10 @@ export interface CardActions {
 const POINT = /^-?\d+\.\d+, -?\d+\.\d+$/;
 /** `fits` moves the map to show the whole outline, if there is one. */
 export function placeCard(p: Place, store: Store, on: CardActions, fits: boolean): Node[] {
-  const facts = el('div', { className: 'facts' }), head = el('div'), actions = el('div', { className: 'actions' }), notes = el('div');
+  const facts = el('div', { className: 'facts' }), head = el('div'), actions = el('div', { className: 'actions' }), notes = el('div'), roles = el('div', { className: 'roles' });
   const action = (name: IconName, text: string, active: boolean, act: () => void) => {
     const b = el('button', { type: 'button', className: active ? 'on' : '' }, icon(name), text);
+    if (name !== 'directions' && name !== 'search') b.ariaPressed = String(active);
     b.onclick = act;
     return b;
   };
@@ -36,9 +37,9 @@ export function placeCard(p: Place, store: Store, on: CardActions, fits: boolean
       ...(p.street ? [p].map(({ lon, lat }) => { const at = `${lat.toFixed(6)}, ${lon.toFixed(6)}`; return copier(at, 'coordinates', at); }) : []));
     actions.replaceChildren(go,
       action('star', star ? 'Saved' : 'Save', !!star, toggle('star')),
-      action('search', 'Nearby', false, () => on.nearby(p)),
-      action('home', as.includes('home') ? 'Home' : 'Set home', as.includes('home'), toggle('home')),
-      action('work', as.includes('work') ? 'Work' : 'Set work', as.includes('work'), toggle('work')));
+      action('search', 'Nearby', false, () => on.nearby(p)));
+    // Seldom needed, so out of the way.
+    roles.replaceChildren(...(['home', 'work'] as const).map((kind) => action(kind, as.includes(kind) ? `This is ${kind}` : `Set as ${kind}`, as.includes(kind), toggle(kind))));
     notes.replaceChildren(...(star ? [editor()] : []));
   }
   /** My own name, a note and the lists of a saved place. Kept as they are typed. */
@@ -90,5 +91,5 @@ export function placeCard(p: Place, store: Store, on: CardActions, fits: boolean
   }).catch(() => {});
   const back = on.back && el('button', { type: 'button', className: 'link' }, icon('back'), 'Back to results');
   if (back) back.onclick = on.back!;
-  return [...(back ? [back] : []), head, actions, facts, notes];
+  return [...(back ? [back] : []), head, actions, facts, notes, roles];
 }

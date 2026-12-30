@@ -59,9 +59,13 @@ em { font-style: normal; color: var(--dim); font-size: 13px; white-space: nowrap
 #content p { margin: 3px 0 0; color: var(--dim); }
 #content .note { margin-top: 12px; font-size: 13px; }
 .link { display: flex; align-items: center; gap: 6px; color: var(--accent); margin-bottom: 8px; }
-.actions { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 14px; }
+.actions { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin-top: 14px; }
 .actions button { display: grid; justify-items: center; gap: 4px; padding: 9px 2px; border-radius: 9px; background: var(--soft); color: var(--text); font-size: 13px; }
 .actions .main { grid-column: 1 / -1; display: flex; justify-content: center; align-items: center; gap: 9px; background: var(--fill); color: #fff; font-size: 16px; font-weight: 600; }
+#content .roles { display: flex; gap: 20px; margin-top: 16px; }
+.roles button { display: flex; align-items: center; gap: 6px; padding: 4px 0; color: var(--dim); font-size: 13px; }
+.roles button:hover, .roles .on { color: var(--text); }
+#panel .roles svg { width: 15px; height: 15px; }
 .actions .on { background: var(--tint); }
 .actions .on svg { fill: currentColor; fill-opacity: .35; }
 .routes { display: grid; gap: 6px; }
@@ -300,6 +304,7 @@ body.guiding #fold { display: none; }
 @media (min-width: 701px) {
   body.folded:not(.guiding) { --dock: 0px; }
   body.folded #panel { display: none; }
+  body.folded #shortcuts { visibility: hidden; }
 }
 
 /* On a phone everything sits at the bottom, within reach of a thumb, with the search box lowest. */
