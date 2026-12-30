@@ -38,8 +38,8 @@ export function prepareSettings(store: Store, maps: MapsPanel, changed: () => vo
       box.onchange = () => { store.avoid = { ...store.avoid, [k]: box.checked }; if (k === 'easy') list.replaceWith(drawAvoid()); changed(); };
       return el('label', {}, box, text);
     };
-    list.append(option('easy', el('span', {}, 'Easy driving', el('small', { textContent: 'Ordinary streets with lights, and few turns. No highways, frontage roads or lefts across traffic without a light, unless there is no other way. Takes longer.' }))),
-      ...(Object.keys(AVOIDABLE) as (keyof typeof AVOIDABLE)[]).map((k) => option(k, AVOIDABLE[k], k === 'highway' && store.avoid.easy)), ...(plugin ? [drawTraffic()] : []));
+    list.append(...(Object.keys(AVOIDABLE) as (keyof typeof AVOIDABLE)[]).map((k) => option(k, AVOIDABLE[k], k === 'highway' && store.avoid.easy)), ...(plugin ? [drawTraffic()] : []),
+      option('easy', el('span', {}, 'Easy driving', el('small', { textContent: 'Prefers ordinary streets with lights and avoids highways, frontage roads, and unprotected lefts.' }))));
     return list;
   }
 
@@ -153,12 +153,12 @@ export function prepareSettings(store: Store, maps: MapsPanel, changed: () => vo
     Voice: drawVoice,
     Display: () => [select<Units>('Distances', [['mi', 'Miles'], ['km', 'Kilometers']], store.units, (v) => { store.units = v; }), appearance(),
       el('div', { className: 'keys' }, el('h2', { textContent: 'Keyboard' }), el('dl', {}, ...KEYS.flatMap(([key, what]) => [el('dt', {}, el('kbd', { textContent: key })), el('dd', { textContent: what })])))],
-    Maps: () => [maps.node,
-      el('h2', { textContent: 'Plugin' }), drawPlugin(), pluginFile, pluginNote,
-      el('p', { className: 'note', textContent: 'Kept in this browser. A plugin can see everything in this app, so only add one you trust.' })],
+    Maps: () => [maps.node],
     Data: () => [el('h2', { textContent: 'Places and settings' }),
       el('div', { className: 'row' }, button('Save a backup', backUp), button('Restore', () => choose.click()),
-        button('Clear recent places', () => { store.clearRecents(); status.textContent = 'Cleared.'; })), choose, status, ...drawUsage()],
+        button('Clear recent places', () => { store.clearRecents(); status.textContent = 'Cleared.'; })), choose, status,
+      el('h2', { textContent: 'Plugin' }), drawPlugin(), pluginFile, pluginNote,
+      el('p', { className: 'note', textContent: 'Kept in this browser. A plugin can see everything in this app, so only add one you trust.' }), ...drawUsage()],
   };
   let tab = 'Routes';
   const box = el('dialog', { className: 'window settings', ariaLabel: 'Settings' }), body = el('div', { className: 'body', role: 'tabpanel', id: 'setting' });
