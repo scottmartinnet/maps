@@ -6,12 +6,12 @@ import { $, el, icon, type IconName } from './dom.ts';
 import { arrival, REASONS, distance, duration, mainRoad, setUnits, stepIcon, stepText } from './format.ts';
 import { Drive } from './drive.ts';
 import { type Trip, guiding, startDrive, startPreview, stopGuide } from './guide.ts';
-import { plugin, routesNow, trafficIn, underwayNow } from './live.ts';
+import { plugin, routesNow, underwayNow } from './live.ts';
 import { closing } from './hours.ts';
 import type { MapMouseEvent } from 'maplibre-gl';
 import { currentPlace, follow, lastPosition, onPosition, prepareLocation } from './location.ts';
 import { metersBetween } from './graph.ts';
-import { type Camera, type End, appear, camera, dark, drawOutline, drawPlaces, drawRoutes, drawSlow, drawTraffic, chooseOther, fit, focus, goTo, hit, include, map, marker, onRouteDrag, prepareMap, recolor, sees, setScale, showMenu, showRegion, tilesOf, viaMarker, visibleBox } from './map.ts';
+import { type Camera, type End, appear, camera, dark, drawOutline, drawPlaces, drawRoutes, drawSlow, chooseOther, fit, focus, goTo, hit, include, map, marker, onRouteDrag, prepareMap, recolor, sees, setScale, showMenu, showRegion, viaMarker, visibleBox } from './map.ts';
 import { prepareMaps } from './maps-panel.ts';
 import { addPoint, measuring, stopMeasuring } from './measure.ts';
 import { buildOf } from './pack.ts';
@@ -23,6 +23,7 @@ import { prepareSettings } from './settings.ts';
 import { type Saved, Store } from './store.ts';
 import { isNight } from './sun.ts';
 import type { Traffic } from './traffic.ts';
+import { showTraffic } from './traffic-layer.ts';
 import { canReport, openReport, prepareUsage, recorder } from './usage.ts';
 import { announcer, prepareVoice, readySound } from './voice.ts';
 import { words } from './words.ts';
@@ -186,7 +187,7 @@ const packs = (await engine.stored().catch(failed)).filter((s) => s.missing.leng
   .filter((p, _, all) => !all.some((o) => o.id === p.id && o.version > p.version));
 const pack = packs.length > 0;
 store.map = packs.map(buildOf).join();
-const openSettings = prepareSettings(store, prepareMaps(packs), () => { look(); drawSaved(); void showTraffic(); refresh(); });
+const openSettings = prepareSettings(store, prepareMaps(packs), () => { look(); drawSaved(); drawTraffic(); refresh(); });
 /** Applies the units and colors chosen in the settings. */
 function look() {
   setUnits(store.units);
@@ -218,27 +219,11 @@ map.on('moveend', () => { const c = map.getCenter(); store.view = { lon: c.lng, 
 // Traffic -----------------------------------------------------------------------------------------
 const trafficOn = () => plugin !== null && store.traffic;
 /** Whether the routes shown count traffic. */
-let live = false, trafficAsked = 0;
+let live = false;
 /** The traffic the last routes were worked out with. */
 let counted: Traffic | null = null;
-/** What the traffic on the map was drawn for, and when. */
-let painted = { tiles: '', at: 0 };
-/** Draws the traffic in view, if wanted. */
-async function showTraffic(again = true) {
-  const mine = ++trafficAsked;
-  if (!trafficOn() || map.getZoom() < 9) { painted.tiles = ''; void drawTraffic(null); return; }
-  const b = map.getBounds(), close = map.getZoom() >= 14 ? tilesOf([b.getWest(), b.getSouth(), b.getEast(), b.getNorth()]) : null;
-  // Close up, all of each map tile is painted, so that a drive needs it anew only now and then.
-  const tiles = close ? `${Math.floor(map.getZoom())} ${close.join()}` : '';
-  if (!again && tiles && tiles === painted.tiles && Date.now() - painted.at < 60_000) return;
-  const now = await trafficIn([close ?? [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()]]);
-  if (mine !== trafficAsked || !now) return;
-  painted = { tiles, at: Date.now() };
-  await drawTraffic(now);
-}
-let settled = 0;
-map.on('moveend', () => { clearTimeout(settled); settled = window.setTimeout(() => void showTraffic(false), 400); });
-setInterval(() => { if (trafficOn() && document.visibilityState === 'visible') void showTraffic(); }, 120_000);
+const drawTraffic = () => showTraffic(trafficOn());
+setInterval(() => { if (trafficOn() && document.visibilityState === 'visible') drawTraffic(); }, 120_000);
 /** Marks the one that is home. */
 const withHome = (stops: Place[]) => stops.map((p) => (store.savedAs(p).includes('home') ? { ...p, home: true } : p));
 async function findRoutes(places: Place[], tell: (share: number) => void): Promise<Choice[]> {
@@ -868,13 +853,13 @@ map.on('contextmenu', (e) => {
 drawSaved();
 addEventListener('storage', (e: StorageEvent) => {
   if (e.key === 'maps.saved') { drawSaved(); if (view.at === 'start') render(); }
-  if (e.key === 'maps.traffic') void showTraffic();
+  if (e.key === 'maps.traffic') drawTraffic();
   if ((e.key === 'maps.avoid' || e.key === 'maps.traffic') && trip) void update();
   if (e.key === 'maps.units' || e.key === 'maps.theme') { look(); refresh(); }
   // Another tab changed the maps. Old files are gone, so start again with the new ones.
   if (e.key === 'maps.map' && e.newValue !== JSON.stringify(packs.map(buildOf).join())) location.reload();
 });
-void showTraffic();
+drawTraffic();
 prepareUsage(store, () => ({ app: __BUILD__, maps: store.map, device: navigator.userAgent, settings: { avoid: store.avoid, units: store.units, voice: store.voice, speaker: store.speaker, traffic: trafficOn() } }), () => {
   const { lng, lat } = map.getCenter();
   return { view, ends, chosen, live, guiding: guiding(), text: content.innerText.slice(0, 2000), map: { lon: lng, lat, zoom: map.getZoom() }, screen: [innerWidth, innerHeight] };

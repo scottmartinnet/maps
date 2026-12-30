@@ -2,8 +2,8 @@
 import type { Box } from './places.ts';
 import type { Traffic } from './traffic.ts';
 
-/** What a plugin is: a module whose default export gives the traffic in some areas, with a name to show. */
-export interface Plugin { name: string; traffic: (areas: Box[]) => Promise<Traffic> }
+/** What a plugin is: a module whose default export gives the traffic in some areas, with a name to show. For a map it gets the `zoom`, and can leave out what is too small to see there. */
+export interface Plugin { name: string; traffic: (areas: Box[], zoom?: number) => Promise<Traffic> }
 const KEY = 'maps.plugin';
 type Shelf = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 

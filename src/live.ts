@@ -12,10 +12,10 @@ const PATIENCE = 8000;
 export const { plugin, broken } = await kept();
 
 /** Null without a connection, or if the source takes too long. */
-export async function trafficIn(areas: Box[]): Promise<Traffic | null> {
+export async function trafficIn(areas: Box[], zoom?: number): Promise<Traffic | null> {
   if (!plugin) return null;
   const late = new Promise<null>((done) => { setTimeout(() => done(null), PATIENCE); });
-  return Promise.race([plugin.traffic(areas).catch((e) => { console.warn(e); return null; }), late]);
+  return Promise.race([plugin.traffic(areas, zoom).catch((e) => { console.warn(e); return null; }), late]);
 }
 
 /** Side of the squares traffic is asked for in, in degrees: about a kilometer. */

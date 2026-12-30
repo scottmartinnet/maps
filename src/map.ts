@@ -7,8 +7,7 @@ import { $, el } from './dom.ts';
 import { bearing } from './drive.ts';
 import type { Box, Place } from './places.ts';
 import type { Units } from './store.ts';
-import { type Painted, type RoadShape, paint } from './traffic-paint.ts';
-import { type Traffic, TrafficMap } from './traffic.ts';
+import { CLOSEST, FURTHEST, type TileId } from './traffic-view.ts';
 
 type Point = [number, number];
 type Line = { points: Point[]; label: string };
@@ -177,14 +176,14 @@ async function drawMap() {
   }, names);
   map.addLayer({ id: 'near', ...near, paint: { ...own.near, 'line-width': 6 } }, names);
   // Right on top of each kind of road and as wide, so that it is the road that has the color, also where another one crosses over it.
-  source('traffic');
+  map.addSource('traffic', { type: 'vector', tiles: ['traffic://{z}/{x}/{y}'], minzoom: FURTHEST, maxzoom: CLOSEST });
   for (const { kind, id } of PAINTED) {
     const order = map.getLayersOrder(), next = order[order.indexOf(id) + 1], [type, curve, zoom, ...stops] = map.getPaintProperty(id, 'line-width') as [string, unknown, unknown, ...number[]];
     // From far away a road is thinner than a color can be seen.
     const least = kind === 'highway' ? 2.4 : kind === 'major' ? 1.6 : 0;
     const wide = (near: string, far = near) => [type, curve, zoom, ...stops.map((v, i) => (i % 2 === 0 ? v : ['*', Math.max(v, least), ['get', stops[i - 1] > 12 ? near : far]]))] as unknown as maplibre.ExpressionSpecification;
     map.addLayer({
-      id: `traffic-${id}`, type: 'line', source: 'traffic', filter: ['==', ['get', 'layer'], id], layout: { 'line-join': 'round', 'line-sort-key': ['get', 'level'] },
+      id: `traffic-${id}`, type: 'line', source: 'traffic', 'source-layer': 'traffic', filter: ['==', ['get', 'layer'], id], layout: { visibility: 'none', 'line-join': 'round', 'line-sort-key': ['get', 'level'] },
       paint: {
         ...own.traffic,
         'line-width': wide('share'),
@@ -255,37 +254,20 @@ export function drawTurns(list: { lon: number; lat: number; text: string; icon: 
   turns.forEach((t) => t.remove());
   turns = list.map((t, i) => new maplibre.Marker({ element: el('div', { className: `turn${i === 0 ? ' next' : ''}` }, t.icon, el('span', { textContent: t.text })), anchor: 'bottom-left', offset: [10, -10] }).setLngLat([t.lon, t.lat]).addTo(map));
 }
-/** The outer edge of all the closest map tiles that an area is in. */
-export function tilesOf([west, south, east, north]: Box): Box {
-  const n = 2 ** 14, a = maplibre.MercatorCoordinate.fromLngLat([west, north]), b = maplibre.MercatorCoordinate.fromLngLat([east, south]);
-  const from = new maplibre.MercatorCoordinate(Math.floor(a.x * n) / n, Math.floor(a.y * n) / n).toLngLat(), to = new maplibre.MercatorCoordinate(Math.ceil(b.x * n) / n, Math.ceil(b.y * n) / n).toLngLat();
-  return [from.lng, to.lat, to.lng, from.lat];
-}
 /** Which kinds of roads show traffic, and the layers of the background map that draw them. */
 const PAINTED = ['highway', 'major', 'link', 'minor'].flatMap((kind) => ['roads', 'roads_tunnels', 'roads_bridges'].map((part) => ({ kind, part, id: `${part}_${kind}` })));
-/** The roads as the background map draws them here. */
-function roadsInView(): RoadShape[] {
-  // Only the closest tiles say which roads are one-way.
-  const known = map.getZoom() >= 14;
-  return map.querySourceFeatures('protomaps', { sourceLayer: 'roads', filter: ['in', 'kind', 'highway', 'major_road', 'minor_road'] }).flatMap(({ geometry: g, properties: p }) => {
-    const lines = g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : [], kind = p.is_link ? 'link' : p.kind.replace('_road', '');
-    const layer = `${p.is_tunnel ? 'roads_tunnels' : p.is_bridge ? 'roads_bridges' : 'roads'}_${kind}`;
-    return lines.map((points) => ({ points: points as Point[], layer, ways: p.oneway === 'yes' || p.kind === 'highway' ? 1 : known ? 2 : undefined }));
-  });
+/** Whether the traffic is on the map. */
+export function showTrafficLayers(on: boolean) { for (const { id } of PAINTED) if (map.getLayer(`traffic-${id}`)) map.setLayoutProperty(`traffic-${id}`, 'visibility', on ? 'visible' : 'none'); }
+/** Has these tiles painted again. Until then they stay as they are. */
+export const refreshTraffic = (tiles: TileId[]) => { if (map.getSource('traffic')) map.refreshTiles('traffic', tiles.map(([z, x, y]) => ({ z, x, y }))); };
+/** `paint` gives the traffic of a tile. */
+export function serveTraffic(paint: (id: TileId, signal: AbortSignal) => Promise<Uint8Array>) {
+  maplibre.addProtocol('traffic', async ({ url }, { signal }) => ({ data: await paint(url.split('/').slice(-3).map(Number) as TileId, signal) }));
 }
-let traffic: { from: Traffic; on: TrafficMap } | null = null;
-/** Paints the roads in view in the colors of the traffic. */
-export async function drawTraffic(now: Traffic | null) {
-  if (!now) { traffic = null; setData('traffic', []); return; }
-  if (traffic?.from !== now) traffic = { from: now, on: new TrafficMap(now) };
-  const mine = traffic;
-  // The map is never idle while it follows a car.
-  while (!map.areTilesLoaded()) { await new Promise((next) => { setTimeout(next, 100); }); if (traffic !== mine) return; }
-  const first = !drawn.get('traffic')?.length, fade = (to: number, duration: number) => PAINTED.forEach(({ id }) => { map.setPaintProperty(`traffic-${id}`, 'line-opacity-transition', { duration }); map.setPaintProperty(`traffic-${id}`, 'line-opacity', to); });
-  if (first) fade(0, 0);
-  const pixel = (78271.5 * Math.cos((map.getCenter().lat * Math.PI) / 180)) / 2 ** map.getZoom();
-  setData('traffic', paint(roadsInView(), mine.on, pixel).map(({ points, ...properties }: Painted) => ({ type: 'Feature', properties, geometry: { type: 'LineString', coordinates: points } })));
-  if (first) setTimeout(() => fade(1, 400), 100);
+/** A tile of an installed background map. */
+export async function roadTile([z, x, y]: TileId): Promise<Uint8Array | null> {
+  for (const b of backgrounds) { const tile = await b.getZxy(z, x, y); if (tile) return new Uint8Array(tile.data); }
+  return null;
 }
 export const drawPlaces = (id: 'saved' | 'results', places: Place[]) => setData(id, places.map(placeFeature));
 export const drawOutline = (rings: Point[][]) =>
@@ -356,7 +338,7 @@ export async function appear(go: () => void, patience = 600) {
   const { classList } = map.getContainer(), began = performance.now();
   classList.add('away');
   go();
-  do await new Promise((next) => { setTimeout(next, 40); }); while (!map.areTilesLoaded() && performance.now() - began < patience);
+  do await new Promise((next) => { setTimeout(next, 40); }); while (!(map.isSourceLoaded('protomaps') && map.isSourceLoaded('world')) && performance.now() - began < patience);
   classList.remove('away');
 }
 /** Whether a spot would be in view, and not under the panel. */
