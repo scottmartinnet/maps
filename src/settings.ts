@@ -25,6 +25,7 @@ export function prepareSettings(store: Store, maps: MapsPanel, changed: () => vo
     s.onchange = () => { set(s.value as T); changed(); };
     return el('label', { className: 'select' }, label, s);
   }
+  const appearance = () => select<Theme>('Appearance', [['auto', 'Same as this device'], ['light', 'Light'], ['dark', 'Dark']], store.theme, (v) => { store.theme = v; });
   function drawTraffic() {
     const box = el('input', { type: 'checkbox', checked: store.traffic });
     box.onchange = () => { store.traffic = box.checked; changed(); };
@@ -150,8 +151,7 @@ export function prepareSettings(store: Store, maps: MapsPanel, changed: () => vo
   const TABS: Record<string, () => Node[]> = {
     Routes: () => [drawAvoid(), el('p', { className: 'note', textContent: 'If there is no other way, the route uses one anyway and says so.' })],
     Voice: drawVoice,
-    Display: () => [select<Units>('Distances', [['mi', 'Miles'], ['km', 'Kilometers']], store.units, (v) => { store.units = v; }),
-      select<Theme>('Appearance', [['auto', 'Same as this device'], ['light', 'Light'], ['dark', 'Dark']], store.theme, (v) => { store.theme = v; }),
+    Display: () => [select<Units>('Distances', [['mi', 'Miles'], ['km', 'Kilometers']], store.units, (v) => { store.units = v; }), appearance(),
       el('div', { className: 'keys' }, el('h2', { textContent: 'Keyboard' }), el('dl', {}, ...KEYS.flatMap(([key, what]) => [el('dt', {}, el('kbd', { textContent: key })), el('dd', { textContent: what })])))],
     Maps: () => [maps.node,
       el('h2', { textContent: 'Plugin' }), drawPlugin(), pluginFile, pluginNote,
@@ -203,11 +203,13 @@ export function prepareSettings(store: Store, maps: MapsPanel, changed: () => vo
   // Not to the map behind it.
   box.onkeydown = (e) => e.stopPropagation();
   document.body.append(box);
-  return (at = tab) => {
+  const show = (at = tab) => {
     if (box.open) return;
     open();
     openTab(at);
     box.showModal();
     tabs.querySelector<HTMLElement>('[aria-selected=true]')?.focus();
   };
+  /** `brief` is what is of use during a drive. */
+  return { show, brief: (): Node[] => [drawAvoid(), appearance()] };
 }

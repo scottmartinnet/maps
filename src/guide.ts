@@ -14,7 +14,7 @@ import type { Store, Voice } from './store.ts';
 import { canReport, openReport, recorder } from './usage.ts';
 import { announcer } from './voice.ts';
 
-const guide = $('#guide'), banner = $('#banner'), after = $('#after'), offer = $('#offer'), ahead = $('#ahead'), controls = $('#controls'), bar = $('#progress'), speedometer = $('#speed'), road = $('#road'), recenter = $('#recenter');
+const guide = $('#guide'), banner = $('#banner'), after = $('#after'), offer = $('#offer'), ahead = $('#ahead'), controls = $('#controls'), bar = $('#progress'), speedometer = $('#speed'), road = $('#road'), options = $('#options'), recenter = $('#recenter');
 /** How often to look for faster ways and new traffic, in seconds. */
 const LOOK = 60;
 /** A faster way is worth mentioning from this many seconds, and this share of what is left. */
@@ -28,6 +28,9 @@ const SURE = { accuracy: 25, off: 40 };
 /** The arrow over a turn begins this many meters before it, and ends this many after. */
 const BEFORE = 40, AFTER = 55;
 
+let apply: (() => void) | null = null;
+/** The settings changed during the drive. */
+export const useSettings = () => apply?.();
 let end: (() => void) | null = null;
 export const guiding = () => end !== null;
 export function stopGuide() { end?.(); }
@@ -37,7 +40,7 @@ function open(cleanUp: () => void) {
   guide.hidden = false;
   guide.classList.remove('listing');
   document.body.classList.add('guiding');
-  for (const part of [after, offer, controls, speedometer, road, recenter]) part.hidden = true;
+  for (const part of [after, offer, controls, speedometer, road, recenter, options]) part.hidden = true;
   end = () => {
     end = null;
     guide.hidden = true;
@@ -119,6 +122,10 @@ export interface Trip {
   skip(from: Place, passed: number): Promise<Choice | null>;
   /** Remembers where the car was left. */
   park(lon: number, lat: number): void;
+  /** The settings of use during a drive. */
+  options(): Node[];
+  /** Whether they ask for another route than before. */
+  changed(): boolean;
   /** The end of the route is reached. */
   arrived(): void;
   leave(): void;
@@ -263,6 +270,22 @@ export function startDrive(first: Route, store: Store, trip: Trip, start: [lon: 
   };
   const reporting = button('report', 'Report a problem', openReport);
   reporting.append(el('span', { textContent: 'Report' }));
+  const settings = button('settings', 'Options', () => {
+    if (!options.hidden) { hideOptions(); closed(); return; }
+    const done = el('button', { type: 'button', className: 'plain main', textContent: 'Done' });
+    done.onclick = () => settings.click();
+    options.replaceChildren(...trip.options(), done);
+    options.hidden = false;
+    closed = opened(hideOptions);
+  });
+  settings.append(el('span', { textContent: 'Options' }));
+  let closed = () => {};
+  /** One new route for all that was changed, unless this ends the drive. */
+  const hideOptions = () => {
+    options.hidden = true;
+    if (trip.changed()) wanted = true;
+    queueMicrotask(() => renew());
+  };
   const VOICES: Record<Voice, [IconName, string]> = { all: ['sound', 'Voice on'], alerts: ['alerts', 'Only alerts'], off: ['quiet', 'Voice off'] };
   function drawControls() {
     const voices = Object.keys(VOICES) as Voice[];
@@ -283,7 +306,7 @@ export function startDrive(first: Route, store: Store, trip: Trip, start: [lon: 
     controls.replaceChildren(voice,
       toggle('overview', 'Whole route', 'Whole route', view === 'overview', () => look(view === 'overview' ? 'follow' : 'overview')),
       toggle('compass', 'Keep north up', 'North up', store.northUp, () => { store.northUp = !store.northUp; if (view === 'follow') center(); drawControls(); }),
-      ...(canReport ? [reporting] : []));
+      settings, ...(canReport ? [reporting] : []));
   }
 
   // Other ways
@@ -415,6 +438,7 @@ export function startDrive(first: Route, store: Store, trip: Trip, start: [lon: 
     moved({ lon: s.lon, lat: s.lat, accuracy: 5, speed: car.along < drive.length ? v : 0, heading: s.bearing });
   };
   const tick = () => {
+    renew();
     if (simulated && !looking) pretend();
     const now = performance.now();
     if (!simulated && now - heardAt > SILENCE * 1000 && latest && !latest.arrived) {
@@ -435,7 +459,10 @@ export function startDrive(first: Route, store: Store, trip: Trip, start: [lon: 
   const message = (text: string) => { after.hidden = true; banner.replaceChildren(el('div', {}, el('span', { textContent: text }))); };
 
   let ending = () => {};
+  /** Another route is wanted as soon as the last search for one is done. */
+  let wanted = false;
   open(() => {
+    apply = null;
     stopped = true;
     recorder.note('end', { arrived });
     recorder.pretend = false;
@@ -455,6 +482,12 @@ export function startDrive(first: Route, store: Store, trip: Trip, start: [lon: 
     // Whoever ends this turns the map north again, along with where it goes next.
     map.stop();
   });
+  apply = () => { foresee(); drawControls(); if (latest) { showBar(); showNext(); list(); } };
+  const renew = () => {
+    if (!wanted || stopped || looking || !latest || latest.lost || latest.arrived) return;
+    wanted = false;
+    void change((from, passed) => trip.reroute(from, passed), true);
+  };
   const out = button('close', 'End', trip.leave);
   out.id = 'leave';
   const rate = el('button', { type: 'button', className: 'icon rate', title: 'Speed of the simulation', textContent: '1×' });

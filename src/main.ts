@@ -5,7 +5,7 @@ import { engine, routesWatched } from './client.ts';
 import { $, el, icon, type IconName, onPointing } from './dom.ts';
 import { arrival, REASONS, distance, duration, mainRoad, setUnits, stepIcon, stepText } from './format.ts';
 import { Drive } from './drive.ts';
-import { type Trip, guiding, laneRow, startDrive, startPreview, stopGuide } from './guide.ts';
+import { type Trip, guiding, laneRow, startDrive, startPreview, stopGuide, useSettings } from './guide.ts';
 import { plugin, routesNow, underwayNow } from './live.ts';
 import { closing } from './hours.ts';
 import { onKeys } from './keys.ts';
@@ -21,6 +21,7 @@ import type { Box, Place } from './places.ts';
 import { NEVER } from './preferences.ts';
 import type { Route, Step } from './router.ts';
 import { prepareSettings } from './settings.ts';
+import { settle } from './sheet.ts';
 import { legsOf, size } from './steps.ts';
 import { type Saved, Store } from './store.ts';
 import { isNight } from './sun.ts';
@@ -45,8 +46,7 @@ function show(...nodes: (Node | string)[]) {
   pointOut(null);
   content.replaceChildren(...nodes);
   sheet.hidden = nodes.length === 0;
-  sheet.classList.remove('small');
-  sheet.style.removeProperty('--was');
+  settle('half');
   content.scrollTop = 0;
 }
 /** The same for something that is about to be replaced. On a phone, the panel does not get smaller in the meantime. */
@@ -55,7 +55,6 @@ function showBriefly(...nodes: (Node | string)[]) {
   show(...nodes);
   sheet.style.setProperty('--was', `${was}px`);
 }
-$('#handle').onclick = () => sheet.classList.toggle('small');
 // On a wide screen, the panel can make room for the map.
 const foldButton = $('#fold');
 function fold(away: boolean) {
@@ -175,6 +174,7 @@ function wentBack() {
       ({ ends, choices, chosen, live, counted } = setting);
       keepEnds();
       drawMarkers();
+      if (setting.stale) { void update(true); return; }
       render();
       const { camera } = setting;
       void appear(() => { if (camera) goTo(camera, false); else showAll(true); });
@@ -202,7 +202,16 @@ const packs = (await engine.stored().catch(failed)).filter((s) => s.missing.leng
   .filter((p, _, all) => !all.some((o) => o.id === p.id && o.version > p.version));
 const pack = packs.length > 0;
 store.map = packs.map(buildOf).join();
-const openSettings = prepareSettings(store, prepareMaps(packs), () => { look(); drawSaved(); drawTraffic(); refresh(); });
+const { show: openSettings, brief: briefSettings } = prepareSettings(store, prepareMaps(packs), () => {
+  look();
+  drawSaved();
+  drawTraffic();
+  // The trip under the guidance is shown again once that is over.
+  if (guiding()) useSettings(); else refresh();
+});
+/** The settings that matter to a route, and those the guidance began with. */
+const routing = () => JSON.stringify([store.avoid, trafficOn()]);
+let routedWith = '';
 /** Applies the units and colors chosen in the settings. */
 function look() {
   setUnits(store.units);
@@ -707,11 +716,12 @@ const drive = (r: Route, simulated: boolean) => () => {
   startDrive(r, store, underway, [lon, lat], simulated);
 };
 /** How everything was when guidance began. */
-let setting: { /** Null if the routes were never shown. */ camera: Camera | null; ends: typeof ends; choices: Choice[]; chosen: number; live: boolean; counted: Traffic | null; from: { lon: number; lat: number } | null };
+let setting: { /** Null if the routes were never shown. */ camera: Camera | null; ends: typeof ends; choices: Choice[]; chosen: number; live: boolean; /** The routes were made with other settings than those of now. */ stale?: boolean; counted: Traffic | null; from: { lon: number; lat: number } | null };
 function guide(start: () => void, seen = true) {
   readySound();
   driven = there = false;
   setting = { camera: seen ? camera() : null, ends, choices, chosen, live, counted, from: lastPosition() };
+  routedWith = routing();
   closeAll();
   setStack([...stack, { ...view, at: 'trip', ends, guiding: true }]);
   start();
@@ -741,7 +751,8 @@ function goOn(from: Place, later: (Place | null)[], choice: Choice) {
 }
 async function newWay(from: Place, later: (Place | null)[]): Promise<Choice | null> {
   const [best] = await findRoutes([from, ...later] as Place[], () => {});
-  if (!best) return null;
+  // The drive may be over by now.
+  if (!best || !guiding()) return null;
   recorder.note('new route', { stops: [from, ...later], avoid: store.avoid, choice: best, traffic: counted });
   goOn(from, later, best);
   return best;
@@ -756,6 +767,12 @@ const underway: Trip = {
     // The traffic of every minute would be a lot to send. How it slows this route says most of it.
     recorder.note('look', { live, seconds: found.same.seconds, delay: found.same.delay, stretches: found.same.stretches, others: found.others.map(({ route: { seconds, meters }, note }) => ({ seconds, meters, note })) }, { stops, others: found.others, traffic });
     return { ...found, live };
+  },
+  options: briefSettings,
+  changed() {
+    if (routing() === routedWith) return false;
+    routedWith = routing();
+    return setting.stale = true;
   },
   take(other, from, passed) {
     recorder.note('take', { from, choice: other });
@@ -815,7 +832,7 @@ function warnings(r: Route): Node[] {
 function details(r: Route): Node[] {
   const row = (lead: Node | string, text: string, end: string, lon: number, lat: number) => {
     const b = el('button', { type: 'button' }, lead, el('span', { textContent: text }), el('em', { textContent: end }));
-    b.onclick = () => focus(lon, lat, 17);
+    b.onclick = () => { settle('half'); focus(lon, lat, 17); };
     onPointing(b, (on) => pointOut(on ? { lon, lat } : null, text, lead instanceof Node ? lead.cloneNode(true) : undefined));
     return el('li', {}, b);
   };
