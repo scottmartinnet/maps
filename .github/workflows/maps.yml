@@ -1,0 +1,48 @@
+name: Build maps
+
+# Builds the maps of one region from nothing, to see that it works and what it takes. Nothing is put on offer.
+on:
+  workflow_dispatch:
+    inputs:
+      region:
+        description: Region to build
+        type: choice
+        default: mid-atlantic
+        options: [northeast, mid-atlantic, southeast, great-lakes, plains, south-central, mountain, pacific]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      REGION: ${{ inputs.region }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Build
+        run: |
+          df -BM --output=avail . | tail -1 | tr -dc 0-9 > "$RUNNER_TEMP/before"
+          (while sleep 5; do df -BM --output=avail . | tail -1 | tr -dc 0-9; echo; done) > "$RUNNER_TEMP/free" &
+          watch=$!
+          trap 'kill $watch' EXIT
+          npm run pack -- "$REGION"
+      - name: What it took
+        if: always()
+        run: |
+          {
+            echo '```'
+            echo "Free disk in MB: $(cat "$RUNNER_TEMP/before") before, $(sort -n "$RUNNER_TEMP/free" | head -1) at the least"
+            cat data/peaks.json || true
+            echo
+            du -sm data/* || true
+            ls -l data/packs || true
+            tail -n 25 data/log/*.log || true
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
