@@ -7,7 +7,7 @@ import { type Fix, type Progress, Drive, MOVING, around } from './drive.ts';
 import { arrival, distance, duration, laneIcon, speed, speedUnit, stepIcon, stepText } from './format.ts';
 import { metersBetween } from './graph.ts';
 import { onMove, placeDot, releaseDot } from './location.ts';
-import { appear, chase, drawAhead, drawNear, drawOthers, drawSlow, drawTurn, drawTurns, fit, focus, map } from './map.ts';
+import { appear, chase, drawAhead, drawNear, drawOthers, drawSlow, drawTurn, drawTurns, fit, focus, forDriving, map } from './map.ts';
 import type { Place } from './places.ts';
 import type { Route, Step } from './router.ts';
 import type { Store, Voice } from './store.ts';
@@ -40,6 +40,7 @@ function open(cleanUp: () => void) {
   guide.hidden = false;
   guide.classList.remove('listing');
   document.body.classList.add('guiding');
+  forDriving(true);
   for (const part of [after, offer, controls, speedometer, road, recenter, options]) part.hidden = true;
   end = () => {
     end = null;
@@ -47,6 +48,7 @@ function open(cleanUp: () => void) {
     document.body.classList.remove('guiding', 'overview');
     banner.onpointerdown = null;
     drawTurn([]);
+    forDriving(false);
     cleanUp();
   };
 }
@@ -153,14 +155,17 @@ export function startDrive(first: Route, store: Store, trip: Trip, start: [lon: 
   const foresee = () => announcer.plan(store.voice === 'all' ? drive.foresee() : []);
 
   // The map
+  /** Zoomed by hand, the map stays that way until it is told to go back to the car. While that is going on it does not follow, which would end it. */
+  let kept: number | null = null, zooming = false;
   const zoom = () => {
+    if (kept !== null) return kept;
     const v = fix?.speed ?? 0, usual = v > 25 ? 15.3 : v > 13 ? 16.2 : 17;
     return latest && latest.toNext < 180 && !latest.lost ? Math.max(usual, 17) : usual;
   };
   /** The map is at the car. From the whole route it goes there at once, and from then on it moves along. */
   let near = false;
   const center = () => {
-    if (!latest) return;
+    if (!latest || zooming) return;
     const { lon, lat, bearing } = latest, go = () => chase(lon, lat, store.northUp ? 0 : bearing, zoom(), near);
     if (near) go(); else void appear(go);
     near = true;
@@ -171,6 +176,7 @@ export function startDrive(first: Route, store: Store, trip: Trip, start: [lon: 
     view = to;
     // Going back first returns to the car, and only then ends the drive.
     if (to === 'follow') { const done = away; away = null; done?.(); } else away ??= opened(() => { away = null; if (!stopped) look('follow'); });
+    if (to === 'follow') { kept = null; zooming = false; }
     recenter.hidden = to === 'follow';
     document.body.classList.toggle('overview', to === 'overview');
     showRoad();
@@ -178,7 +184,19 @@ export function startDrive(first: Route, store: Store, trip: Trip, start: [lon: 
     if (to === 'overview') { map.setBearing(0); fit([...rest(), ...others.flatMap((o) => o.choice.route.points)]); }
     drawControls();
   };
-  const dragged = () => { if (view !== 'free') look('free'); };
+  // Two fingers zoom.
+  const dragged = (e: { originalEvent?: Event }) => { if (view !== 'free' && !(view === 'follow' && ((e.originalEvent as TouchEvent | undefined)?.touches?.length ?? 0) > 1)) look('free'); };
+  // Not every turn of a wheel comes with its event, so whatever is not our own is by hand.
+  const zoomStarts = (e: object) => { if (!('chasing' in e) && view === 'follow') zooming = true; };
+  const zoomEnds = () => {
+    if (!zooming) return;
+    zooming = false;
+    if (view !== 'follow') return;
+    kept = map.getZoom();
+    recenter.hidden = false;
+    // Not from within the event, as the map is still busy with it.
+    setTimeout(() => { if (!stopped && view === 'follow') center(); });
+  };
   /** How far along the route the car is drawn. */
   let drawnAt = 0, gliding = 0;
   /** From here on the route is drawn once. Before it, up to the car, it is drawn for every frame. */
@@ -304,7 +322,7 @@ export function startDrive(first: Route, store: Store, trip: Trip, start: [lon: 
     });
     voice.removeAttribute('aria-pressed');
     controls.replaceChildren(voice,
-      toggle('overview', 'Whole route', 'Whole route', view === 'overview', () => look(view === 'overview' ? 'follow' : 'overview')),
+      toggle('overview', 'Whole route', 'Overview', view === 'overview', () => look(view === 'overview' ? 'follow' : 'overview')),
       toggle('compass', 'Keep north up', 'North up', store.northUp, () => { store.northUp = !store.northUp; if (view === 'follow') center(); drawControls(); }),
       settings, ...(canReport ? [reporting] : []));
   }
@@ -473,6 +491,8 @@ export function startDrive(first: Route, store: Store, trip: Trip, start: [lon: 
     clearTimeout(trimming);
     drawNear([], []);
     map.off('dragstart', dragged);
+    map.off('zoomstart', zoomStarts);
+    map.off('zoomend', zoomEnds);
     document.removeEventListener('visibilitychange', stayAwake);
     void awake?.release();
     announcer.hush();
@@ -502,6 +522,8 @@ export function startDrive(first: Route, store: Store, trip: Trip, start: [lon: 
   recenter.onclick = () => look('follow');
   onSwipe((by) => peek((peeking ?? latest?.next ?? 0) + by));
   map.on('dragstart', dragged);
+  map.on('zoomstart', zoomStarts);
+  map.on('zoomend', zoomEnds);
   document.addEventListener('visibilitychange', stayAwake);
   stayAwake();
   // The first look comes soon, so that other ways show up early.

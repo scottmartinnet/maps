@@ -214,7 +214,7 @@ body.guiding #panel, body.guiding #area { display: none; }
 #offer .plain { display: flex; align-items: center; gap: 8px; background: var(--card); }
 #offer .main { background: var(--fill); color: #fff; }
 #controls { display: flex; gap: 6px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
-#guide #controls .icon { flex: 1; display: grid; justify-items: center; gap: 4px; border-radius: 9px; padding: 9px 2px; line-height: 1.2; font-size: 13px; }
+#guide #controls .icon { flex: 1; display: grid; justify-items: center; gap: 4px; border-radius: 9px; padding: 9px 2px; line-height: 1.2; text-align: center; font-size: 13px; }
 #guide #controls [aria-pressed=true] { background: var(--tint); color: var(--accent); }
 #options { padding: 6px 18px 14px; border-bottom: 1px solid var(--line); }
 #options small { display: none; }
@@ -239,6 +239,8 @@ body.guiding .me i { background: #1a73e8; border-width: 3px; }
 body.guiding .me i::after { content: ''; position: absolute; inset: 7px 9px 9px; background: #fff; clip-path: polygon(50% 0, 100% 100%, 50% 78%, 0 100%); }
 #guide #road { position: fixed; bottom: 34px; left: calc((100% - var(--dock)) / 2); translate: -50% 0; max-width: 46vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 4px 12px; border-radius: 8px; background: #14304a; color: #fff; font-size: 14px; font-weight: 600; }
 #guide #recenter { position: fixed; bottom: 34px; left: calc((100% - var(--dock)) / 2); translate: -50% 0; padding: 8px 18px; border: 1px solid var(--line); border-radius: 10px; color: var(--accent); font-weight: 500; }
+/* While the map still follows, only zoomed by hand, the name of the road stays below it. */
+#guide #road:not([hidden]) ~ #recenter { margin-bottom: 38px; }
 #ahead { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 4px 18px; }
 #ahead svg { width: 20px; height: 20px; }
 #ahead [aria-current] { background: var(--tint); box-shadow: 0 0 0 6px var(--tint); }

@@ -7,6 +7,7 @@ import { $, el } from './dom.ts';
 import { bearing } from './drive.ts';
 import type { Box, Place } from './places.ts';
 import type { Units } from './store.ts';
+import { APART, SHORT, STREET_NAMES, sizeOf } from './street-names.ts';
 import type { Served, TileId } from './traffic-tile.ts';
 
 type Point = [number, number];
@@ -48,12 +49,24 @@ maplibre.addProtocol('world', async ({ url }) => {
 const DAY = {
   background: '#dfe6e8', earth: '#f1f4f3', buildings: '#dde4e6', park_a: '#d5e6d6', park_b: '#bddcc3', wood_a: '#d2e4d4', wood_b: '#b9d9c0', scrub_a: '#d9e7dc', scrub_b: '#c5dfcb',
   school: '#e8ebe6', hospital: '#f0e6e6', industrial: '#e6eaec', pedestrian: '#eceff0', water: '#a5cbe0', zoo: '#cfe3d3', highway: '#c3d0da', highway_casing_late: '#a4b6c4', highway_casing_early: '#a4b6c4', bridges_highway: '#c3d0da',
+  major: '#ccd7df', bridges_major: '#ccd7df', link: '#ccd7df', bridges_link: '#ccd7df', major_casing_early: '#b9c6d0', major_casing_late: '#b9c6d0', link_casing: '#b9c6d0',
+  minor_a: '#d6dfe5', minor_b: '#d6dfe5', bridges_minor: '#d6dfe5', minor_casing: '#c6d1d9', minor_service: '#e1e7ea', other: '#e1e7ea',
+  roads_label_minor: '#3d4852', roads_label_major: '#3d4852',
 };
-const NIGHT = { background: '#0b141c', earth: '#111d28', buildings: '#0d1720', park_a: '#13272a', park_b: '#16302f', water: '#1f3f5c', highway: '#3f566a', bridges_highway: '#3f566a' };
+const NIGHT = {
+  background: '#0b141c', earth: '#111d28', buildings: '#0d1720', park_a: '#13272a', park_b: '#16302f', water: '#1f3f5c', highway: '#3f566a', bridges_highway: '#3f566a',
+  major: '#34495b', bridges_major: '#34495b', link: '#34495b', bridges_link: '#34495b', minor_a: '#2a3d4d', minor_b: '#2a3d4d', bridges_minor: '#2a3d4d', minor_service: '#1f2f3c', other: '#1f2f3c',
+  roads_label_minor: '#dbe3ea', roads_label_major: '#dbe3ea', roads_label_minor_halo: '#0b141c', roads_label_major_halo: '#0b141c',
+};
 export const dark = () => document.documentElement.hasAttribute('data-dark');
+let driving = false;
 function style(): maplibre.StyleSpecification {
   const here = new URL('.', location.href).href, look = dark() ? 'dark' : 'light', flavor = { ...namedFlavor(look), ...(dark() ? NIGHT : DAY) };
-  const [ground, ...near] = layers('protomaps', flavor, { lang: 'en' });
+  const [ground, ...plain] = layers('protomaps', flavor, { lang: 'en' });
+  const near = plain.map((l) => (l.id in STREET_NAMES && l.type === 'symbol' ? {
+    ...l, minzoom: STREET_NAMES[l.id].from, paint: { ...l.paint, 'text-halo-width': 1.6 },
+    layout: { ...l.layout, 'text-field': SHORT, 'text-font': ['Noto Sans Medium'], 'text-size': sizeOf(l.id, driving), 'symbol-spacing': APART },
+  } : l) as typeof l);
   // Closer up, the world is only seen where nothing is drawn over it. Its names there give way to those of an installed map.
   const far = layers('world', flavor, { lang: 'en' }).slice(1).filter((l) => (l.maxzoom ?? 24) > WORLD_ZOOM + 1)
     .map((l) => ({ ...l, id: `world_${l.id}`, minzoom: Math.max(l.minzoom ?? 0, WORLD_ZOOM + 1), layout: { ...l.layout, visibility: worldShown ? 'visible' : 'none' } }) as typeof l);
@@ -103,11 +116,15 @@ export function setData(id: string, features: Shape[]) {
   (map.getSource(id) as maplibre.GeoJSONSource | undefined)?.setData({ type: 'FeatureCollection', features });
 }
 
-const STREET_NAMES = ['roads_labels_minor', 'roads_labels_major'];
 /** With a route on the map, the names of streets go beside them: on the route they would be hard to read, and cut it into pieces. */
 function placeNames() {
   const beside = (drawn.get('chosen') ?? []).length > 0;
-  for (const id of STREET_NAMES) if (map.getLayer(id)) map.setLayoutProperty(id, 'text-offset', beside ? [0, 1.05] : [0, 0]);
+  for (const id in STREET_NAMES) if (map.getLayer(id)) map.setLayoutProperty(id, 'text-offset', beside ? [0, 1.05] : [0, 0]);
+}
+/** Makes the names of streets larger during a drive. */
+export function forDriving(on: boolean) {
+  driving = on;
+  for (const id in STREET_NAMES) if (map.getLayer(id)) map.setLayoutProperty(id, 'text-size', sizeOf(id, on));
 }
 
 /** Draws the background maps and gets ready for routes and places on top. */
@@ -150,7 +167,7 @@ async function drawMap() {
   await new Promise<void>((done) => { map.once('style.load', () => done()); });
   const labels = map.getStyle().layers.find((l) => l.type === 'symbol' && l.source === 'protomaps')?.id, own = colors();
   // The route goes under the names of streets.
-  const names = map.getLayer(STREET_NAMES[0]) ? STREET_NAMES[0] : labels;
+  const names = map.getLayer('roads_labels_minor') ? 'roads_labels_minor' : labels;
   placeNames();
   const source = (id: string) => map.addSource(id, { type: 'geojson', data: { type: 'FeatureCollection', features: drawn.get(id) ?? [] } });
   source('outline');
@@ -335,9 +352,9 @@ export function visibleBox(): Box {
   const a = map.unproject([p.left ?? 0, h - (p.bottom ?? 0)]), b = map.unproject([w - (p.right ?? 0), p.top ?? 0]);
   return [Math.min(a.lng, b.lng), Math.min(a.lat, b.lat), Math.max(a.lng, b.lng), Math.max(a.lat, b.lat)];
 }
-/** Keeps a moving car in the lower part of the map, so that more of the road ahead is in view. */
+/** Keeps a moving car in the lower part of the map, so that more of the road ahead is in view. The events have `chasing`, unlike those of moving it by hand. */
 export function chase(lon: number, lat: number, bearing: number, zoom: number, animate = true) {
-  map.easeTo({ center: [lon, lat], bearing, zoom, offset: [0, map.getContainer().clientHeight * 0.2], duration: 1100, easing: (t) => t, animate });
+  map.easeTo({ center: [lon, lat], bearing, zoom, offset: [0, map.getContainer().clientHeight * 0.2], duration: 1100, easing: (t) => t, animate }, { chasing: true });
 }
 /** `by` is the press that asked for it, which makes it count as moving the map by hand. `north` also turns the map north. */
 export function focus(lon: number, lat: number, zoom = Math.max(map.getZoom(), 15), { by, north, animate = true }: { by?: Event; north?: boolean; animate?: boolean } = {}) {
