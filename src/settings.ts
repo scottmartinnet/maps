@@ -6,7 +6,7 @@ import type { MapsPanel } from './maps-panel.ts';
 import { add, remove } from './plugins.ts';
 import { KEYS } from './keys.ts';
 import { AVOIDABLE, type Avoid } from './preferences.ts';
-import type { Store, Theme, Units, Voice } from './store.ts';
+import type { Store, Theme, Units } from './store.ts';
 import { canReport, openReport, recorder } from './usage.ts';
 import { DOWNLOAD } from './voice-files.ts';
 import { announcer, install, installed, readySound, removeVoices, sample } from './voice.ts';
@@ -118,7 +118,6 @@ export function prepareSettings(store: Store, maps: MapsPanel, changed: () => vo
     remove.hidden = true;
     if (!fetching) void installed().then((there) => { remove.hidden = !there; });
     return [el('label', { className: 'select' }, 'Voice', speaker),
-      select<Voice>('Say', [['all', 'Everything'], ['alerts', 'Only alerts'], ['off', 'Nothing']], store.voice, (v) => { store.voice = v; }),
       el('div', { className: 'row' }, listen, remove), voiceBar, voiceNote,
       el('p', { className: 'note', textContent: `The built-in voice is the one of this device. The others sound more natural. They need a download of ${Math.round(DOWNLOAD / 1e6)} MB, once for all of them with the same accent, and then work offline. This device makes their speech ahead of time and keeps it for other trips. What is not ready in time is said by the built-in voice.` })];
   }
