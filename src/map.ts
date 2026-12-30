@@ -4,8 +4,12 @@ import { layers, namedFlavor } from '@protomaps/basemaps';
 import { FileSource, PMTiles } from 'pmtiles';
 import { opened } from './back.ts';
 import { $, el } from './dom.ts';
+import { type Spot, smoothPlaces } from './curve.ts';
 import { bearing } from './drive.ts';
+import { turnAngle } from './graph.ts';
 import type { Box, Place } from './places.ts';
+import { SMOOTH_FROM } from './smooth-tile.ts';
+import type { Rough } from './smooth-worker.ts';
 import type { Units } from './store.ts';
 import { APART, SHORT, STREET_NAMES, sizeOf } from './street-names.ts';
 import type { Served, TileId } from './traffic-tile.ts';
@@ -18,10 +22,22 @@ maplibre.setWorkerUrl(mapWorker);
 maplibre.setWorkerCount(Math.max(1, Math.min(4, navigator.hardwareConcurrency - 1 || 1)));
 /** The background maps of all installed regions. Where two have the same tile, it is the same in both. */
 let backgrounds: PMTiles[] = [];
+let bender: Worker | null = null, sent = 0;
+const bending = new Map<number, { data: Uint8Array; done: (made: Uint8Array) => void }>();
+/** A tile with its roads bent. If that does not work, it is shown the way it is. */
+function bent(tile: TileId, data: Uint8Array): Promise<Uint8Array> {
+  if (tile[0] < SMOOTH_FROM) return Promise.resolve(data);
+  if (!bender) {
+    bender = new Worker(new URL('./smooth-worker.ts', import.meta.url), { type: 'module' });
+    bender.onmessage = ({ data: { id, made } }) => { bending.get(id)?.done(made); bending.delete(id); };
+    bender.onerror = (e) => { console.warn(e.message); for (const { data, done } of bending.values()) done(data); bending.clear(); };
+  }
+  return new Promise((done) => { bending.set(++sent, { data, done }); bender!.postMessage({ id: sent, tile, data } satisfies Rough); });
+}
 maplibre.addProtocol('installed', async ({ url }) => {
   const [z, x, y] = url.split('/').slice(-3).map(Number);
   // From far away it is the same everywhere, so that the edges of the installed maps do not show.
-  for (const b of [...(z <= WORLD_ZOOM ? [await world] : []), ...backgrounds]) { const tile = await b?.getZxy(z, x, y); if (tile) return { data: new Uint8Array(tile.data) }; }
+  for (const b of [...(z <= WORLD_ZOOM ? [await world] : []), ...backgrounds]) { const tile = await b?.getZxy(z, x, y); if (tile) return { data: await bent([z, x, y], new Uint8Array(tile.data)) }; }
   if (backgrounds.length > 0) { missing.add(`${z}/${x}/${y}`); showWorld(); }
   return { data: new Uint8Array() };
 });
@@ -93,8 +109,10 @@ function keepHeight() {
 keepHeight();
 addEventListener('resize', keepHeight);
 addEventListener('focusout', keepHeight);
+/** The car being followed, and how far the map was from it to begin with, which wears off along the way. The map asks for it as soon as it is made. */
+let chased: { pose: Pose; began: number; lon: number; lat: number; turn: number } | null = null;
 export const map = new maplibre.Map({
-  container: 'map', center: [-98, 39], zoom: 3.5, attributionControl: false, maxPitch: 0, pitchWithRotate: false, touchPitch: false, style: { version: 8, sources: {}, layers: [] },
+  container: 'map', center: [-98, 39], zoom: 3.5, attributionControl: false, transformCameraUpdate: chasing, maxPitch: 0, pitchWithRotate: false, touchPitch: false, style: { version: 8, sources: {}, layers: [] },
 });
 map.on('move', showWorld);
 map.addControl(new maplibre.AttributionControl({ compact: false }), 'bottom-right');
@@ -228,8 +246,16 @@ async function drawMap() {
 }
 
 let bubbles: maplibre.Marker[] = [];
+/** Routes, once bent like the roads they are on. */
+const curves = new WeakMap<Point[], Point[]>();
+function curved(points: Point[]): Point[] {
+  let made = curves.get(points);
+  if (!made) curves.set(points, made = smoothPlaces(points as Spot[]));
+  return made;
+}
 /** Draws the routes with a time on each. Clicking another one chooses it. */
-export function drawRoutes(routes: Line[], chosen: number, choose: (i: number) => void) {
+export function drawRoutes(rough: Line[], chosen: number, choose: (i: number) => void) {
+  const routes = rough.map((r) => ({ ...r, points: curved(r.points) }));
   setData('others', routes.flatMap((r, i) => (i === chosen ? [] : [lineFeature(r.points, i)])));
   setData('chosen', routes[chosen] ? [lineFeature(routes[chosen].points, chosen)] : []);
   bubbles.forEach((b) => b.remove());
@@ -271,7 +297,7 @@ let pickOther = (_i: number) => {};
 /** Shows other ways to go next to the route being driven, each with how it compares. */
 export function drawOthers(routes: Line[], choose: (i: number) => void) {
   pickOther = choose;
-  setData('others', routes.map((r, i) => lineFeature(r.points, i)));
+  setData('others', routes.map((r, i) => lineFeature(curved(r.points), i)));
   bubbles.forEach((b) => b.remove());
   bubbles = routes.map((r, i) => {
     const own = r.points.filter((p) => !(drawn.get('chosen') ?? []).some((f) => f.geometry.type === 'LineString' && f.geometry.coordinates.some((q) => q[0] === p[0] && q[1] === p[1])));
@@ -296,9 +322,9 @@ export function showTraffic(on: boolean) { for (const { id } of PAINTED) if (map
 export function serveTraffic(give: (id: TileId, signal: AbortSignal) => Promise<Served>) {
   maplibre.addProtocol('traffic', ({ url }, { signal }) => give(url.split('/').slice(-3).map(Number) as TileId, signal));
 }
-/** A tile of an installed background map. */
+/** A tile of an installed background map, as it is drawn. */
 export async function roadTile([z, x, y]: TileId): Promise<Uint8Array | null> {
-  for (const b of backgrounds) { const tile = await b.getZxy(z, x, y); if (tile) return new Uint8Array(tile.data); }
+  for (const b of backgrounds) { const tile = await b.getZxy(z, x, y); if (tile) return bent([z, x, y], new Uint8Array(tile.data)); }
   return null;
 }
 export const drawPlaces = (id: 'saved' | 'results', places: Place[]) => setData(id, places.map(placeFeature));
@@ -354,9 +380,28 @@ export function visibleBox(): Box {
 }
 /** How far below the middle of the map a moving car is, as a share of its height. */
 export const BELOW = 0.2;
-/** Keeps a moving car in the lower part of the map, so that more of the road ahead is in view. The events have `chasing`, unlike those of moving it by hand. */
-export function chase(lon: number, lat: number, bearing: number, zoom: number, animate = true) {
-  map.easeTo({ center: [lon, lat], bearing, zoom, offset: [0, map.getContainer().clientHeight * BELOW], duration: 1100, easing: (t) => t, animate }, { chasing: true });
+/** Where a moving car is and which way it goes, at a time in milliseconds. At `Infinity`, where it is on the way to. */
+export type Pose = (at: number) => { lon: number; lat: number; bearing: number };
+/** How long the map follows the car after each new position, in milliseconds: a little longer than it takes for the next one to come. */
+export const STRIDE = 1100;
+const below = () => map.getContainer().clientHeight * BELOW;
+/**
+ * Keeps a moving car in the lower part of the map, so that more of the road ahead is in view. In between, every frame is made for where
+ * the car is just then. The events have `chasing`, unlike those of moving the map by hand.
+ */
+export function chase(pose: Pose, zoom: number, animate = true) {
+  const { clientWidth, clientHeight } = map.getContainer(), began = performance.now(), to = pose(Infinity), now = pose(began), seen = map.unproject([clientWidth / 2, clientHeight / 2 + below()]);
+  chased = animate ? { pose, began, lon: seen.lng - now.lon, lat: seen.lat - now.lat, turn: turnAngle(now.bearing, (map.getBearing() + 360) % 360) } : null;
+  map.easeTo({ center: [to.lon, to.lat], bearing: to.bearing, zoom, offset: [0, below()], duration: STRIDE, easing: (t) => t, animate }, { chasing: true });
+}
+/** The map is moved by something else from here on. */
+export const letGo = () => { chased = null; };
+function chasing({ zoom }: { zoom: number }) {
+  if (!chased) return {};
+  const at = performance.now(), { lon, lat, bearing } = chased.pose(at), left = Math.max(0, 1 - (at - chased.began) / STRIDE), way = bearing + chased.turn * left;
+  // The middle of the map is that far ahead of the car.
+  const car = maplibre.MercatorCoordinate.fromLngLat([lon + chased.lon * left, lat + chased.lat * left]), ahead = below() / (512 * 2 ** zoom), turn = (way * Math.PI) / 180;
+  return { center: new maplibre.MercatorCoordinate(car.x + Math.sin(turn) * ahead, car.y - Math.cos(turn) * ahead).toLngLat(), bearing: way };
 }
 /** `by` is the press that asked for it, which makes it count as moving the map by hand. `north` also turns the map north. */
 export function focus(lon: number, lat: number, zoom = Math.max(map.getZoom(), 15), { by, north, animate = true }: { by?: Event; north?: boolean; animate?: boolean } = {}) {

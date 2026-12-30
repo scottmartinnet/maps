@@ -8,7 +8,7 @@ import { arrival, distance, duration, laneIcon, speed, speedUnit, stepIcon, step
 import { easing, framing } from './framing.ts';
 import { metersBetween } from './graph.ts';
 import { onMove, placeDot, releaseDot } from './location.ts';
-import { BELOW, appear, chase, drawAhead, drawNear, drawOthers, drawSlow, drawTurn, drawTurns, fit, focus, forDriving, map } from './map.ts';
+import { BELOW, STRIDE, appear, chase, drawAhead, drawNear, drawOthers, drawSlow, drawTurn, drawTurns, fit, focus, forDriving, letGo, map } from './map.ts';
 import type { Place } from './places.ts';
 import type { Route, Step } from './router.ts';
 import type { Store, Voice } from './store.ts';
@@ -20,6 +20,9 @@ const guide = $('#guide'), banner = $('#banner'), after = $('#after'), offer = $
 const LOOK = 60;
 /** A faster way is worth mentioning from this many seconds, and this share of what is left. */
 const WORTH = 120, WORTH_SHARE = 0.05;
+/** How much of the road before and after the car tells which way the map turns, in meters: what is driven in some seconds, within limits. And which way the car itself points. */
+const REACH = { seconds: 1.3, least: 14, most: 40, car: 7 };
+const clamp = (v: number, least: number, most: number) => Math.min(most, Math.max(least, v));
 /** Room to leave between the next turn and the edge of the map, in pixels. */
 const MARGIN = 60;
 /** Miles per hour over the limit that are let go. */
@@ -165,16 +168,26 @@ export function startDrive(first: Route, store: Store, trip: Trip, start: [lon: 
     const p = latest!, now = performance.now(), box = map.getContainer().getBoundingClientRect(), middle = box.top + box.height * (0.5 + BELOW);
     // On a phone the next step covers the top of the map.
     const covered = Math.max(box.top, ...[banner, after].map((part) => part.getBoundingClientRect()).filter((b) => b.height > 0 && b.left < box.right && b.right > box.left).map((b) => b.bottom));
-    const best = framing(drive, p.along, store.northUp ? 0 : p.bearing, { up: middle - covered - MARGIN, down: box.bottom - middle - MARGIN, side: box.width / 2 - MARGIN });
+    const best = framing(drive, p.along, pose(Infinity).bearing, { up: middle - covered - MARGIN, down: box.bottom - middle - MARGIN, side: box.width / 2 - MARGIN });
     zoomed = { level: near && zoomed ? easing(zoomed.level, best, Math.min(2, (now - zoomed.at) / 1000)) : best, at: now };
     return zoomed.level;
   };
   let zoomed: { level: number; at: number } | null = null;
   /** The map is at the car. From the whole route it goes there at once, and from then on it moves along. */
   let near = false;
+  /** The car on its way from one position to the next: how far along the route it was, how much further it goes, and since when. `reach` is how much of the road tells the map which way to turn. */
+  let way = { drive, to: null as Progress | null, from: 0, far: 0, began: 0, reach: REACH.least, more: 0 };
+  const gone = (at: number) => clamp((at - way.began) / STRIDE, 0, 1);
+  const pose = (at: number) => {
+    // Another route may have been chosen since.
+    const { drive } = way, { lost, lon, lat, bearing } = way.to!, t = gone(at), along = way.from + way.far * t;
+    if (lost) return { lon, lat, bearing: store.northUp ? 0 : bearing };
+    const s = drive.spot(along);
+    return { lon: s.lon, lat: s.lat, bearing: store.northUp ? 0 : drive.heading(along, way.reach + way.more * t) };
+  };
   const center = () => {
     if (!latest || zooming) return;
-    const { lon, lat, bearing } = latest, go = () => chase(lon, lat, store.northUp ? 0 : bearing, zoom(), near);
+    const go = () => chase(pose, zoom(), near);
     if (near) go(); else void appear(go);
     near = true;
   };
@@ -185,6 +198,7 @@ export function startDrive(first: Route, store: Store, trip: Trip, start: [lon: 
     // Going back first returns to the car, and only then ends the drive.
     if (to === 'follow') { const done = away; away = null; done?.(); } else away ??= opened(() => { away = null; if (!stopped) look('follow'); });
     if (to === 'follow') { kept = zoomed = null; zooming = false; }
+    if (to !== 'follow') letGo();
     recenter.hidden = to === 'follow';
     document.body.classList.toggle('overview', to === 'overview');
     showRoad();
@@ -195,7 +209,7 @@ export function startDrive(first: Route, store: Store, trip: Trip, start: [lon: 
   // Two fingers zoom.
   const dragged = (e: { originalEvent?: Event }) => { if (view !== 'free' && !(view === 'follow' && ((e.originalEvent as TouchEvent | undefined)?.touches?.length ?? 0) > 1)) look('free'); };
   // Not every turn of a wheel comes with its event, so whatever is not our own is by hand.
-  const zoomStarts = (e: object) => { if (!('chasing' in e) && view === 'follow') zooming = true; };
+  const zoomStarts = (e: object) => { if (!('chasing' in e) && view === 'follow') { zooming = true; letGo(); } };
   const zoomEnds = () => {
     if (!zooming) return;
     zooming = false;
@@ -212,7 +226,7 @@ export function startDrive(first: Route, store: Store, trip: Trip, start: [lon: 
   const drawCar = (along: number) => {
     drawnAt = along;
     const s = drive.spot(along);
-    placeDot(s.lon, s.lat, s.bearing);
+    placeDot(s.lon, s.lat, drive.heading(along, REACH.car));
     drawNear(drive.part(along, cut + 20), drive.slowParts(along, cut + 20));
     drawArrow();
   };
@@ -230,13 +244,14 @@ export function startDrive(first: Route, store: Store, trip: Trip, start: [lon: 
   /** Moves the car along the road between two positions, rather than in jumps. */
   const glide = (before: Progress | null, to: Progress) => {
     cancelAnimationFrame(gliding);
+    const from = drawnAt, far = to.along - from, began = performance.now(), jumps = to.lost || !before || before.lost || far < 0 || far > 500;
+    const reach = way.reach + way.more * gone(began), best = clamp((fix?.speed ?? 0) * REACH.seconds, REACH.least, REACH.most);
+    way = { drive, to, from: jumps ? to.along : from, far: jumps ? 0 : far, began, reach, more: best - reach };
     if (to.lost) { placeDot(to.lon, to.lat, to.bearing); return; }
-    const from = drawnAt, far = to.along - from, began = performance.now();
     if (to.along + Math.max(150, far * 2) > cut) drawRoute(to.along + Math.max(600, far * 6));
-    if (!before || before.lost || far < 0 || far > 500) { drawCar(to.along); return; }
-    // A little longer than it takes for the next position to come, so that the car does not stop in between.
+    if (jumps) { drawCar(to.along); return; }
     const frame = () => {
-      const t = Math.min(1, (performance.now() - began) / 1100);
+      const t = gone(performance.now());
       drawCar(from + far * t);
       if (t < 1) gliding = requestAnimationFrame(frame);
     };
@@ -498,6 +513,7 @@ export function startDrive(first: Route, store: Store, trip: Trip, start: [lon: 
     cancelAnimationFrame(gliding);
     clearTimeout(trimming);
     drawNear([], []);
+    letGo();
     map.off('dragstart', dragged);
     map.off('zoomstart', zoomStarts);
     map.off('zoomend', zoomEnds);

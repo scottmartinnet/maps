@@ -1,4 +1,5 @@
 /** Follows a route: where along it the car is, when it has left it, and what to say when. Knows nothing of the screen. */
+import { type Spot, bendPlaces } from './curve.ts';
 import { metersBetween, turnAngle } from './graph.ts';
 import { metersToStretch } from './places.ts';
 import type { Route } from './router.ts';
@@ -70,6 +71,12 @@ const SPEAK = {
 const GHOSTS = [{ usual: true, share: 1 }, { usual: false, share: 1 }, { usual: false, share: 0.7 }, { usual: false, share: 1.12 }];
 /** How far to look ahead for that, in seconds. */
 const AHEAD = 1200;
+/** Which piece a distance from the start is on, by where the pieces begin. */
+function piece(starts: number[], along: number): number {
+  let lo = 0, hi = starts.length - 1;
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (starts[mid] <= along) lo = mid; else hi = mid - 1; }
+  return Math.max(0, Math.min(lo, starts.length - 2));
+}
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
 export class Drive {
@@ -77,6 +84,10 @@ export class Drive {
   /** Meters from the start to each point, and to each step. */
   private far: number[] = [];
   private starts: number[] = [];
+  /** The route as it is drawn, with its bends: the points, how far along they are, and the direction from each on, counted on beyond a full turn. */
+  private line: Spot[] = [];
+  private lineFar: number[] = [];
+  private lineWay: number[] = [];
   private last: Fix | null = null;
   private coasted = 0;
   private segment = 0;
@@ -107,22 +118,55 @@ export class Drive {
     this.far = [0];
     for (let i = 1; i < p.length; i++) this.far.push(this.far[i - 1] + metersBetween(p[i - 1][0], p[i - 1][1], p[i][0], p[i][1]));
     this.starts = route.steps.map((s) => this.far[Math.min(s.at, p.length - 1)]);
+    const { points: settled, added: between } = bendPlaces(p);
+    this.line = settled.slice(0, 1);
+    this.lineFar = [0];
+    between.forEach((added, i) => {
+      // Points on top of each other have no direction.
+      if (this.far[i + 1] === this.far[i]) return;
+      // The curve is a little longer than the straight piece, but as far along at both ends.
+      const all = [settled[i], ...added, settled[i + 1]], long = all.slice(1).map((q, k) => metersBetween(all[k][0], all[k][1], q[0], q[1])), whole = long.reduce((a, b) => a + b, 0);
+      let gone = 0;
+      added.forEach((q, k) => { gone += long[k]; this.line.push(q); this.lineFar.push(this.far[i] + ((this.far[i + 1] - this.far[i]) * gone) / whole); });
+      this.line.push(settled[i + 1]);
+      this.lineFar.push(this.far[i + 1]);
+    });
+    this.lineWay = [];
+    for (let i = 1; i < this.line.length; i++) {
+      const way = bearing(this.line[i - 1], this.line[i]), last = this.lineWay[i - 2];
+      this.lineWay.push(last === undefined ? way : last + turnAngle(((last % 360) + 360) % 360, way));
+    }
   }
 
   /** The spot this many meters from the start, and the direction of the road there. */
   spot(along: number): { lon: number; lat: number; bearing: number; i: number } {
-    const { far, route: { points } } = this;
-    let lo = 0, hi = points.length - 1;
-    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (far[mid] <= along) lo = mid; else hi = mid - 1; }
-    let i = Math.max(0, Math.min(lo, points.length - 2));
+    const { far, line, lineFar } = this;
+    let i = piece(far, along);
     while (i > 0 && far[i + 1] === far[i]) i--;
-    const [a, b] = [points[i], points[i + 1]], length = far[i + 1] - far[i], t = length > 0 ? clamp((along - far[i]) / length, 0, 1) : 0;
+    const k = piece(lineFar, along), a = line[k], b = line[k + 1] ?? a, length = lineFar[k + 1] - lineFar[k], t = length > 0 ? clamp((along - lineFar[k]) / length, 0, 1) : 0;
     return { lon: a[0] + (b[0] - a[0]) * t, lat: a[1] + (b[1] - a[1]) * t, bearing: bearing(a, b), i };
+  }
+  /**
+   * Which way the road goes around a spot: the average from `reach` meters before it to as many after, where what is close counts most.
+   * It turns steadily, also where the road turns a corner.
+   */
+  heading(along: number, reach: number): number {
+    const { lineFar, lineWay } = this, last = lineWay.length - 1;
+    if (last < 0) return 0;
+    // How much of the average lies before a distance from the start.
+    const share = (at: number) => { const x = clamp((at - along) / reach, -1, 1); return x < 0 ? (1 + x) ** 2 / 2 : 1 - (1 - x) ** 2 / 2; };
+    let sum = 0, before = 0;
+    for (let i = Math.min(last, piece(lineFar, along - reach)); i <= last && before < 1; i++) {
+      const until = i === last ? 1 : share(lineFar[i + 1]);
+      sum += lineWay[i] * (until - before);
+      before = until;
+    }
+    return ((sum % 360) + 360) % 360;
   }
   /** The route between two distances from the start, with a point exactly at each end. */
   part(from: number, to: number): [number, number][] {
     const a = this.spot(clamp(from, 0, this.length)), b = this.spot(clamp(to, 0, this.length));
-    return to <= from ? [] : [[a.lon, a.lat], ...this.route.points.slice(a.i + 1, b.i + 1), [b.lon, b.lat]];
+    return to <= from ? [] : [[a.lon, a.lat], ...this.line.slice(piece(this.lineFar, from) + 1, piece(this.lineFar, to) + 1), [b.lon, b.lat]];
   }
   /** Where each step begins, in meters from the start. */
   get turns(): readonly number[] { return this.starts; }

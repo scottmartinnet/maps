@@ -6,7 +6,7 @@ import { type RoadShape, paint } from './traffic-paint.ts';
 import type { TileId } from './traffic-tile.ts';
 import { type Traffic, TrafficMap } from './traffic.ts';
 
-const SIZE = 4096;
+const SIZE = 8192;
 const ROADS = new Set(['highway', 'major_road', 'minor_road']);
 
 /** The roads as the background map draws them there. */
