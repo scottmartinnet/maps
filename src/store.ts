@@ -50,6 +50,9 @@ export class Store {
   /** Only matters where there is a source of traffic. */
   get traffic(): boolean { return this.read('traffic', false); }
   set traffic(traffic: boolean) { this.write('traffic', traffic); }
+  /** Whether the map shows pictures from the air. */
+  get aerial(): boolean { return this.read('aerial', false); }
+  set aerial(aerial: boolean) { this.write('aerial', aerial); }
   /** Whether to record how the app is used. Only if asked to: it is where someone drives. */
   get record(): boolean { return this.read('record', false); }
   set record(record: boolean) { this.write('record', record); }

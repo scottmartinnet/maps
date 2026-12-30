@@ -50,6 +50,7 @@ const ICONS = {
   parking: 'M5 3.5h14v17H5zM10 17V7.5h3a2.7 2.7 0 0 1 0 5.4h-3',
   next: 'M9 5l7 7-7 7',
   previous: 'M15 5l-7 7 7 7',
+  layers: 'M12 3.5l9 5-9 5-9-5zM3 13l9 5 9-5',
   locate: 'M12 5.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM12 2v3.5M12 18.5V22M2 12h3.5M18.5 12H22',
   start: 'M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10z',
   straight: 'M12 21V4M6.5 9.5L12 4l5.5 5.5',

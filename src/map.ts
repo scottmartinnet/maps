@@ -3,6 +3,8 @@ import mapWorker from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import { layers, namedFlavor } from '@protomaps/basemaps';
 import { FileSource, PMTiles } from 'pmtiles';
 import { opened } from './back.ts';
+import { USGS } from './aerial-tile.ts';
+import type { Made, Wanted } from './aerial-worker.ts';
 import { $, el } from './dom.ts';
 import { type Spot, smoothPlaces } from './curve.ts';
 import { bearing } from './drive.ts';
@@ -41,6 +43,46 @@ maplibre.addProtocol('installed', async ({ url }) => {
   if (backgrounds.length > 0) { missing.add(`${z}/${x}/${y}`); showWorld(); }
   return { data: new Uint8Array() };
 });
+/** The aerial view: not shown, on its way under the map, or shown in place of all but the names. */
+let aerial: 'off' | 'coming' | 'on' = 'off', wantsAerial = false, aerialFails = false, aerialSeen = false;
+/** How many pixels a tile of it has: twice as many for a screen that shows them. */
+const AERIAL = devicePixelRatio > 1 ? 1024 : 512;
+let darkroom: Worker | null = null;
+const developing = new Map<number, (made: ImageBitmap | null) => void>();
+maplibre.addProtocol('aerial', async ({ url }, { signal }) => {
+  if (!darkroom) {
+    darkroom = new Worker(new URL('./aerial-worker.ts', import.meta.url), { type: 'module' });
+    darkroom.onmessage = ({ data: { id, made } }: MessageEvent<Made>) => { developing.get(id)?.(made); developing.delete(id); };
+    darkroom.onerror = (e) => { console.warn(e.message); for (const done of developing.values()) done(null); developing.clear(); };
+  }
+  const id = ++sent, tile = url.split('/').slice(-3).map(Number) as TileId, post = (m: Wanted) => darkroom!.postMessage(m);
+  const made = await new Promise<ImageBitmap | null>((done, fail) => {
+    developing.set(id, done);
+    signal.addEventListener('abort', () => { if (!developing.delete(id)) return; post({ id }); fail(signal.reason); });
+    post({ id, tile, pixels: AERIAL });
+  });
+  // Without an answer to the first ones there is no connection, whatever the browser says.
+  if (made) aerialSeen = true; else { if (!aerialSeen) { aerialFails = true; changeAerial(); } throw new Error('No aerial picture'); }
+  return { data: made };
+});
+/** Shows the aerial view, or the map again. It needs a connection, and is not for driving. */
+export function showAerial(on: boolean) { wantsAerial = on; aerialFails = false; changeAerial(); }
+for (const change of ['online', 'offline']) addEventListener(change, () => { aerialFails = false; changeAerial(); });
+const hasAerial = () => wantsAerial && !aerialFails && !driving && navigator.onLine;
+/** The map stays until the pictures are there, so that nothing is empty for a moment. */
+function changeAerial() {
+  if (!map.getSource('measure') || hasAerial() === (aerial !== 'off')) return;
+  aerial = hasAerial() ? 'coming' : 'off';
+  recolor();
+  if (aerial === 'off') return;
+  const began = performance.now(), look = () => {
+    if (aerial !== 'coming') return;
+    if (!aerialSeen || (!map.isSourceLoaded('aerial') && performance.now() - began < 4000)) { setTimeout(look, 50); return; }
+    aerial = 'on';
+    recolor();
+  };
+  setTimeout(look, 50);
+}
 /** Tiles that no installed map has. */
 const missing = new Set<string>();
 let worldShown = true;
@@ -53,7 +95,7 @@ function showWorld() {
   for (let x = Math.floor(a.x * n); x <= c.x * n && !wanted; x++) for (let y = Math.floor(a.y * n); y <= c.y * n && !wanted; y++) wanted = missing.has(`${z}/${((x % n) + n) % n}/${y}`);
   if (wanted === worldShown) return;
   worldShown = wanted;
-  for (const id of map.getLayersOrder()) if (id.startsWith('world_')) map.setLayoutProperty(id, 'visibility', wanted ? 'visible' : 'none');
+  for (const id of map.getLayersOrder()) if (id.startsWith('world_')) map.setLayoutProperty(id, 'visibility', wanted && (aerial !== 'on' || map.getLayer(id)!.type === 'symbol') ? 'visible' : 'none');
 }
 /** A coarse map of the whole world that comes with the app (see tools/build-world.ts), for wherever no map is installed. */
 const WORLD_ZOOM = 5, world = fetch('world.pmtiles').then(async (r) => (r.ok ? new PMTiles(new FileSource(new File([await r.blob()], 'world'))) : null)).catch(() => null);
@@ -77,7 +119,7 @@ const NIGHT = {
 export const dark = () => document.documentElement.hasAttribute('data-dark');
 let driving = false;
 function style(): maplibre.StyleSpecification {
-  const here = new URL('.', location.href).href, look = dark() ? 'dark' : 'light', flavor = { ...namedFlavor(look), ...(dark() ? NIGHT : DAY) };
+  const here = new URL('.', location.href).href, night = dark() || aerial === 'on', look = night ? 'dark' : 'light', flavor = { ...namedFlavor(look), ...(night ? NIGHT : DAY) };
   const [ground, ...plain] = layers('protomaps', flavor, { lang: 'en' });
   const near = plain.map((l) => (l.id in STREET_NAMES && l.type === 'symbol' ? {
     ...l, minzoom: STREET_NAMES[l.id].from, paint: { ...l.paint, 'text-halo-width': 1.6 },
@@ -86,6 +128,9 @@ function style(): maplibre.StyleSpecification {
   // Closer up, the world is only seen where nothing is drawn over it. Its names there give way to those of an installed map.
   const far = layers('world', flavor, { lang: 'en' }).slice(1).filter((l) => (l.maxzoom ?? 24) > WORLD_ZOOM + 1)
     .map((l) => ({ ...l, id: `world_${l.id}`, minzoom: Math.max(l.minzoom ?? 0, WORLD_ZOOM + 1), layout: { ...l.layout, visibility: worldShown ? 'visible' : 'none' } }) as typeof l);
+  // Over the pictures, only the names are left of the map.
+  const over = aerial !== 'on' ? [...far, ...near] : [...far, ...near].map((l) => (l.type !== 'symbol' ? { ...l, layout: { ...l.layout, visibility: 'none' } }
+    : l.paint?.['text-color'] ? { ...l, paint: { ...l.paint, 'text-color': '#fff', 'text-halo-color': '#0b141c', 'text-halo-width': 1.6 } } : l) as typeof l);
   return {
     version: 8,
     glyphs: `${here}basemap/fonts/{fontstack}/{range}.pbf`,
@@ -93,8 +138,11 @@ function style(): maplibre.StyleSpecification {
     sources: {
       protomaps: { type: 'vector', tiles: ['installed://{z}/{x}/{y}'], maxzoom: 14, attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a>, <a href="https://docs.overturemaps.org/attribution/" target="_blank">Overture Maps Foundation</a>' },
       world: { type: 'vector', tiles: ['world://{z}/{x}/{y}'], maxzoom: WORLD_ZOOM },
+      aerial: { type: 'raster', tiles: ['aerial://{z}/{x}/{y}'], tileSize: 512, maxzoom: AERIAL > 512 ? 18 : 19, attribution: 'City of Austin, USDA, USGS' },
+      // Few and coarse, so there right away while the others are on their way.
+      'aerial-coarse': { type: 'raster', tiles: [USGS + '/{z}/{y}/{x}'], tileSize: 256, maxzoom: 13 },
     },
-    layers: [ground, ...far, ...near],
+    layers: [ground, ...['aerial-coarse', 'aerial'].map((id) => ({ id, type: 'raster' as const, source: id, layout: { visibility: aerial === 'off' ? 'none' as const : 'visible' as const } })), ...over],
   };
 }
 // The keyboard of a phone makes the page shorter. The map keeps its height behind it, as it would otherwise move to a new middle.
@@ -142,6 +190,7 @@ function placeNames() {
 /** Makes the names of streets larger during a drive. */
 export function forDriving(on: boolean) {
   driving = on;
+  changeAerial();
   for (const id in STREET_NAMES) if (map.getLayer(id)) map.setLayoutProperty(id, 'text-size', sizeOf(id, on));
 }
 
@@ -157,7 +206,7 @@ export async function prepareMap(files: File[]) {
 }
 /** The colors of our own layers that differ between light and dark. */
 function colors(): Record<string, Record<string, unknown>> {
-  const night = dark(), names = { 'text-color': night ? '#e8eaed' : '#202124', 'text-halo-color': night ? '#202124' : '#fff' };
+  const night = dark() || aerial === 'on', names = { 'text-color': night ? '#e8eaed' : '#202124', 'text-halo-color': night ? '#202124' : '#fff' };
   return {
     outline: { 'line-color': night ? '#ff9f5a' : '#ea5b0c' },
     others: { 'line-color': night ? '#5d7387' : '#8fa5b7' }, 'others-casing': { 'line-color': night ? '#374b5c' : '#6c8599' },
@@ -181,6 +230,7 @@ export function recolor() {
 }
 /** Draws everything, for the first time. */
 async function drawMap() {
+  if (hasAerial()) aerial = 'on';
   map.setStyle(style(), { diff: false });
   await new Promise<void>((done) => { map.once('style.load', () => done()); });
   const labels = map.getStyle().layers.find((l) => l.type === 'symbol' && l.source === 'protomaps')?.id, own = colors();
@@ -417,7 +467,7 @@ export async function appear(go: () => void, patience = 600) {
   const { classList } = map.getContainer(), began = performance.now();
   classList.add('away');
   go();
-  do await new Promise((next) => { setTimeout(next, 40); }); while (!(map.isSourceLoaded('protomaps') && map.isSourceLoaded('world')) && performance.now() - began < patience);
+  do await new Promise((next) => { setTimeout(next, 40); }); while (!['protomaps', 'world', ...(aerial === 'on' ? ['aerial'] : [])].every((id) => map.isSourceLoaded(id)) && performance.now() - began < patience);
   classList.remove('away');
 }
 /** Whether a spot would be in view, and not under the panel. */

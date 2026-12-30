@@ -24,7 +24,8 @@
     "misaki-js": "^0.2.0",
     "opening_hours": "^3.16.0",
     "pbf": "^5.2.1",
-    "pmtiles": "^4.5.0"
+    "pmtiles": "^4.5.0",
+    "proj4": "^2.23.1"
   },
   "devDependencies": {
     "@duckdb/node-api": "^2.0.1-r.2",

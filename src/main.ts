@@ -28,6 +28,7 @@ import { isNight } from './sun.ts';
 import type { Traffic } from './traffic.ts';
 import './traffic-layer.ts';
 import { canReport, openReport, prepareUsage, recorder } from './usage.ts';
+import { prepareAerial } from './aerial.ts';
 import { announcer, prepareVoice, readySound } from './voice.ts';
 import { words } from './words.ts';
 
@@ -233,6 +234,7 @@ if (pack) engine.open(packs).catch(failed);
 const last = store.view, [west, south, east, north] = pack && packs.every((p) => p.bbox[2] < -60) ? [0, 1, 2, 3].map((k) => (k < 2 ? Math.min : Math.max)(...packs.map((p) => p.bbox[k]))) : [-125, 24, -66, 50];
 if (last && last.lon > west && last.lon < east && last.lat > south && last.lat < north) map.jumpTo({ center: [last.lon, last.lat], zoom: last.zoom });
 else showRegion([west, south, east, north]);
+prepareAerial(store);
 await prepareMap(await engine.background(packs).catch(failed));
 // It comes into view in one piece, along with the buttons on it.
 void appear(() => {}, 2500).then(() => document.body.classList.remove('opening'));
