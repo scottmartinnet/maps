@@ -97,6 +97,8 @@ export function prepareSettings(store: Store, active: Pack[], openMaps: () => vo
     speaker.value = fetching || store.speaker;
     speaker.onchange = () => void useVoice(speaker.value);
     const listen = button('Listen', async () => {
+      // Puts it in order, if something is wrong with it.
+      if (store.speaker && announcer.problem) { void useVoice(store.speaker); return; }
       readySound();
       listen.disabled = true;
       await sample();
@@ -104,6 +106,7 @@ export function prepareSettings(store: Store, active: Pack[], openMaps: () => vo
       voiceNote.textContent = store.speaker ? announcer.problem : '';
     });
     listen.disabled = fetching !== '';
+    if (!fetching && store.speaker && announcer.problem) voiceNote.textContent = announcer.problem;
     const remove = button('Delete voices', async () => {
       store.speaker = '';
       await removeVoices();
@@ -115,7 +118,7 @@ export function prepareSettings(store: Store, active: Pack[], openMaps: () => vo
     return [el('label', { className: 'select' }, 'Voice', speaker),
       select<Voice>('Say', [['all', 'Everything'], ['alerts', 'Only alerts'], ['off', 'Nothing']], store.voice, (v) => { store.voice = v; }),
       el('div', { className: 'row' }, listen, remove), voiceBar, voiceNote,
-      el('p', { className: 'note', textContent: `The built-in voice is the one of this device. The others sound more natural. They need a download of ${Math.round(DOWNLOAD / 1e6)} MB, once for all of them, and then work offline. This device makes their speech ahead of time and keeps it for other trips. What is not ready in time is said by the built-in voice.` })];
+      el('p', { className: 'note', textContent: `The built-in voice is the one of this device. The others sound more natural. They need a download of ${Math.round(DOWNLOAD / 1e6)} MB, once for all of them with the same accent, and then work offline. This device makes their speech ahead of time and keeps it for other trips. What is not ready in time is said by the built-in voice.` })];
   }
   async function useVoice(id: string) {
     readySound();

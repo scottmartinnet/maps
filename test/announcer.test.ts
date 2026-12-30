@@ -90,6 +90,11 @@ test('keeps the clips used last, also after a restart', async () => {
   const again = new Clips(own, 2);
   await again.open();
   assert.deepEqual([again.has('a', 'One'), again.has('a', 'Two'), again.has('b', 'One')], [true, false, true]);
+  // Not those made by an older version of the app.
+  own.kept.set('a|Three', clip);
+  const later = new Clips(own, 2);
+  await later.open();
+  assert.ok(!later.has('a', 'Three') && !own.kept.has('a|Three') && later.has('b', 'One'));
   await again.clear();
   assert.equal(own.kept.size, 0);
 });
@@ -98,5 +103,6 @@ test('cuts off silence, and splits and words phrases for the voice', () => {
   assert.ok(Math.abs(trim(sound).length - (12000 + 24000 * 0.15)) <= 1);
   assert.equal(trim(new Float32Array(100)).length, 0);
   assert.deepEqual(parts('At the light, turn left onto St. Johns Avenue. Then turn right'), ['At the light, turn left onto St. Johns Avenue.', 'Then turn right']);
-  assert.equal(forKokoro('Take exit two thirty-seven-A for St. Johns Avenue on I-35'), 'Take exit two thirty-seven eigh for Saint Johns Avenue on I-35');
+  assert.deepEqual(['Take exit two thirty-seven-A for Airport Boulevard', 'Take exit two thirty-seven-B', 'Turn left onto Avenue A', 'Merge onto I-35 North', 'In a mile, make a U-turn'].map(forKokoro),
+    ['Take exit two thirty-seven eigh for Airport Boulevard', 'Take exit two thirty-seven B', 'Turn left onto Avenue eigh', 'Merge onto I-35 North', 'In a mile, make a U-turn']);
 });

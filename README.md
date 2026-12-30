@@ -63,8 +63,8 @@ makes it anew.
 - More places: [Overture Maps Foundation](https://overturemaps.org), see its [sources and licences](https://docs.overturemaps.org/attribution/)
 - Background tiles and style: [Protomaps](https://protomaps.com), drawn by [MapLibre](https://maplibre.org)
 - Opening hours: [opening_hours.js](https://github.com/opening-hours/opening_hours.js) (LGPL-3.0)
-- Voices: [Kokoro](https://github.com/hexgrad/kokoro) and kokoro-js (Apache-2.0), run by [Transformers.js](https://github.com/huggingface/transformers.js)
-  (Apache-2.0), with pronunciation by [eSpeak NG](https://github.com/espeak-ng/espeak-ng) (GPL-3.0) in phonemizer.js
+- Voices: [Kokoro](https://github.com/hexgrad/kokoro), run by [Transformers.js](https://github.com/huggingface/transformers.js), with
+  pronunciation by [misaki-js](https://github.com/CrealikaCom/misaki-js) (all Apache-2.0). Their [notices](public/voice-notices.txt)
 - Fonts: Noto Sans and Figtree (SIL Open Font License)
 
 ## License

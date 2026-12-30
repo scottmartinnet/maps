@@ -16,9 +16,11 @@ const CATALOG = 'data/packs/catalog.json';
  * Keeps the app itself on the device, so that it opens without a connection. Maps are kept by the app. A new version is fetched
  * in the background and used the next time the app is opened, never during a trip.
  */
+/** Only downloaded with a voice (see src/voice-worker.ts). */
+const VOICE = ['{us,gb}_{gold,silver}', 'bart-*', 'spacy-tokenizer', 'tagger'].map((name) => `assets/${name}-*.json`);
 const offline = VitePWA({
   registerType: 'prompt', injectRegister: 'script-defer',
-  workbox: { globPatterns: ['**/*.{html,js,mjs,css,woff2,json,png,svg,pbf,pmtiles}'], maximumFileSizeToCacheInBytes: 16e6, globIgnores: ['maps.json'], navigateFallbackDenylist: [/\/packs\//] },
+  workbox: { globPatterns: ['**/*.{html,js,mjs,css,woff2,json,png,svg,pbf,pmtiles}'], maximumFileSizeToCacheInBytes: 16e6, globIgnores: ['maps.json', ...VOICE], navigateFallbackDenylist: [/\/packs\//] },
   manifest: {
     name: 'Maps', short_name: 'Maps', display: 'standalone', background_color: '#edf2f4', theme_color: '#edf2f4',
     icons: [192, 512].map((n) => ({ src: `icon-${n}.png`, sizes: `${n}x${n}`, type: 'image/png', purpose: 'any' })),

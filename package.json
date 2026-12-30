@@ -18,8 +18,8 @@
     "@photostructure/tz-lookup": "^11.8.0",
     "@protomaps/basemaps": "^5.7.2",
     "idb-keyval": "^6.3.0",
-    "kokoro-js": "^1.2.1",
     "maplibre-gl": "^6.23.1",
+    "misaki-js": "^0.2.0",
     "opening_hours": "^3.16.0",
     "pmtiles": "^4.5.0"
   },

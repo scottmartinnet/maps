@@ -58,7 +58,7 @@ function start(): Worker {
     if ('progress' in data) { progress(data.progress); return; }
     const asked = waiting.get(data.id);
     waiting.delete(data.id);
-    if ('error' in data) asked?.fail(new Error(data.error === 'missing' ? 'Its files are no longer in this browser. Choose the voice again to download them.' : data.error));
+    if ('error' in data) asked?.fail(new Error(data.error === 'missing' ? 'Some files of this voice are not in this browser. Press Listen to download them.' : data.error));
     else asked?.done(data.clip);
     clearTimeout(leaving);
     if (waiting.size === 0) leaving = window.setTimeout(() => dismiss(''), IDLE);

@@ -7,6 +7,8 @@ export interface ClipShelf { keys(): Promise<string[]>; get(key: string): Promis
 
 /** When each clip was last used is kept under this key. */
 const USED = 'used';
+/** Goes up when phrases come to sound different. Those made before are left out. */
+const EDITION = 2;
 /** About 130 kB each. */
 const MOST = 1500;
 
@@ -21,9 +23,11 @@ export class Clips {
   open(): Promise<void> { return this.opened ??= this.load(); }
   private async load() {
     const [keys, used] = await Promise.all([this.shelf.keys(), this.shelf.get(USED)]), times = (used ?? {}) as Record<string, number>;
-    this.used = new Map(keys.filter((k) => k !== USED).map((k) => [k, times[k] ?? 0]));
+    const old = keys.filter((k) => k !== USED && !k.startsWith(`${EDITION}|`));
+    if (old.length > 0) await this.shelf.del(old);
+    this.used = new Map(keys.filter((k) => k !== USED && !old.includes(k)).map((k) => [k, times[k] ?? 0]));
   }
-  private key(speaker: string, text: string) { return `${speaker}|${text}`; }
+  private key(speaker: string, text: string) { return `${EDITION}|${speaker}|${text}`; }
   /** Only knows once it is open. */
   has(speaker: string, text: string): boolean { return this.used.has(this.key(speaker, text)); }
   async get(speaker: string, text: string, now = Date.now()): Promise<Clip | undefined> {

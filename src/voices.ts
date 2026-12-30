@@ -5,6 +5,6 @@ export const VOICES: Record<string, string[]> = {
   'British, female': ['bf_emma', 'bf_isabella', 'bf_alice', 'bf_lily'],
   'British, male': ['bm_fable', 'bm_george', 'bm_lewis', 'bm_daniel'],
 };
-/** What Kokoro would say wrongly, in other words. */
-export const forKokoro = (text: string) => text.replace(/([a-z])-([A-Z])\b/g, (_, before: string, letter: string) => `${before} ${letter === 'A' ? 'eigh' : letter}`).replace(/\bSt\. (?=[A-Z])/g, 'Saint ');
+/** What would be read wrongly, in other words: a single A is a letter here, as in "exit 237-A" or "Avenue A". */
+export const forKokoro = (text: string) => text.replace(/(?<=[a-z])-([A-Z])\b/g, ' $1').replace(/(?<=\w )A\b/g, 'eigh');
 export const voiceName = (id: string) => id.charAt(3).toUpperCase() + id.slice(4) + (id.startsWith('b') ? ' (British)' : '');
