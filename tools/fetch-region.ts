@@ -31,7 +31,8 @@ export function save(path: string, text: string) {
 export async function download(url: string, path: string) {
   console.log(`Downloading ${path}`);
   mkdirSync(dirname(path), { recursive: true });
-  await run('curl', ['-fL', '--silent', '--show-error', '--retry', '3', '-o', `${path}.part`, url]);
+  // Also when there is no connection, which curl does not try again by itself. It waits longer each time, for two minutes in all.
+  await run('curl', ['-fL', '--silent', '--show-error', '--retry', '7', '--retry-all-errors', '-o', `${path}.part`, url]);
   renameSync(`${path}.part`, path);
 }
 /** Files that were looked at in this run. Both halves of a state need some of the same. */
