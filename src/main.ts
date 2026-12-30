@@ -195,8 +195,11 @@ function wentBack() {
 setMode(view.at === 'trip');
 drawStops();
 show('Loading the map…');
+// The panel is shown once it has something in it, or if that takes long.
+const filled = () => document.body.classList.remove('filling');
+setTimeout(filled, 1000);
 
-const failed = (e: unknown): never => { show(e instanceof Error ? e.message : String(e)); throw e; };
+const failed = (e: unknown): never => { show(e instanceof Error ? e.message : String(e)); filled(); throw e; };
 /** The maps in use: the newest complete build of each. */
 const packs = (await engine.stored().catch(failed)).filter((s) => s.missing.length === 0).map((s) => s.pack)
   .filter((p, _, all) => !all.some((o) => o.id === p.id && o.version > p.version));
@@ -231,8 +234,8 @@ const last = store.view, [west, south, east, north] = pack && packs.every((p) =>
 if (last && last.lon > west && last.lon < east && last.lat > south && last.lat < north) map.jumpTo({ center: [last.lon, last.lat], zoom: last.zoom });
 else showRegion([west, south, east, north]);
 await prepareMap(await engine.background(packs).catch(failed));
-// It comes into view in one piece.
-void appear(() => {}, 2500);
+// It comes into view in one piece, along with the buttons on it.
+void appear(() => {}, 2500).then(() => document.body.classList.remove('opening'));
 // Older builds of the maps in use are no longer needed.
 void engine.tidy().catch(() => {});
 map.on('moveend', (e) => { if (e.originalEvent) panned = true; });
@@ -943,5 +946,6 @@ prepareUsage(store, () => ({ app: __BUILD__, maps: store.map, device: navigator.
 });
 void prepareLocation((e) => show(e.message));
 apply(view, !last || view.at === 'trip');
+filled();
 ends.forEach((p, i) => { if (p?.live) void useLocation(i); });
 if (pack) void store.renew((p) => engine.namedAt(p.title, p.lon, p.lat)).then(() => { if (view.at === 'start') render(); }).catch((e) => console.warn(e));

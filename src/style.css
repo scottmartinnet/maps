@@ -81,6 +81,9 @@ summary { cursor: pointer; color: var(--dim); font-size: 13px; }
 .bubble { background: var(--card); color: var(--text); font-weight: 600; font-size: 13px; padding: 3px 9px; border-radius: 9px; box-shadow: 0 1px 4px #0006; }
 .bubble.chosen { background: #bf4408; color: #fff; z-index: 1; }
 .via { width: 16px; height: 16px; border-radius: 50%; background: var(--card); border: 3px solid var(--accent); box-shadow: 0 1px 4px #0006; cursor: grab; }
+/* While the app opens, what is not complete yet is not shown, so that nothing moves around. */
+#panel > *, #fold, #shortcuts, .maplibregl-control-container { transition: opacity .25s; }
+.filling #panel > *, .filling #fold, .opening #shortcuts, .opening .maplibregl-control-container { opacity: 0; }
 /* Gone at once, back softly. */
 #map .maplibregl-canvas-container { transition: opacity .25s; }
 #map.away .maplibregl-canvas-container { opacity: 0; transition: none; }
@@ -299,6 +302,7 @@ body.guiding #fold { display: none; }
 @media (max-width: 700px) {
   :root { --dock: 0px; }
   #fold { display: none; }
+  .filling #panel { visibility: hidden; }
   #panel { inset: auto 0 0; width: auto; max-height: 100dvh; border: 0; border-radius: 14px 14px 0 0; box-shadow: 0 -2px 14px #14304a33; }
   #sheet, #suggestions { order: -1; flex: 0 1 auto; border-radius: 14px 14px 0 0 !important; }
   #sheet { max-height: calc(var(--tall, 100vh) * .45); min-height: min(var(--was, 0px), calc(var(--tall, 100vh) * .45)); }
