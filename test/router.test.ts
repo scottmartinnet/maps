@@ -288,6 +288,20 @@ test('says which side to keep to where a freeway splits, and which deck that is'
   // Toll lanes that leave it are no fork to someone who stays.
   assert.equal(fork({ toll: 'yes' }, {}, down), undefined);
 });
+test('says how much sooner one side of a split freeway gets to where both come together', () => {
+  const fast = { highway: 'motorway', oneway: 'yes', ref: 'I 1', maxspeed: '60 mph' }, link = { highway: 'motorway_link', oneway: 'yes' };
+  const keep = (other: Tags, to = '58,-1', rejoins = true) => {
+    const g = town([['In', ['0,-2', '0,0']], ['', ['0,0', '2,0'], link], ['', ['2,0', '6,0'], fast],
+      ['', ['6,0', '7,0.1', '39,0.1', rejoins ? '40,0' : '40,3'], { ...fast, ...other }], ['', ['6,0', '7,-0.1', '39,-0.1'], fast], ['', ['39,-0.1', '40,0'], fast],
+      ['', ['40,0', '50,0', '56,0'], fast], ['', ['50,0', '51,-1'], link], ['Out', ['51,-1', '60,-1']], ['', ['39,-0.1', '40,-1'], link], ['Early', ['40,-1', '42,-1']]]);
+    return drive(g, '0,-1', to).route!.steps.find((s) => s.kind.startsWith('keep'))!;
+  };
+  const slow = { maxspeed: '20 mph' }, there = (mph: number) => 3400 / (cruising(mph, true) * 0.44704 * TIMING.speedFactor[0]);
+  assert.equal(keep(slow).kind, 'keep right');
+  assert.ok(Math.abs(keep(slow).saves! - (there(20) - there(60))) < 5, `${keep(slow).saves}`);
+  // Not if the other side never comes back, comes back only after this route has left, or is another highway.
+  assert.deepEqual([keep(slow, '58,-1', false).saves, keep(slow, '41,-1').saves, keep({ ...slow, ref: 'I 2' }).saves], [undefined, undefined, undefined]);
+});
 test('sets off the way the car is already going', () => {
   const g = town([['Main', ['0,0', '2,0', '4,0']], ['Side', ['4,0', '4,2', '0,2', '0,0']]]);
   const engine = new Engine(g, noPlaces());

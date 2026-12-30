@@ -30,6 +30,8 @@ export interface Step {
   exit?: string; toward?: string;
   /** Which of two decks of a freeway to take. */
   deck?: 'upper' | 'lower';
+  /** Where a freeway splits and comes together again: how many seconds sooner this side gets there than the other. */
+  saves?: number;
   /** The lanes before the turn, from the left, and whether each one is right for it. */
   lanes?: Lane[];
   /** Where in the route's points this step begins. */
@@ -733,7 +735,7 @@ export class Router {
       else if (i <= turnaroundEnds) kind = null;
       if (kind) {
         steps.push({
-          kind, ...this.names(e), ...(i > 0 ? this.signs(before, e, kind) : {}), ...(kind.startsWith('keep') ? this.deck(before, e) : {}), at: points.length, meters: 0, seconds: 0, light: node !== null && node.l.lit[node.i] > 0,
+          kind, ...this.names(e), ...(i > 0 ? this.signs(before, e, kind) : {}), ...(kind.startsWith('keep') ? { ...this.deck(before, e), ...this.sooner(path, i) } : {}), at: points.length, meters: 0, seconds: 0, light: node !== null && node.l.lit[node.i] > 0,
           ...(node && !node.l.lit[node.i] && before.l.flags[before.i] & Flag.stop ? { stop: true } : {}),
           lon: node ? roads.lon(node) : start.lon, lat: node ? roads.lat(node) : start.lat,
         });
@@ -844,27 +846,58 @@ export class Router {
     }
     return [...sides];
   }
-  /** The freeways that go on from the end of a road, other than its ramps. */
-  private branches(a: Spot): Spot[] {
+  /** The freeways that go on from the end of a road, other than its ramps unless asked for. */
+  private branches(a: Spot, ramps = false): Spot[] {
     const n = this.roads.end(a), list: Spot[] = [];
     for (let k = n.l.index; k < LAYERS.length; k++) {
       const l = n.l.tile.layer(k);
       if (!l) continue;
       const at = l.base[n.l.index] + n.i;
-      for (let i = l.firstOut[at]; i < l.firstOut[at + 1]; i++) if (l.roadClass[i] === RoadClass.motorway && !(l.flags[i] & Flag.link)) list.push({ l, i });
+      for (let i = l.firstOut[at]; i < l.firstOut[at + 1]; i++) if (l.roadClass[i] === RoadClass.motorway && (ramps || !(l.flags[i] & Flag.link))) list.push({ l, i });
     }
     return list;
   }
-  /** Where a freeway splits in two, the side to keep to. Toll lanes beside it are no fork to someone who does not take them. */
+  /** The other branches where a freeway splits. Toll lanes beside it do not count for someone who does not take them. */
+  private others(a: Spot, b: Spot): Spot[] {
+    const toll = ({ l, i }: Spot) => (l.flags[i] & Flag.toll) !== 0;
+    return this.branches(a).filter((e) => (e.l !== b.l || e.i !== b.i) && (toll(b) || !toll(e)));
+  }
+  /** Where a freeway splits in two, the side to keep to. */
   private fork(a: Spot, b: Spot): 'keep left' | 'keep right' | null {
     const freeway = (e: Spot) => classOf(e) === RoadClass.motorway && !isLink(e);
     if (!freeway(a) || !freeway(b)) return null;
-    const toll = ({ l, i }: Spot) => (l.flags[i] & Flag.toll) !== 0;
-    const other = this.branches(a).find((e) => (e.l !== b.l || e.i !== b.i) && (toll(b) || !toll(e)));
+    const [other] = this.others(a, b);
     if (!other) return null;
     // They part slowly, so what counts is where each one is a little further on.
     const [mine, theirs] = [b, other].map((e) => { const from = this.roads.points(e)[0], to = this.aLittleOn(e); return bearing(...from, ...to); });
     return turnAngle(theirs, mine) < 0 ? 'keep left' : 'keep right';
+  }
+  /** At a fork onto path[i], what that side saves if the others are the same highway and come back to this route before it leaves the freeway. */
+  private sooner(path: Spot[], i: number): Pick<Step, 'saves'> {
+    const { roads } = this, a = path[i - 1], b = path[i], numbers = this.numbers(b), id = ({ l, i: k }: Spot) => l.first + k;
+    const same = (e: Spot) => classOf(e) === RoadClass.motorway && (isLink(e) || this.numbers(e).some((n) => numbers.includes(n)));
+    const cost = (from: Spot, e: Spot) => { this.ready(e.l); this.between(from, e); return this.moveSeconds + this.time(e.l, e.i); };
+    // When this route gets to each junction. The last road is left out: the trip ends somewhere along it.
+    const mine = new Map<number, number>();
+    let seconds = 0, meters = 0;
+    for (let k = i; k < path.length - 1 && same(path[k]) && meters < REJOINS; k++) {
+      seconds += cost(path[k - 1], path[k]);
+      meters += path[k].l.meters[path[k].i];
+      mine.set(id(roads.end(path[k])), seconds);
+    }
+    const heap = new Heap(), found: { e: Spot; seconds: number; meters: number }[] = [], seen = new Set<number>();
+    const put = (from: Spot, e: Spot, seconds: number, meters: number) => {
+      if (same(e) && meters < REJOINS && !seen.has(id(e))) heap.push(found.push({ e, seconds: seconds + cost(from, e), meters: meters + e.l.meters[e.i] }) - 1, found[found.length - 1].seconds);
+    };
+    for (const e of this.others(a, b)) put(a, e, 0, 0);
+    while (heap.size > 0) {
+      const { e, seconds, meters } = found[heap.pop()], there = mine.get(id(roads.end(e)));
+      if (there !== undefined) return seconds > there ? { saves: seconds - there } : {};
+      if (seen.has(id(e))) continue;
+      seen.add(id(e));
+      for (const next of this.branches(e, true)) put(e, next, seconds, meters);
+    }
+    return {};
   }
   private aLittleOn(e: Spot): [number, number] {
     const points = this.roads.points(e);
@@ -1004,6 +1037,8 @@ export class Router {
 const FRONT = { lane: 25, street: 10 };
 /** How far two branches of a freeway are followed to see whether one is above the other, and how close together they have to be, in meters. */
 const DECK = 2500, STACKED = 30;
+/** Branches of a freeway that have not come together again after this many meters are different ways to go. */
+const REJOINS = 15000;
 const DECK_SIGN = /\b(upper|lower) (?:level|deck)\b/i;
 /** How close to the end side streets are of interest, in meters. */
 const CLOSE = 300;

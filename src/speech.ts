@@ -35,7 +35,12 @@ export function maneuver(route: Route, i: number, short = false): string {
     case 'start': return '';
     case 'arrive': return '';
     case 'straight': return `continue${onto}`;
-    case 'keep left': case 'keep right': return `${s.kind}${s.deck ? ` for the ${s.deck} deck of ${road(s.name)}` : onto}${toward}`;
+    case 'keep left': case 'keep right': {
+      // Both sides go to the same place, so what matters is why to take this one.
+      const saves = Math.round(s.saves ?? 0), minutes = Math.floor(saves / 60);
+      if (saves > 0) return `stay ${s.kind.slice(5)}${s.deck ? ` for the ${s.deck} deck` : ''} to save ${minutes === 0 ? 'less than a minute' : `an estimated ${minutes} minute${minutes > 1 ? 's' : ''}`}`;
+      return `${s.kind}${s.deck ? ` for the ${s.deck} deck of ${road(s.name)}` : onto}${toward}`;
+    }
     case 'merge': return `merge${onto || ' onto the freeway'}`;
     case 'exit': return s.exit ? `take exit ${spokenNumber(s.exit)}${toward || (short || !s.name ? '' : ` for ${road(s.name)}`)}` : `take the exit${toward || (signs ? ` toward ${signs.split(' and ')[0]}` : onto)}`;
     case 'ramp': return `take the ramp${signs ? ` toward ${short ? signs.split(' and ')[0] : signs}` : onto}`;
@@ -49,7 +54,7 @@ export function maneuver(route: Route, i: number, short = false): string {
 function withLanes(route: Route, i: number, short = false): string {
   const lanes = lanesFor(route.steps[i]), what = maneuver(route, i, short);
   // At a fork, the lanes say which way to keep.
-  if (lanes && /^keep \w+ (for|to stay)/.test(what)) return `use ${lanes} ${what.replace(/^keep \w+ /, '')}`;
+  if (lanes && /^(keep|stay) \w+ (for|to (stay|save))/.test(what)) return `use ${lanes} ${what.replace(/^\w+ \w+ /, '')}`;
   return lanes && !what.startsWith('at the') ? `use ${lanes} to ${what}` : what;
 }
 

@@ -219,3 +219,15 @@ test('words a turn by its lights, stop signs, lanes and what follows', () => {
   assert.equal(atTurn(home, 1, false), 'Welcome home');
   assert.equal(ahead(home, 1, 800, 0), 'In half a mile, you will be home');
 });
+test('says what one side of a split freeway saves, if anything', () => {
+  const say = (more: object) => {
+    const steps = [step('start', 'I 35', 0, 5000, 200), { ...step('keep left', 'I 35', 1, 5000, 200), ...more }, step('arrive', '', 2, 0, 0)];
+    return ahead({ steps } as never, 1, 805, 0);
+  };
+  assert.equal(say({ saves: 190 }), 'In half a mile, stay left to save an estimated 3 minutes');
+  assert.equal(say({ saves: 70, deck: 'lower', toward: 'Dean Keeton Street' }), 'In half a mile, stay left for the lower deck to save an estimated 1 minute');
+  const lanes = [true, true, false, false].map((use) => ({ ways: [], use }));
+  assert.equal(say({ saves: 190, lanes }), 'In half a mile, use the left 2 lanes to save an estimated 3 minutes');
+  assert.equal(say({ saves: 40, deck: 'lower' }), 'In half a mile, stay left for the lower deck to save less than a minute');
+  assert.equal(say({ saves: 0.3, deck: 'lower' }), 'In half a mile, keep left for the lower deck of I-35');
+});
