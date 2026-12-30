@@ -2,11 +2,11 @@
 import { VectorTile } from '@mapbox/vector-tile';
 import { fromGeojsonVt } from '@maplibre/vt-pbf';
 import { PbfReader } from 'pbf';
-import type { TileId } from './traffic-view.ts';
 import { type RoadShape, paint } from './traffic-paint.ts';
+import type { TileId } from './traffic-tile.ts';
 import { type Traffic, TrafficMap } from './traffic.ts';
 
-const known = new Map<number, TrafficMap>(), SIZE = 4096;
+const SIZE = 4096;
 const ROADS = new Set(['highway', 'major_road', 'minor_road']);
 
 /** The roads as the background map draws them there. */
@@ -30,14 +30,9 @@ export function paintTile(roads: Uint8Array, id: TileId, traffic: TrafficMap): U
   return features.length === 0 ? new Uint8Array() : fromGeojsonVt({ traffic: { features } } as never, { version: 2, extent: SIZE });
 }
 
-export type Message = { keep: number; traffic: Traffic } | { drop: number } | { paint: number; tile: TileId; roads: Uint8Array; with: number };
+export interface Message { paint: number; tile: TileId; roads: Uint8Array; traffic: Traffic }
 if (typeof self !== 'undefined' && 'postMessage' in self) self.onmessage = ({ data }: MessageEvent<Message>) => {
-  if ('keep' in data) known.set(data.keep, new TrafficMap(data.traffic));
-  else if ('drop' in data) known.delete(data.drop);
-  else {
-    const traffic = known.get(data.with);
-    let made = new Uint8Array() as Uint8Array;
-    try { if (traffic) made = paintTile(data.roads, data.tile, traffic); } catch (e) { console.warn(e); }
-    (self as unknown as Worker).postMessage({ painted: data.paint, made }, [made.buffer]);
-  }
+  let made = new Uint8Array() as Uint8Array;
+  try { made = paintTile(data.roads, data.tile, new TrafficMap(data.traffic)); } catch (e) { console.warn(e); }
+  (self as unknown as Worker).postMessage({ painted: data.paint, made }, [made.buffer]);
 };

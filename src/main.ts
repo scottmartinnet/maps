@@ -11,7 +11,7 @@ import { closing } from './hours.ts';
 import type { MapMouseEvent } from 'maplibre-gl';
 import { currentPlace, follow, lastPosition, onPosition, prepareLocation } from './location.ts';
 import { metersBetween } from './graph.ts';
-import { type Camera, type End, appear, camera, dark, drawOutline, drawPlaces, drawRoutes, drawSlow, chooseOther, fit, focus, goTo, hit, include, map, marker, onRouteDrag, prepareMap, recolor, sees, setScale, showMenu, showRegion, viaMarker, visibleBox } from './map.ts';
+import { type Camera, type End, appear, camera, dark, drawOutline, drawPlaces, drawRoutes, drawSlow, chooseOther, fit, focus, goTo, hit, include, map, marker, onRouteDrag, prepareMap, recolor, sees, setScale, showMenu, showRegion, showTraffic, viaMarker, visibleBox } from './map.ts';
 import { prepareMaps } from './maps-panel.ts';
 import { addPoint, measuring, stopMeasuring } from './measure.ts';
 import { buildOf } from './pack.ts';
@@ -23,7 +23,7 @@ import { prepareSettings } from './settings.ts';
 import { type Saved, Store } from './store.ts';
 import { isNight } from './sun.ts';
 import type { Traffic } from './traffic.ts';
-import { showTraffic } from './traffic-layer.ts';
+import './traffic-layer.ts';
 import { canReport, openReport, prepareUsage, recorder } from './usage.ts';
 import { announcer, prepareVoice, readySound } from './voice.ts';
 import { words } from './words.ts';
@@ -223,7 +223,6 @@ let live = false;
 /** The traffic the last routes were worked out with. */
 let counted: Traffic | null = null;
 const drawTraffic = () => showTraffic(trafficOn());
-setInterval(() => { if (trafficOn() && document.visibilityState === 'visible') drawTraffic(); }, 120_000);
 /** Marks the one that is home. */
 const withHome = (stops: Place[]) => stops.map((p) => (store.savedAs(p).includes('home') ? { ...p, home: true } : p));
 async function findRoutes(places: Place[], tell: (share: number) => void): Promise<Choice[]> {

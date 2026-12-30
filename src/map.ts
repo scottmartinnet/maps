@@ -7,7 +7,7 @@ import { $, el } from './dom.ts';
 import { bearing } from './drive.ts';
 import type { Box, Place } from './places.ts';
 import type { Units } from './store.ts';
-import { CLOSEST, FURTHEST, type TileId } from './traffic-view.ts';
+import type { Served, TileId } from './traffic-tile.ts';
 
 type Point = [number, number];
 type Line = { points: Point[]; label: string };
@@ -176,7 +176,8 @@ async function drawMap() {
   }, names);
   map.addLayer({ id: 'near', ...near, paint: { ...own.near, 'line-width': 6 } }, names);
   // Right on top of each kind of road and as wide, so that it is the road that has the color, also where another one crosses over it.
-  map.addSource('traffic', { type: 'vector', tiles: ['traffic://{z}/{x}/{y}'], minzoom: FURTHEST, maxzoom: CLOSEST });
+  // The closest tiles there are, and those from furthest away that show traffic. Closer views enlarge the closest.
+  map.addSource('traffic', { type: 'vector', tiles: ['traffic://{z}/{x}/{y}'], minzoom: 9, maxzoom: 14 });
   for (const { kind, id } of PAINTED) {
     const order = map.getLayersOrder(), next = order[order.indexOf(id) + 1], [type, curve, zoom, ...stops] = map.getPaintProperty(id, 'line-width') as [string, unknown, unknown, ...number[]];
     // From far away a road is thinner than a color can be seen.
@@ -257,12 +258,10 @@ export function drawTurns(list: { lon: number; lat: number; text: string; icon: 
 /** Which kinds of roads show traffic, and the layers of the background map that draw them. */
 const PAINTED = ['highway', 'major', 'link', 'minor'].flatMap((kind) => ['roads', 'roads_tunnels', 'roads_bridges'].map((part) => ({ kind, part, id: `${part}_${kind}` })));
 /** Whether the traffic is on the map. */
-export function showTrafficLayers(on: boolean) { for (const { id } of PAINTED) if (map.getLayer(`traffic-${id}`)) map.setLayoutProperty(`traffic-${id}`, 'visibility', on ? 'visible' : 'none'); }
-/** Has these tiles painted again. Until then they stay as they are. */
-export const refreshTraffic = (tiles: TileId[]) => { if (map.getSource('traffic')) map.refreshTiles('traffic', tiles.map(([z, x, y]) => ({ z, x, y }))); };
-/** `paint` gives the traffic of a tile. */
-export function serveTraffic(paint: (id: TileId, signal: AbortSignal) => Promise<Uint8Array>) {
-  maplibre.addProtocol('traffic', async ({ url }, { signal }) => ({ data: await paint(url.split('/').slice(-3).map(Number) as TileId, signal) }));
+export function showTraffic(on: boolean) { for (const { id } of PAINTED) if (map.getLayer(`traffic-${id}`)) map.setLayoutProperty(`traffic-${id}`, 'visibility', on ? 'visible' : 'none'); }
+/** `give` has the traffic of a tile. The map asks while it moves, for the tiles that come into view, and again when they expire. */
+export function serveTraffic(give: (id: TileId, signal: AbortSignal) => Promise<Served>) {
+  maplibre.addProtocol('traffic', ({ url }, { signal }) => give(url.split('/').slice(-3).map(Number) as TileId, signal));
 }
 /** A tile of an installed background map. */
 export async function roadTile([z, x, y]: TileId): Promise<Uint8Array | null> {
