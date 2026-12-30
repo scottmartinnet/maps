@@ -735,7 +735,7 @@ export class Router {
       else if (i <= turnaroundEnds) kind = null;
       if (kind) {
         steps.push({
-          kind, ...this.names(e), ...(i > 0 ? this.signs(before, e, kind) : {}), ...(kind.startsWith('keep') ? { ...this.deck(before, e), ...this.sooner(path, i) } : {}), at: points.length, meters: 0, seconds: 0, light: node !== null && node.l.lit[node.i] > 0,
+          kind, ...this.names(e), ...(i > 0 ? this.signs(before, e, kind, kind === 'roundabout' ? path.slice(i).find((x) => !(x.l.flags[x.i] & Flag.roundabout)) : e) : {}), ...(kind.startsWith('keep') ? { ...this.deck(before, e), ...this.sooner(path, i) } : {}), at: points.length, meters: 0, seconds: 0, light: node !== null && node.l.lit[node.i] > 0,
           ...(node && !node.l.lit[node.i] && before.l.flags[before.i] & Flag.stop ? { stop: true } : {}),
           lon: node ? roads.lon(node) : start.lon, lat: node ? roads.lat(node) : start.lat,
         });
@@ -786,14 +786,16 @@ export class Router {
     return { edges, points, meters, seconds, delay, penaltySeconds, penalties, steps, stretches, halts, corners, legs: [{ edges, start, end }], explored };
   }
 
-  /** What the signs say about going from a to b. */
-  private signs(a: Spot, b: Spot, kind: Step['kind']): Pick<Step, 'exit' | 'toward' | 'lanes'> {
+  /** What the signs say about going from a to b. `out` is where that leads: for a roundabout, the road after it. */
+  private signs(a: Spot, b: Spot, kind: Step['kind'], out = b): Pick<Step, 'exit' | 'toward' | 'lanes'> {
     const there = this.roads.note(b), here = this.roads.note(a)?.lanes;
     const leaves = kind === 'exit' || kind === 'ramp' || kind.startsWith('keep');
     const signs = { exit: kind === 'exit' ? there?.exit : undefined, toward: leaves ? there?.toward?.split(' / ').filter((x) => !DECK_SIGN.test(x)).join(' / ') || undefined : undefined };
     if (!here || here.length < 2) return signs;
-    const angle = turnAngle(this.arriving(a), this.leaving(b)), way = laneWays(kind, angle);
+    const angle = turnAngle(this.arriving(a), this.leaving(out));
     const lanes = here.map((l) => ({ ways: l.split(';').map((w) => (w === '' || w === 'none' ? 'through' : w)), use: false }));
+    // Where turning around has its own lane, it is that one and not the others to the left.
+    const way = laneWays(kind, angle).find((ways) => lanes.some((l) => l.ways.some((w) => ways.includes(w)))) ?? [];
     for (const l of lanes) l.use = l.ways.some((w) => way.includes(w));
     return lanes.some((l) => l.use) && lanes.some((l) => !l.use) ? { ...signs, lanes } : signs;
   }
@@ -1062,14 +1064,17 @@ function connector(path: Spot[], i: number): { end: number; meters: number } {
   return { end, meters };
 }
 
-/** The lane markings that suit a turn. */
-function laneWays(kind: Step['kind'], angle: number): string[] {
-  if (kind === 'u-turn') return ['reverse', 'left'];
-  if (kind.startsWith('keep')) return kind === 'keep left' ? ['slight_left', 'left'] : ['slight_right', 'right'];
-  if (kind === 'exit' || kind === 'ramp' || kind.startsWith('slight')) return angle < 0 ? ['slight_left', 'left'] : ['slight_right', 'right'];
-  if (kind.endsWith('left')) return ['left', 'sharp_left'];
-  if (kind.endsWith('right')) return ['right', 'sharp_right'];
-  return ['through'];
+/** The lane markings that suit a turn. If no lane has the first ones, the next ones count. */
+function laneWays(kind: Step['kind'], angle: number): string[][] {
+  const slightly = angle < 0 ? ['slight_left', 'left'] : ['slight_right', 'right'];
+  if (kind === 'u-turn') return [['reverse'], ['left']];
+  if (kind === 'turnaround') return [['reverse'], slightly];
+  if (kind === 'roundabout') return Math.abs(angle) > 150 ? [['reverse'], ['left']] : Math.abs(angle) < 45 ? [['through']] : [slightly];
+  if (kind.startsWith('keep')) return [kind === 'keep left' ? ['slight_left', 'left'] : ['slight_right', 'right']];
+  if (kind === 'exit' || kind === 'ramp' || kind.startsWith('slight')) return [slightly];
+  if (kind.endsWith('left')) return [['left', 'sharp_left']];
+  if (kind.endsWith('right')) return [['right', 'sharp_right']];
+  return [['through']];
 }
 
 /** The part of a line between two fractions of its length. */

@@ -271,6 +271,26 @@ test('reads exits and lanes off the signs', () => {
   assert.deepEqual([step.exit, step.toward, step.name], ['12A', 'Oak Street / Elm Street', 'Oak Street']);
   assert.deepEqual(step.lanes!.map((l) => l.use), [false, false, true]);
 });
+test('marks the lanes for turning around, and for the way out of a roundabout', () => {
+  const back = (lanes: string) => {
+    const wide = { oneway: 'yes', highway: 'secondary' }, g = town([
+      ['Out', ['0,0', '2,0'], { ...wide, 'turn:lanes': lanes }], ['Out', ['2,0', '4,0'], wide], ['Home', ['4,1', '2,1', '0,1'], wide],
+      ['', ['2,0', '2.4,0.3', '2.4,0.7', '2,1'], { oneway: 'yes', highway: 'secondary_link' }],
+    ]);
+    return drive(g, '1,0', '1,1').route!.steps.find((s) => s.kind === 'turnaround')!.lanes?.map((l) => l.use);
+  };
+  assert.deepEqual(back('reverse|left|through|right'), [true, false, false, false]);
+  assert.deepEqual(back('reverse;through|through|right'), [true, false, false]);
+  assert.deepEqual(back('left|through|through'), [true, false, false]);
+  assert.equal(back('through|through|right'), undefined);
+
+  const ring = town([
+    ['In', ['0,0', '1.7,0'], { oneway: 'yes', 'turn:lanes': 'left|through|right' }], ['', ['1.7,0', '2,-0.3', '2.3,0', '2,0.3', '1.7,0'], { junction: 'roundabout', oneway: 'yes' }],
+    ['South', ['2,-0.3', '2,-2']], ['East', ['2.3,0', '4,0']], ['North', ['2,0.3', '2,2']],
+  ]);
+  const round = (to: string) => drive(ring, '1,0', to).route!.steps.find((s) => s.kind === 'roundabout')!.lanes!.map((l) => l.use);
+  assert.deepEqual([round('2,1.5'), round('3.5,0'), round('2,-1.5')], [[true, false, false], [false, true, false], [false, false, true]]);
+});
 test('says which side to keep to where a freeway splits, and which deck that is', () => {
   const fast = { highway: 'motorway', oneway: 'yes', ref: 'I 1' };
   const fork = (upper: Tags, lower: Tags, to = '40,0') => {
