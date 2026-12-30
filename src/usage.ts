@@ -34,7 +34,7 @@ export function openReport() {
   const pressed = Date.now(), before = shown();
   const text = el('textarea', { rows: 4, placeholder: 'What is wrong?', ariaLabel: 'What is wrong?', required: true });
   const send = el('button', { className: 'plain main', textContent: 'Send' }), cancel = el('button', { type: 'button', className: 'plain', textContent: 'Cancel' });
-  const note = el('p', { className: 'note', role: 'status', textContent: 'Your trip, the traffic and your positions of the last few minutes are sent with it to the makers of this app.' });
+  const note = el('p', { className: 'note', role: 'status', textContent: 'Your trip, the traffic and your positions of the last few minutes are sent with it to the developers.' });
   const form = el('form', {}, el('h2', { textContent: 'Report a problem' }), text, note, el('div', { className: 'row' }, cancel, send));
   const box = el('dialog', { className: 'report' }, form);
   cancel.onclick = () => box.close();

@@ -70,7 +70,7 @@ export function prepareSettings(store: Store, maps: MapsPanel, changed: () => vo
     box.onchange = () => { store.record = box.checked; };
     return [el('h2', { textContent: 'Help improve this app' }),
       el('div', { className: 'avoid' }, el('label', {}, box, el('span', {}, 'Record usage data',
-        el('small', { textContent: 'Sends the trips you drive to the makers of this app: where you went and when, the routes, the traffic and what was said. Your name is not asked for, but trips can show where you live.' })))),
+        el('small', { textContent: 'Sends trip logs to the developers: GPS traces, routes, traffic, voice announcements' })))),
       el('div', { className: 'row' }, button('Report a problem', openReport)), usageNote,
       el('p', { className: 'note', textContent: `This browser is known as ${store.device}.` })];
   }
