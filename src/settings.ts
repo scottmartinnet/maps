@@ -1,8 +1,8 @@
 /** The settings window, with a tab for each subject. */
 import { el, icon } from './dom.ts';
-import type { Pack } from './pack.ts';
 import { opened } from './back.ts';
 import { broken, plugin } from './live.ts';
+import type { MapsPanel } from './maps-panel.ts';
 import { add, remove } from './plugins.ts';
 import { AVOIDABLE, type Avoid } from './preferences.ts';
 import type { Store, Theme, Units, Voice } from './store.ts';
@@ -18,7 +18,7 @@ const button = (text: string, act: () => unknown, className = 'plain') => {
 };
 
 /** `changed` runs after a preference or the saved places changed. */
-export function prepareSettings(store: Store, active: Pack[], openMaps: () => void, changed: () => void) {
+export function prepareSettings(store: Store, maps: MapsPanel, changed: () => void) {
   function select<T extends string>(label: string, options: [T, string][], value: T, set: (v: T) => void) {
     const s = el('select', {}, ...options.map(([v, text]) => el('option', { value: v, textContent: text, selected: v === value })));
     s.onchange = () => { set(s.value as T); changed(); };
@@ -151,7 +151,7 @@ export function prepareSettings(store: Store, active: Pack[], openMaps: () => vo
     Voice: drawVoice,
     Display: () => [select<Units>('Distances', [['mi', 'Miles'], ['km', 'Kilometers']], store.units, (v) => { store.units = v; }),
       select<Theme>('Appearance', [['auto', 'Same as this device'], ['light', 'Light'], ['dark', 'Dark']], store.theme, (v) => { store.theme = v; })],
-    Maps: () => [el('div', { className: 'map' }, el('span', {}, active.map((p) => p.name).sort().join(', ') || 'None'), button('Choose maps', openMaps, 'main')),
+    Maps: () => [maps.node,
       el('h2', { textContent: 'Plugin' }), drawPlugin(), pluginFile, pluginNote,
       el('p', { className: 'note', textContent: 'Kept in this browser. A plugin can see everything in this app, so only add one you trust.' })],
     Data: () => [el('h2', { textContent: 'Places and settings' }),
@@ -179,25 +179,32 @@ export function prepareSettings(store: Store, active: Pack[], openMaps: () => vo
     drawTab();
     body.scrollTop = 0;
     if (tab === 'Data') void tellUsage();
+    if (tab === 'Maps') maps.show();
   }
   function drawTab() {
     for (const b of tabs.querySelectorAll('button')) { const on = b.textContent === tab; b.ariaSelected = String(on); b.tabIndex = on ? 0 : -1; }
     body.ariaLabel = tab;
     body.replaceChildren(...TABS[tab]());
   }
-  const close = button('', () => box.close(), 'icon');
+  /** Not while maps are being added: that goes on until it is done. */
+  const leave = () => { if (!maps.busy()) box.close(); };
+  const close = button('', leave, 'icon');
   close.ariaLabel = 'Close settings';
   close.append(icon('close'));
   box.append(el('header', {}, el('h2', { textContent: 'Settings' }), close), tabs, body);
   let closed = () => {};
+  // Going back meanwhile leaves it open.
+  const open = () => { closed = opened(() => { if (maps.busy()) open(); else box.close(); }); };
   box.onclose = () => closed();
-  box.onclick = (e) => { if (e.target === box) box.close(); };
+  box.oncancel = (e) => { if (maps.busy()) e.preventDefault(); };
+  box.onclick = (e) => { if (e.target === box) leave(); };
   // Not to the map behind it.
   box.onkeydown = (e) => e.stopPropagation();
   document.body.append(box);
-  return () => {
-    closed = opened(() => box.close());
-    openTab(tab);
+  return (at = tab) => {
+    if (box.open) return;
+    open();
+    openTab(at);
     box.showModal();
     tabs.querySelector<HTMLElement>('[aria-selected=true]')?.focus();
   };

@@ -118,8 +118,7 @@ summary { cursor: pointer; color: var(--dim); font-size: 13px; }
 .window .note:empty, .window progress[hidden] { display: none; }
 .window .map:last-child { border: 0; }
 .window .newer { margin-bottom: 6px; padding: 12px 14px; border: 0; border-radius: 10px; background: var(--tint); }
-.window footer { padding: 12px 22px 16px; border-top: 1px solid var(--line); }
-.window progress { width: 100%; margin-bottom: 10px; accent-color: var(--fill); }
+.window progress { width: 100%; margin: 8px 0; accent-color: var(--fill); }
 .window .row { margin: 10px 0; }
 .settings { height: min(600px, 100dvh - 48px); }
 .settings h2 { font-size: 15px; margin: 22px 0 6px; }

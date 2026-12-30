@@ -17,10 +17,13 @@ function setUp(takes = 5, fails = () => false) {
   return { announcer, did, made, late, state, own };
 }
 
+/** Waits for something to come true, however busy the computer is. */
+const until = async (holds: () => boolean) => { for (let i = 0; i < 2000 && !holds(); i++) await wait(5); assert.ok(holds()); };
+
 test('makes phrases in the order they are needed, each once, and says them', async () => {
   const { announcer, did, made } = setUp();
   announcer.plan(['One', "Two. Then you'll three", 'One']);
-  await wait(60);
+  await until(() => made.length === 3);
   assert.deepEqual(made, ['One', 'Two.', "Then you'll three"]);
   await announcer.say("Two. Then you'll three", 0);
   assert.deepEqual(did, ['own Two.', "own Then you'll three"]);
@@ -31,8 +34,8 @@ test('a new plan takes the place of the last one, and what is needed now comes f
   announcer.plan(['One', 'Two', 'Three']);
   await wait(5);
   announcer.plan(['Four', 'Five']);
-  await announcer.say('Now', 500);
-  await wait(100);
+  await announcer.say('Now', 5000);
+  await until(() => made.length === 4);
   assert.deepEqual(made, ['One', 'Now', 'Four', 'Five']);
   assert.deepEqual(did, ['own Now']);
 });
@@ -40,29 +43,32 @@ test('leaves to the device what is not ready in time, and makes it for the next 
   const { announcer, did, made, late } = setUp(40);
   await announcer.say('One', 10);
   assert.deepEqual([did, late], [['device One'], ['One']]);
-  await wait(80);
+  await until(() => made.length === 1);
   assert.deepEqual(made, ['One']);
   await announcer.say('One', 0);
   assert.equal(did[1], 'own One');
 });
 test('what comes next does not wait for a phrase that is not ready', async () => {
-  const { announcer, did } = setUp(200), began = Date.now();
+  const { announcer, did } = setUp(1500), began = Date.now();
   void announcer.say('One', 5000);
   await wait(10);
   await announcer.say('Two', 10);
   assert.deepEqual(did, ['device One', 'device Two']);
-  assert.ok(Date.now() - began < 150);
+  assert.ok(Date.now() - began < 1200);
 });
 test('gives up a voice that does not work, until it is put in order', async () => {
-  let broken = true;
-  const { announcer, did, made } = setUp(1, () => broken);
-  for (let i = 0; i < 4; i++) { announcer.plan(['One']); await wait(5); }
+  let broken = true, tries = 0;
+  const { announcer, did, made } = setUp(1, () => { tries++; return broken; });
+  for (let i = 1; i <= 3; i++) { announcer.plan(['One']); await until(() => tries === i); await wait(5); }
+  announcer.plan(['One']);
+  await wait(20);
+  assert.equal(tries, 3);
   assert.equal(announcer.problem, 'broken');
   await announcer.say('One', 5000);
   assert.deepEqual([did, made], [['device One'], []]);
   broken = false;
   announcer.renew();
-  await wait(15);
+  await until(() => made.length === 1);
   await announcer.say('One', 0);
   assert.equal(did[1], 'own One');
 });

@@ -1,7 +1,6 @@
-/** The window where maps are downloaded, added and removed. */
-import { opened } from './back.ts';
+/** The part of the settings where maps are downloaded, added and removed. */
 import { engine, onProgress } from './client.ts';
-import { el, icon } from './dom.ts';
+import { el } from './dom.ts';
 import { currentPlace } from './location.ts';
 import { type Catalog, FORMAT, type Pack, type Part, buildOf, packBytes, partBytes } from './pack.ts';
 import { regionAt } from './region-at.ts';
@@ -19,9 +18,16 @@ const button = (text: string, act: () => unknown, className = 'plain') => {
 const NAMES = new Map(Object.values(STATES).map((name) => [name.toLowerCase().replaceAll(' ', '-'), name]));
 const statesIn = (p: Pack) => [...new Set(p.states.map((id) => NAMES.get(id.replace(/^(california)-.*/, '$1')) ?? id))].sort((a, b) => a.localeCompare(b)).join(', ');
 
-/** Gives back a function that opens it. `active` are the maps in use. */
-export function prepareMaps(active: Pack[]): () => void {
-  const box = el('dialog', { className: 'window' }), maps = el('div'), note = el('p', { className: 'note', role: 'status' });
+export interface MapsPanel {
+  node: HTMLElement;
+  /** To be called when it comes on the screen. */
+  show(): void;
+  /** Files are being added, which must not be interrupted. */
+  busy(): boolean;
+}
+/** `active` are the maps in use. */
+export function prepareMaps(active: Pack[]): MapsPanel {
+  const maps = el('div'), note = el('p', { className: 'note', role: 'status' });
   /** On a computer, one press starts all the downloads of a map. Phones only allow one at a time. */
   const byHand = matchMedia('(pointer: coarse)').matches;
   let busy = false, message = '';
@@ -78,7 +84,7 @@ export function prepareMaps(active: Pack[]): () => void {
     const files = [...(mapFiles.files ?? [])];
     mapFiles.value = '';
     if (files.length === 0) return;
-    busy = addMaps.disabled = close.disabled = true;
+    busy = addMaps.disabled = true;
     bar.hidden = false;
     note.textContent = 'Adding…';
     void drawMaps();
@@ -91,7 +97,7 @@ export function prepareMaps(active: Pack[]): () => void {
       complete = (await engine.stored()).some((s) => s.missing.length === 0 && !active.some((a) => buildOf(a) === buildOf(s.pack)));
       message = 'Added. The downloaded files are no longer needed.';
     } catch (e) { message = (e as Error).message; }
-    busy = addMaps.disabled = close.disabled = false;
+    busy = addMaps.disabled = false;
     bar.hidden = true;
     if (complete) location.reload(); else void drawMaps();
   };
@@ -101,22 +107,8 @@ export function prepareMaps(active: Pack[]): () => void {
     if (active.some((a) => a.id === p.id)) location.reload(); else void drawMaps();
   }
 
-  const close = button('', () => box.close(), 'icon');
-  close.ariaLabel = 'Close';
-  close.append(icon('close'));
-  box.ariaLabel = 'Maps';
-  box.append(el('header', {}, el('h2', { textContent: 'Maps' }), close),
-    el('div', { className: 'body' }, el('p', { className: 'note', textContent: 'Download a map, then add its files here. They are copied into this browser and work offline, so the downloads can be deleted. All maps are used together.' }), maps),
-    el('footer', {}, note, bar, el('div', { className: 'row' }, addMaps), mapFiles));
-  // Adding goes on until it is done.
-  box.oncancel = (e) => { if (busy) e.preventDefault(); };
-  let closed = () => {};
-  // Going back while files are being added leaves it open.
-  const open = () => { closed = opened(() => { if (busy) open(); else box.close(); }); };
-  box.onclose = () => closed();
-  box.onclick = (e) => { if (e.target === box && !busy) box.close(); };
-  box.onkeydown = (e) => e.stopPropagation();
-  document.body.append(box);
+  const node = el('div', {}, el('p', { className: 'note', textContent: 'Download a map, then add its files here. They are copied into this browser and work offline, so the downloads can be deleted. All maps are used together.' }),
+    el('div', { className: 'row' }, addMaps), note, bar, maps, mapFiles);
   async function findRegion() {
     const { lon, lat } = await currentPlace(), rows = (await import('./region-rows.json')).default, found = regionAt(rows, lon, lat);
     if (found === here) return;
@@ -127,13 +119,13 @@ export function prepareMaps(active: Pack[]): () => void {
     maps.inert = true;
     setTimeout(() => { maps.inert = false; }, 800);
   }
-  return () => {
+  return { node, busy: () => busy, show() {
+    // While files are being added, it tells how far that is.
+    if (busy) return;
     // Without a position, they are only in order of name. The list waits a moment for it, so that it does not change under the pointer.
     const found = findRegion().catch(() => {}), moment = new Promise((done) => { setTimeout(done, drawn ? 0 : 2000); });
-    box.showModal();
-    open();
     message = '';
     note.textContent = 'Checking for newer maps…';
     void Promise.race([found, moment]).then(() => { drawn = true; return drawMaps(); }).catch((e) => { note.textContent = (e as Error).message; });
-  };
+  } };
 }

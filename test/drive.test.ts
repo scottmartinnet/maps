@@ -124,8 +124,17 @@ test('says a turn that was announced with the one before only once more', () => 
   assert.deepEqual(said.slice(1), ["Turn right onto B Street. Then you'll turn right onto C Street", 'Turn right onto C Street']);
 });
 test('turns onto the road from a lot beside it, and waits for a good position', () => {
-  const first = (x: number, accuracy = 5) => new Drive(route).move({ ...fix(x, 0, null, 0), accuracy }).say;
+  const first = (x: number, accuracy = 5) => new Drive(route).move({ ...fix(x, 0, null, 3), accuracy }).say;
   assert.deepEqual([first(20), first(-20), first(4), first(20, 100)], ['Turn right onto A Street', 'Turn left onto A Street', 'Head north on A Street', null]);
+});
+test('says nothing until the car moves', () => {
+  const d = new Drive(route), stand = [0, 1, 2].map(() => d.move(fix(0, 100, null, 0)).say);
+  assert.deepEqual([...stand, d.move(fix(0, 103, 0, 3)).say], [null, null, null, 'Head north on A Street']);
+  // Also right before a turn, and without a speed from the device.
+  const near = new Drive(route);
+  assert.deepEqual([near.move(fix(0, 1980, null, 0)).say, near.move(fix(0, 1985, 0, 4)).say], [null, 'Turn right onto B Street']);
+  const blind = new Drive(route), at = (y: number) => blind.move({ ...fix(0, y), speed: null, heading: null }).say;
+  assert.deepEqual([at(100), at(108), at(120)], [null, null, 'Head north on A Street']);
 });
 test('says which way to set off, but not to someone already driving', () => {
   assert.equal(new Drive(route).move(fix(0, 100)).say, 'Head north on A Street');

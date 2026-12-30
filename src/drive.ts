@@ -27,6 +27,8 @@ export interface Progress {
 
 /** Slower than this, the direction the device reports means little. */
 export const MOVING = 2;
+/** Without a speed from the device, this far from where it stood, in meters, the car has moved. */
+const AWAY = 15;
 /** Close enough to a stop, in meters. */
 const ARRIVED = 30;
 /**
@@ -87,10 +89,14 @@ export class Drive {
   /** Since when the car has been standing still near the end. */
   private still: number | null = null;
 
+  /** Where the car was first, until it moves. Before that there is nothing to say. */
+  private stood: Fix | null = null;
+  private moved = false;
+
   /** `underway`: the car is moving already, so there is no need to say which way to set off. */
   constructor(route: Route, underway = false) {
     this.route = route;
-    if (underway) this.said.add('start');
+    if (underway) { this.said.add('start'); this.moved = true; }
     this.renew(route);
   }
 
@@ -287,6 +293,10 @@ export class Drive {
     return best;
   }
 
+  private setsOff(fix: Fix): boolean {
+    const from = this.stood ??= fix;
+    return this.moved ||= fix.speed === null ? metersBetween(from.lon, from.lat, fix.lon, fix.lat) > Math.max(AWAY, from.accuracy, fix.accuracy) : fix.speed >= MOVING;
+  }
   /** What to say now, once each: well ahead, to get ready, and at the turn itself. */
   private speak(next: number, toNext: number, fix: Fix, length: number): string | null {
     const { route, route: { steps }, starts, said, along } = this, step = steps[next], id = step.at, v = Math.max(fix.speed ?? 13, 5), at = SPEAK;
@@ -295,6 +305,7 @@ export class Drive {
     const fast = v > at.fast, now = step.kind === 'arrive' ? v * at.arrive : Math.max(at.closest, v * at.turn);
     // A road that only changes its name, or a ramp that was announced with where it leads.
     const quiet = step.kind === 'straight' || (step.kind === 'merge' && said.has(`${id} then`));
+    if (!this.setsOff(fix)) return null;
     // Which way to set off cannot be told from a rough position.
     if (next === 1 && fix.accuracy > ROUGH && !said.has('start')) return null;
     if (toNext <= now || this.over) {

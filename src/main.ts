@@ -12,7 +12,7 @@ import type { MapMouseEvent } from 'maplibre-gl';
 import { currentPlace, follow, lastPosition, onPosition, prepareLocation } from './location.ts';
 import { metersBetween } from './graph.ts';
 import { type Camera, type End, appear, camera, dark, drawOutline, drawPlaces, drawRoutes, drawSlow, drawTraffic, chooseOther, fit, focus, goTo, hit, include, map, marker, onRouteDrag, prepareMap, recolor, sees, setScale, showMenu, showRegion, tilesOf, viaMarker, visibleBox } from './map.ts';
-import { prepareMaps } from './maps-window.ts';
+import { prepareMaps } from './maps-panel.ts';
 import { addPoint, measuring, stopMeasuring } from './measure.ts';
 import { buildOf } from './pack.ts';
 import { placeCard } from './place-card.ts';
@@ -179,7 +179,7 @@ const packs = (await engine.stored().catch(failed)).filter((s) => s.missing.leng
   .filter((p, _, all) => !all.some((o) => o.id === p.id && o.version > p.version));
 const pack = packs.length > 0;
 store.map = packs.map(buildOf).join();
-const openMaps = prepareMaps(packs), openSettings = prepareSettings(store, packs, openMaps, () => { look(); drawSaved(); void showTraffic(); refresh(); });
+const openSettings = prepareSettings(store, prepareMaps(packs), () => { look(); drawSaved(); void showTraffic(); refresh(); });
 /** Applies the units and colors chosen in the settings. */
 function look() {
   setUnits(store.units);
@@ -193,7 +193,7 @@ function look() {
 setUnits(store.units);
 setScale(store.units);
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', look);
-$('#menu').onclick = $('#tripMenu').onclick = openSettings;
+$('#menu').onclick = $('#tripMenu').onclick = () => openSettings();
 if (pack) engine.open(packs).catch(failed);
 const last = store.view, [west, south, east, north] = pack && packs.every((p) => p.bbox[2] < -60) ? [0, 1, 2, 3].map((k) => (k < 2 ? Math.min : Math.max)(...packs.map((p) => p.bbox[k]))) : [-125, 24, -66, 50];
 if (last && last.lon > west && last.lon < east && last.lat > south && last.lat < north) map.jumpTo({ center: [last.lon, last.lat], zoom: last.zoom });
@@ -638,7 +638,7 @@ function render() {
   if (!guiding() && !dragged) announcer.plan(ahead && trip && ends[0]?.live && store.voice === 'all' ? ahead.foresee(FIRST) : []);
   if (!pack) {
     const b = el('button', { type: 'button', className: 'plain main', textContent: 'Choose a map' });
-    b.onclick = openMaps;
+    b.onclick = () => openSettings('Maps');
     show(el('h1', { textContent: 'Add a map to begin' }),
       el('p', { textContent: 'Maps are stored in this browser and work offline.' }), el('div', { className: 'row start' }, b));
     return;
