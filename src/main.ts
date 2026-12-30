@@ -41,10 +41,17 @@ function show(...nodes: (Node | string)[]) {
   content.replaceChildren(...nodes);
   sheet.hidden = nodes.length === 0;
   sheet.classList.remove('small');
+  sheet.style.removeProperty('--was');
   content.scrollTop = 0;
 }
+/** The same for something that is about to be replaced. On a phone, the panel does not get smaller in the meantime. */
+function showBriefly(...nodes: (Node | string)[]) {
+  const was = sheet.offsetHeight;
+  show(...nodes);
+  sheet.style.setProperty('--was', `${was}px`);
+}
 $('#handle').onclick = () => sheet.classList.toggle('small');
-// Map buttons stay above the panel on a phone.
+// What goes right above the panel on a phone.
 new ResizeObserver(() => document.documentElement.style.setProperty('--covered', `${$('#panel').offsetHeight}px`)).observe($('#panel'));
 
 // What is on the screen ----------------------------------------------------------------------------
@@ -312,7 +319,7 @@ function searchFor(text: string) {
 }
 async function showResults({ query: text, box }: { query: string; box: Box }, move: boolean, still: boolean) {
   if (!pack) { render(); return; }
-  show('Searching…');
+  showBriefly('Searching…');
   const mine = asked, found = await engine.search(text, box).catch(failed);
   if (mine !== asked) return;
   if (found.length === 1) { go({ at: 'place', place: found[0] }, true, move); return; }
@@ -497,6 +504,7 @@ let setOff = false;
 async function driveTo(p: Place) {
   // Browsers only let a page speak that has spoken on a press, and the route takes a moment.
   readySound();
+  locating = true;
   go({ at: 'trip', ends: [null, p] });
   setOff = true;
   if (!await useLocation(0)) setOff = false;
@@ -504,6 +512,8 @@ async function driveTo(p: Place) {
 /** A new trip from the current location, as nearly all are. */
 async function directionsTo(p: Place | null) {
   if (p) store.addRecent(p);
+  // Known from the start, so that nothing is asked for or moved before the position is there.
+  locating = true;
   go({ at: 'trip', ends: [null, p] });
   if (!p) inputs[1].focus();
   if (await useLocation(0) || !trip) return;
@@ -644,9 +654,9 @@ function render() {
     return;
   }
   if (!trip) { showHome(); return; }
-  if (locating && ends.at(-1) && ends.includes(null)) { show('Finding your location…'); return; }
+  if (locating && ends.at(-1) && ends.includes(null)) { showBriefly('Finding your location…'); return; }
   if (ends.includes(null)) { show(`Choose a ${ends[0] || locating ? 'destination' : 'start'}: search, or click the map.`); return; }
-  if (working) { finding.value = 0; show(el('div', { className: 'finding' }, 'Finding routes…', finding)); return; }
+  if (working) { finding.value = 0; showBriefly(el('div', { className: 'finding' }, 'Finding routes…', finding)); return; }
   if (choices.length === 0) { show(`No route found between these places on the installed maps.`); return; }
   const routes = choices.map((c) => c.route);
   show(el('div', { className: 'routes' }, ...choices.map(({ route, note }, i) => {

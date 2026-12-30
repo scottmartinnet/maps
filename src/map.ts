@@ -69,6 +69,18 @@ function style(): maplibre.StyleSpecification {
     layers: [ground, ...far, ...near],
   };
 }
+// The keyboard of a phone makes the page shorter. The map keeps its height behind it, as it would otherwise move to a new middle.
+let tall = 0, wide = 0, shorter = 0;
+function keepHeight() {
+  const set = () => { tall = innerHeight; wide = innerWidth; document.documentElement.style.setProperty('--tall', `${tall}px`); };
+  clearTimeout(shorter);
+  if (innerWidth !== wide || innerHeight >= tall) set();
+  // The keyboard takes a moment to close after the field is left.
+  else shorter = window.setTimeout(() => { if (!document.activeElement?.matches('input, textarea')) set(); }, 500);
+}
+keepHeight();
+addEventListener('resize', keepHeight);
+addEventListener('focusout', keepHeight);
 export const map = new maplibre.Map({
   container: 'map', center: [-98, 39], zoom: 3.5, attributionControl: false, maxPitch: 0, pitchWithRotate: false, touchPitch: false, style: { version: 8, sources: {}, layers: [] },
 });
@@ -302,7 +314,7 @@ const narrow = () => innerWidth <= 700;
 function padding(): maplibre.PaddingOptions {
   // On a wide screen the panel is beside the map, not over it.
   if (!narrow()) return { left: 60, right: 70, top: 80, bottom: 60 };
-  return { left: 40, right: 60, top: 70, bottom: Math.min($('#panel').offsetHeight, innerHeight * 0.65) + 30 };
+  return { left: 40, right: 60, top: 70, bottom: Math.min($('#panel').offsetHeight, tall * 0.65) + 30 };
 }
 /** `atOnce`: turned north, and without a move there. */
 export function fit(points: Point[], atOnce = false) {

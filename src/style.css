@@ -248,14 +248,17 @@ body.guiding .me i::after { content: ''; position: absolute; inset: 7px 9px 9px;
 #guide #leave { background: var(--bad); color: var(--card); }
 
 /* On a phone everything sits at the bottom, within reach of a thumb, with the search box lowest. */
+@media (max-width: 700px), (pointer: coarse) {
+  #map { bottom: auto; height: var(--tall, 100%); }
+}
 @media (max-width: 700px) {
   :root { --dock: 0px; }
   #panel { inset: auto 0 0; width: auto; max-height: 100dvh; border: 0; border-radius: 14px 14px 0 0; box-shadow: 0 -2px 14px #14304a33; }
   #sheet, #suggestions { order: -1; flex: 0 1 auto; border-radius: 14px 14px 0 0 !important; }
-  #sheet { max-height: 45vh; }
+  #sheet { max-height: calc(var(--tall, 100vh) * .45); min-height: min(var(--was, 0px), calc(var(--tall, 100vh) * .45)); }
   #sheet.small { max-height: 104px; }
   #sheet:has(.home) { display: none; }
-  #shortcuts { right: 12px; }
+  #shortcuts { right: 62px; }
   #suggestions { max-height: 50vh; }
   #explore { margin: 10px 12px 12px; }
   #trip { border: 0 !important; border-top: 1px solid var(--line) !important; }
@@ -263,7 +266,10 @@ body.guiding .me i::after { content: ''; position: absolute; inset: 7px 9px 9px;
   #handle::before { content: ''; display: block; width: 36px; height: 4px; border-radius: 2px; background: var(--line); margin: auto; }
   #content { padding: 0 18px 14px; }
   .window { width: 100vw; max-width: none; height: 100dvh; max-height: none; border-radius: 0; }
-  .maplibregl-ctrl-bottom-right { bottom: var(--covered, 0); }
+  /* The buttons stay at the top, and the panel opens over the rest. */
+  #map { isolation: isolate; }
+  .maplibregl-ctrl-bottom-right { top: env(safe-area-inset-top); bottom: 78px; display: flex; flex-direction: column; align-items: flex-end; }
+  .maplibregl-ctrl-bottom-right .maplibregl-ctrl-scale { margin-top: auto; }
   #measure, #guide #recenter, #guide #road { bottom: calc(var(--covered, 0px) + 34px); white-space: nowrap; }
   #guide { inset: 0; width: auto; background: none; border: 0; pointer-events: none; }
   #guide > * { pointer-events: auto; }
