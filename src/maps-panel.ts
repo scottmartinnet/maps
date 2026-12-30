@@ -107,8 +107,7 @@ export function prepareMaps(active: Pack[]): MapsPanel {
     if (active.some((a) => a.id === p.id)) location.reload(); else void drawMaps();
   }
 
-  const node = el('div', {}, el('p', { className: 'note', textContent: 'Download a map, then add its files here. They are copied into this browser and work offline, so the downloads can be deleted. All maps are used together.' }),
-    el('div', { className: 'row' }, addMaps), note, bar, maps, mapFiles);
+  const node = el('div', {}, el('div', { className: 'row' }, addMaps), note, bar, maps, mapFiles);
   async function findRegion() {
     const { lon, lat } = await currentPlace(), rows = (await import('./region-rows.json')).default, found = regionAt(rows, lon, lat);
     if (found === here) return;

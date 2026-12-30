@@ -17,6 +17,8 @@ export function readySound() {
 export const sound = () => audio;
 
 let playing: AudioBufferSourceNode | null = null;
+/** Hears when something begins to be said. */
+let begins = () => {};
 async function play(clip: Clip): Promise<void> {
   if (!audio) throw new Error('No sound');
   // Such as after a phone call. It never answers while sound is not allowed.
@@ -28,6 +30,7 @@ async function play(clip: Clip): Promise<void> {
   source.buffer = buffer;
   source.connect(audio.destination);
   playing = source;
+  begins();
   // If the sound is interrupted, its end may never be told.
   await new Promise<void>((done) => { source.onended = () => done(); setTimeout(done, buffer.duration * 1000 + 1000); source.start(); });
   if (playing === source) playing = null;
@@ -39,7 +42,7 @@ function utter(text: string): SpeechSynthesisUtterance {
   return u;
 }
 /** Browsers do not always tell when it is over. */
-const builtIn = (text: string) => new Promise<void>((done) => { const u = utter(text); u.onend = u.onerror = () => done(); setTimeout(done, 2000 + text.length * 120); });
+const builtIn = (text: string) => new Promise<void>((done) => { begins(); const u = utter(text); u.onend = u.onerror = () => done(); setTimeout(done, 2000 + text.length * 120); });
 
 // Making speech -----------------------------------------------------------------------------------
 /** The worker takes a few hundred megabytes of memory, so it goes when there is nothing to do for this long. */
@@ -89,11 +92,13 @@ export const announcer = new Announcer({
 export function prepareVoice(store: Store) { speaker = () => store.speaker; }
 
 const SAMPLE = 'In half a mile, turn right onto Main Street';
-/** Lets the voice in use be heard. */
-export const sample = () => { announcer.hush(); return announcer.say(SAMPLE, 60_000); };
+/** Lets the voice in use be heard. `heard` is called when it begins, as it may have to be made first. */
+export const sample = (heard = () => {}) => { announcer.hush(); begins = heard; return announcer.say(SAMPLE, 60_000).finally(() => { begins = () => {}; heard(); }); };
 /** Downloads what a voice needs, if it is not there yet, and shows that it works. */
 export async function install(id: string, tell: (bytes: number) => void) {
-  progress = tell;
+  // Another voice only needs small files.
+  const large = (await caches.has(MODEL_CACHE)) && (await (await caches.open(MODEL_CACHE)).keys()).some((r) => r.url.endsWith('.onnx'));
+  progress = large ? () => {} : tell;
   // Asks the browser not to clear the files when space runs low.
   await navigator.storage.persist?.();
   try { await clips.put(id, SAMPLE, await ask(SAMPLE, id, true)); } finally { progress = () => {}; }

@@ -90,7 +90,9 @@ export function prepareSettings(store: Store, maps: MapsPanel, changed: () => vo
   };
 
   // The voice
-  const voiceNote = el('p', { className: 'note', role: 'status' }), voiceBar = el('progress', { hidden: true, max: DOWNLOAD, value: 0 });
+  const voiceNote = el('p', { className: 'note', role: 'status' }), voiceBar = el('progress', { hidden: true, max: DOWNLOAD, ariaLabel: 'Preparing the voice' });
+  /** How long it takes to make speech is not known, so then the bar only shows that something goes on. */
+  function making() { voiceBar.hidden = false; voiceBar.removeAttribute('value'); voiceNote.textContent = 'Preparing the voice…'; }
   /** The voice being downloaded, if any. */
   let fetching = '';
   function drawVoice(): Node[] {
@@ -103,8 +105,12 @@ export function prepareSettings(store: Store, maps: MapsPanel, changed: () => vo
       if (store.speaker && announcer.problem) { void useVoice(store.speaker); return; }
       readySound();
       listen.disabled = true;
-      await sample();
+      voiceNote.textContent = '';
+      // Most often it was made before.
+      const soon = setTimeout(making, 200);
+      await sample(() => { clearTimeout(soon); if (!fetching) { voiceBar.hidden = true; voiceNote.textContent = ''; } });
       listen.disabled = false;
+      if (fetching) return;
       voiceNote.textContent = store.speaker ? announcer.problem : '';
     });
     listen.disabled = fetching !== '';
@@ -118,8 +124,7 @@ export function prepareSettings(store: Store, maps: MapsPanel, changed: () => vo
     remove.hidden = true;
     if (!fetching) void installed().then((there) => { remove.hidden = !there; });
     return [el('label', { className: 'select' }, 'Voice', speaker),
-      el('div', { className: 'row' }, listen, remove), voiceBar, voiceNote,
-      el('p', { className: 'note', textContent: `The built-in voice is the one of this device. The others sound more natural. They need a download of ${Math.round(DOWNLOAD / 1e6)} MB, once for all of them with the same accent, and then work offline. This device makes their speech ahead of time and keeps it for other trips. What is not ready in time is said by the built-in voice.` })];
+      el('div', { className: 'row' }, listen, remove), voiceBar, voiceNote];
   }
   async function useVoice(id: string) {
     readySound();
@@ -127,13 +132,13 @@ export function prepareSettings(store: Store, maps: MapsPanel, changed: () => vo
     if (!id) { store.speaker = ''; announcer.renew(); changed(); return; }
     fetching = id;
     drawTab();
-    voiceNote.textContent = 'Preparing the voice…';
+    making();
     let problem = '';
     try {
       await install(id, (bytes) => {
-        voiceBar.hidden = bytes >= DOWNLOAD;
+        if (bytes >= DOWNLOAD) { making(); return; }
         voiceBar.value = bytes;
-        voiceNote.textContent = bytes >= DOWNLOAD ? 'Preparing the voice…' : `Downloading ${Math.round(bytes / 1e6)} of ${Math.round(DOWNLOAD / 1e6)} MB. Keep this page open.`;
+        voiceNote.textContent = `Downloading ${Math.round(bytes / 1e6)} of ${Math.round(DOWNLOAD / 1e6)} MB. Keep this page open.`;
       });
       store.speaker = id;
       announcer.renew();
@@ -157,7 +162,7 @@ export function prepareSettings(store: Store, maps: MapsPanel, changed: () => vo
       el('div', { className: 'row' }, button('Save a backup', backUp), button('Restore', () => choose.click()),
         button('Clear recent places', () => { store.clearRecents(); status.textContent = 'Cleared.'; })), choose, status,
       el('h2', { textContent: 'Plugin' }), drawPlugin(), pluginFile, pluginNote,
-      el('p', { className: 'note', textContent: 'Kept in this browser. A plugin can see everything in this app, so only add one you trust.' }), ...drawUsage()],
+      el('p', { className: 'note', textContent: 'Kept in this browser.' }), ...drawUsage()],
   };
   let tab = 'Routes';
   const box = el('dialog', { className: 'window settings', ariaLabel: 'Settings' }), body = el('div', { className: 'body', role: 'tabpanel', id: 'setting' });
