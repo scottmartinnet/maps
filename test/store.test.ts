@@ -27,15 +27,15 @@ test('starts empty when the stored data is broken', () => {
   const s = store({ 'maps.saved': '{oops' });
   assert.deepEqual(s.saved, []);
 });
-test('lists the saved place driven to last first, then home and work', () => {
+test('lists home and work first, then the saved place driven to last', () => {
   const s = store(), order = () => s.saved.map((x) => x.place.title).join('');
   s.toggle(place('A'), 'star'); s.toggle(place('B'), 'star'); s.toggle(place('W'), 'work'); s.toggle(place('H'), 'home');
   assert.equal(order(), 'HWAB');
   s.driveTo([place('B')], 1); s.driveTo([place('W'), place('Unsaved')], 2);
-  assert.equal(order(), 'WBHA');
+  assert.equal(order(), 'HWBA');
   s.describe(place('B'), { name: 'Bee' });
-  s.driveTo([place('B')], 3);
-  assert.equal(order(), 'BWHA');
+  s.driveTo([place('A')], 3);
+  assert.equal(order(), 'HWAB');
   assert.equal(s.star(place('B'))?.name, 'Bee');
 });
 test('two tabs share saved places but not the part of the map in view', () => {

@@ -76,9 +76,9 @@ export class Store {
   }
   clearRecents() { this.write('recents', []); }
 
-  /** The one driven to last comes first. Those never driven to follow, home and work before the rest. */
+  /** Home and work always come first, then the others, the one driven to last before the rest. */
   get saved(): Saved[] {
-    return this.read<Saved[]>('saved', []).toSorted((a, b) => (b.driven ?? 0) - (a.driven ?? 0) || ORDER.indexOf(a.as) - ORDER.indexOf(b.as));
+    return this.read<Saved[]>('saved', []).toSorted((a, b) => ORDER.indexOf(a.as) - ORDER.indexOf(b.as) || (b.driven ?? 0) - (a.driven ?? 0));
   }
   /** A drive to these places begins. */
   driveTo(places: Place[], now = Date.now()) {
