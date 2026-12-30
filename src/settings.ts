@@ -149,7 +149,7 @@ export function prepareSettings(store: Store, maps: MapsPanel, changed: () => vo
 
   // The window
   const TABS: Record<string, () => Node[]> = {
-    Routes: () => [drawAvoid(), el('p', { className: 'note', textContent: 'If there is no other way, the route uses one anyway and says so.' })],
+    Routes: () => [drawAvoid()],
     Voice: drawVoice,
     Display: () => [select<Units>('Distances', [['mi', 'Miles'], ['km', 'Kilometers']], store.units, (v) => { store.units = v; }), appearance(),
       el('div', { className: 'keys' }, el('h2', { textContent: 'Keyboard' }), el('dl', {}, ...KEYS.flatMap(([key, what]) => [el('dt', {}, el('kbd', { textContent: key })), el('dd', { textContent: what })])))],
