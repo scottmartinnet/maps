@@ -7,7 +7,10 @@ export interface Saved {
   /** My own name for it. */
   name?: string;
   note?: string; lists?: string[];
+  /** When a drive there last began. */
+  driven?: number;
 }
+const ORDER: SavedAs[] = ['home', 'work', 'star'];
 export type Theme = 'auto' | 'light' | 'dark';
 /** What guidance says out loud: everything, only what is out of the ordinary, or nothing. */
 export type Voice = 'all' | 'alerts' | 'off';
@@ -73,7 +76,14 @@ export class Store {
   }
   clearRecents() { this.write('recents', []); }
 
-  get saved(): Saved[] { return this.read('saved', []); }
+  /** The one driven to last comes first. Those never driven to follow, home and work before the rest. */
+  get saved(): Saved[] {
+    return this.read<Saved[]>('saved', []).toSorted((a, b) => (b.driven ?? 0) - (a.driven ?? 0) || ORDER.indexOf(a.as) - ORDER.indexOf(b.as));
+  }
+  /** A drive to these places begins. */
+  driveTo(places: Place[], now = Date.now()) {
+    this.write('saved', this.saved.map((s) => (places.some((p) => same(s.place, p)) ? { ...s, driven: now } : s)));
+  }
   savedAs(p: Place): SavedAs[] { return this.saved.filter((s) => same(s.place, p)).map((s) => s.as); }
   named(as: 'home' | 'work'): Place | undefined { return this.saved.find((s) => s.as === as)?.place; }
   /** Saves a place, or removes it if it is already saved that way. There is one home and one work. */

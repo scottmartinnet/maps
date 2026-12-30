@@ -350,7 +350,7 @@ const THERE = 300;
 /** Home, work and the other saved places, except where the device is now. */
 function headings(kinds: Saved['as'][] = ['home', 'work']): Saved[] {
   const at = lastPosition();
-  return kinds.flatMap((as) => store.saved.filter((s) => s.as === as && !(at && metersBetween(at.lon, at.lat, s.place.lon, s.place.lat) < THERE)));
+  return store.saved.filter((s) => kinds.includes(s.as) && !(at && metersBetween(at.lon, at.lat, s.place.lon, s.place.lat) < THERE));
 }
 /** The ones listed on the main screen. */
 let headed = '';
@@ -692,6 +692,7 @@ function hoursAtStops(r: Route): Node {
 const drive = (r: Route, simulated: boolean) => () => {
   recorder.pretend = simulated;
   driven = !simulated;
+  if (!simulated) { store.driveTo(ends.slice(1).filter((p) => p !== null)); drawSaved(); }
   recorder.note('drive', { stops: ends, avoid: store.avoid, chosen, choices, traffic: counted });
   const { lon, lat } = ends[0]!;
   startDrive(r, store, underway, [lon, lat], simulated);
