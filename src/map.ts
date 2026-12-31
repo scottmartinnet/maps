@@ -3,7 +3,7 @@ import mapWorker from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import { layers, namedFlavor } from '@protomaps/basemaps';
 import { FileSource, PMTiles } from 'pmtiles';
 import { opened } from './back.ts';
-import { type About, USGS, aboutPicture } from './aerial-tile.ts';
+import { type About, type Offer, aboutPicture, onMap } from './aerial-tile.ts';
 import type { Made, Wanted } from './aerial-worker.ts';
 import { $, el } from './dom.ts';
 import { type Spot, smoothPlaces } from './curve.ts';
@@ -43,35 +43,78 @@ maplibre.addProtocol('installed', async ({ url }) => {
   if (backgrounds.length > 0) { missing.add(`${z}/${x}/${y}`); showWorld(); }
   return { data: new Uint8Array() };
 });
-/** The aerial view: not shown, on its way under the map, or shown in place of all but the names. */
+/** The aerial view: not shown, on its way under the map, or shown under its names, borders and roads. */
 let aerial: 'off' | 'coming' | 'on' = 'off', wantsAerial = false, aerialFails = false, aerialSeen = false;
 /** How many pixels a tile of it has: twice as many for a screen that shows them. */
-const AERIAL = devicePixelRatio > 1 ? 1024 : 512;
+const AERIAL = devicePixelRatio > 1 ? 1024 : 512, AERIAL_ZOOM = AERIAL > 512 ? 19 : 20;
 let darkroom: Worker | null = null;
-const developing = new Map<number, (made: ImageBitmap | null) => void>();
-maplibre.addProtocol('aerial', async ({ url }, { signal }) => {
+const developing = new Map<number, (made: Made) => void>();
+/** Asks the worker that makes the pictures. No answer if it fails. */
+function develop(wanted: Omit<Wanted, 'id'>, signal?: AbortSignal): Promise<Partial<Made>> {
   if (!darkroom) {
     darkroom = new Worker(new URL('./aerial-worker.ts', import.meta.url), { type: 'module' });
-    darkroom.onmessage = ({ data: { id, made } }: MessageEvent<Made>) => { developing.get(id)?.(made); developing.delete(id); };
-    darkroom.onerror = (e) => { console.warn(e.message); for (const done of developing.values()) done(null); developing.clear(); };
+    darkroom.onmessage = ({ data }: MessageEvent<Made>) => { developing.get(data.id)?.(data); developing.delete(data.id); };
+    darkroom.onerror = (e) => { console.warn(e.message); for (const [id, done] of developing) done({ id }); developing.clear(); };
   }
-  const id = ++sent, tile = url.split('/').slice(-3).map(Number) as TileId, post = (m: Wanted) => darkroom!.postMessage(m);
-  const made = await new Promise<ImageBitmap | null>((done, fail) => {
+  const id = ++sent, post = (m: Wanted) => darkroom!.postMessage(m);
+  return new Promise((done, fail) => {
     developing.set(id, done);
-    signal.addEventListener('abort', () => { if (!developing.delete(id)) return; post({ id }); fail(signal.reason); });
-    post({ id, tile, pixels: AERIAL });
+    signal?.addEventListener('abort', () => { if (!developing.delete(id)) return; post({ id }); fail(signal.reason); });
+    post({ id, ...wanted });
   });
+}
+/** What is seen in each part of the tiles made last. */
+const taken = new Map<string, Pick<Made, 'owners' | 'sources'>>(), TAKEN = 400;
+maplibre.addProtocol('aerial', async ({ url }, { signal }) => {
+  const tile = url.split('/').slice(-3).map(Number) as TileId, { made, owners, sources } = await develop({ tile, pixels: AERIAL, off: [...hidden] }, signal);
   // Without an answer to the first ones there is no connection, whatever the browser says.
   if (made) aerialSeen = true; else { if (!aerialSeen) { aerialFails = true; changeAerial(); } throw new Error('No aerial picture'); }
+  taken.delete(tile.join());
+  taken.set(tile.join(), { owners, sources });
+  if (taken.size > TAKEN) taken.delete(taken.keys().next().value!);
   return { data: made };
 });
+/** Sources that are not to be shown, by hand. */
+const hidden = new Set<string>();
+let changes = 0;
+const aerialTiles = () => [`aerial://${changes}/{z}/{x}/{y}`];
+export const isHidden = (id: string) => hidden.has(id);
+export function hideAerial(id: string, hide: boolean) {
+  if (hide) hidden.add(id); else hidden.delete(id);
+  changes++;
+  map.getSource<maplibre.RasterTileSource>('aerial')?.setTiles(aerialTiles());
+}
+const aerialZoom = () => Math.max(0, Math.min(AERIAL_ZOOM, Math.round(map.getZoom())));
+/** The source whose picture is seen at a spot. */
+function seenAt({ lng, lat }: maplibre.LngLat): Offer | undefined {
+  const z = aerialZoom(), { x, y } = maplibre.MercatorCoordinate.fromLngLat([lng, lat]), [u, v] = [x * 2 ** z, y * 2 ** z], tile = taken.get([z, Math.floor(u), Math.floor(v)].join());
+  return tile?.sources?.[tile.owners![Math.floor((v % 1) * 16) * 16 + Math.floor((u % 1) * 16)]];
+}
+/** The sources whose pictures are on the screen, those with the most of it first. */
+export function aerialSeenNow(): Offer[] {
+  if (aerial !== 'on') return [];
+  const { clientWidth, clientHeight } = map.getContainer(), found = new Map<string, { source: Offer; times: number }>();
+  for (let i = 0; i < 24; i++) for (let j = 0; j < 24; j++) {
+    const source = seenAt(map.unproject([((i + 0.5) / 24) * clientWidth, ((j + 0.5) / 24) * clientHeight]));
+    if (source) found.set(source.id, { source, times: (found.get(source.id)?.times ?? 0) + 1 });
+  }
+  return [...found.values()].sort((a, b) => b.times - a.times).map((f) => f.source);
+}
+/** The sources with pictures of what is on the screen, also those not seen, the best first. None while the map is shown. */
+export async function aerialHere(): Promise<Offer[]> {
+  if (aerial !== 'on') return [];
+  const b = map.getBounds();
+  return (await develop({ view: { z: aerialZoom(), box: [...onMap(b.getWest(), b.getSouth()), ...onMap(b.getEast(), b.getNorth())] } })).sources ?? [];
+}
 /** Shows the aerial view, or the map again. It needs a connection, and is not for driving. */
 export function showAerial(on: boolean) { wantsAerial = on; aerialFails = false; changeAerial(); }
 for (const change of ['online', 'offline']) addEventListener(change, () => { aerialFails = false; changeAerial(); });
 const hasAerial = () => wantsAerial && !aerialFails && !driving && navigator.onLine;
-/** What is known about the best picture of a spot, or null while the map is shown. */
-export const aboutAerial = ({ lng, lat }: maplibre.LngLat): Promise<About> | null => (aerial !== 'on' ? null
-  : aboutPicture(lng, lat, async (url) => (await fetch(url, { signal: AbortSignal.timeout(8000) })).json()));
+/** What is known about the picture seen at a spot, or null while the map is shown or it is on its way. */
+export function aboutAerial(at: maplibre.LngLat): Promise<About> | null {
+  const seen = aerial === 'on' && seenAt(at);
+  return seen ? aboutPicture(seen, at.lng, at.lat, async (url) => (await fetch(url, { signal: AbortSignal.timeout(8000) })).json()) : null;
+}
 /** The map stays until the pictures are there, so that nothing is empty for a moment. */
 function changeAerial() {
   if (!map.getSource('measure') || hasAerial() === (aerial !== 'off')) return;
@@ -98,7 +141,7 @@ function showWorld() {
   for (let x = Math.floor(a.x * n); x <= c.x * n && !wanted; x++) for (let y = Math.floor(a.y * n); y <= c.y * n && !wanted; y++) wanted = missing.has(`${z}/${((x % n) + n) % n}/${y}`);
   if (wanted === worldShown) return;
   worldShown = wanted;
-  for (const id of map.getLayersOrder()) if (id.startsWith('world_')) map.setLayoutProperty(id, 'visibility', wanted && (aerial !== 'on' || map.getLayer(id)!.type === 'symbol') ? 'visible' : 'none');
+  for (const id of map.getLayersOrder()) if (id.startsWith('world_')) map.setLayoutProperty(id, 'visibility', wanted && (aerial !== 'on' || staysOver(map.getLayer(id)!)) ? 'visible' : 'none');
 }
 /** A coarse map of the whole world that comes with the app (see tools/build-world.ts), for wherever no map is installed. */
 const WORLD_ZOOM = 5, world = fetch('world.pmtiles').then(async (r) => (r.ok ? new PMTiles(new FileSource(new File([await r.blob()], 'world'))) : null)).catch(() => null);
@@ -120,9 +163,39 @@ const NIGHT = {
   roads_label_minor: '#dbe3ea', roads_label_major: '#dbe3ea', roads_label_minor_halo: '#0b141c', roads_label_major_halo: '#0b141c',
 };
 export const dark = () => document.documentElement.hasAttribute('data-dark');
+/**
+ * What is left of the map over the pictures: borders, names, and roads as long as they are too small to be seen in the pictures themselves.
+ * Each kind of road has its color, and how much it covers at which zoom.
+ */
+const OVER_ROADS: Record<string, { color: string; covers: number[]; wide?: number[] }> = {
+  highway: { color: '#f7cf7d', covers: [5, 0.75, 12, 0.8, 14, 0.5, 17, 0.2, 18, 0] },
+  major: { color: '#f3dba6', covers: [7, 0.55, 12, 0.6, 14, 0.35, 16, 0.12, 17, 0], wide: [7, 0.7, 10, 1.1, 12, 1.6, 15, 3, 18, 13] },
+  link: { color: '#f3dba6', covers: [13, 0.5, 16, 0.15, 17, 0] },
+  minor: { color: '#fff', covers: [12, 0, 13, 0.16, 15, 0.16, 16, 0] },
+};
+const OVER_NAMES: [RegExp, string][] = [[/water/, '#b5dcf5'], [/region/, '#dfe3e8']];
+const PARKS = ['match', ['get', 'kind'], ['beach', 'forest', 'park', 'peak', 'zoo', 'garden'], '#a9e2ac', '#fff'];
+const roadOver = (id: string) => OVER_ROADS[/roads_(?:bridges_)?(highway|major|link|minor)$/.exec(id)?.[1] ?? ''], isBorder = (id: string) => /boundaries(_country)?$/.test(id);
+const staysOver = ({ id, type }: { id: string; type: string }) => type === 'symbol' || isBorder(id) || !!roadOver(id);
+/** The states by their names, further out than on the map, as there is less else to read. */
+const named = (field: unknown) => (Array.isArray(field) && field[0] === 'step' ? field.with(3, 4) : field);
+function overPictures(l: maplibre.LayerSpecification): maplibre.LayerSpecification {
+  const byZoom = (stops: number[]) => ['interpolate', ['linear'], ['zoom'], ...stops];
+  if (l.type === 'symbol') {
+    if (!l.paint?.['text-color'] || l.id.endsWith('roads_shields')) return l;
+    const color = l.id.endsWith('pois') ? PARKS : OVER_NAMES.find(([id]) => id.test(l.id))?.[1] ?? '#fff';
+    return { ...l, paint: { ...l.paint, 'text-color': color, 'text-halo-color': '#0b141c', 'text-halo-width': 1.6 }, layout: l.id.endsWith('places_region') ? { ...l.layout, 'text-field': named((l.layout as { 'text-field'?: unknown } | undefined)?.['text-field']) } : l.layout } as typeof l;
+  }
+  if (!staysOver(l)) return { ...l, layout: { ...l.layout, visibility: 'none' } } as typeof l;
+  // The map of the world is too coarse to lie on the pictures closer up.
+  const covers = (stops: number[]) => byZoom(l.id.startsWith('world_') ? [8, 0.6, 11, 0] : stops), road = roadOver(l.id), country = l.id.endsWith('country');
+  const only = !road && !country ? { filter: ['==', ['get', 'kind_detail'], 4] } : {};
+  return { ...l, ...only, paint: road ? { ...(l.paint as object), 'line-color': road.color, 'line-opacity': covers(road.covers), ...(road.wide ? { 'line-width': byZoom(road.wide) } : {}) }
+    : { 'line-color': '#fff', 'line-opacity': covers([0, country ? 0.8 : 0.5]), 'line-width': byZoom(country ? [3, 1, 8, 2] : [3, 0.7, 8, 1.5]) } } as typeof l;
+}
 let driving = false;
 function style(): maplibre.StyleSpecification {
-  const here = new URL('.', location.href).href, night = dark() || aerial === 'on', look = night ? 'dark' : 'light', flavor = { ...namedFlavor(look), ...(night ? NIGHT : DAY) };
+  const here = new URL('.', location.href).href, night = dark() && aerial !== 'on', look = night ? 'dark' : 'light', flavor = { ...namedFlavor(look), ...(night ? NIGHT : DAY) };
   const [ground, ...plain] = layers('protomaps', flavor, { lang: 'en' });
   const near = plain.map((l) => (l.id in STREET_NAMES && l.type === 'symbol' ? {
     ...l, minzoom: STREET_NAMES[l.id].from, paint: { ...l.paint, 'text-halo-width': 1.6 },
@@ -131,19 +204,17 @@ function style(): maplibre.StyleSpecification {
   // Closer up, the world is only seen where nothing is drawn over it. Its names there give way to those of an installed map.
   const far = layers('world', flavor, { lang: 'en' }).slice(1).filter((l) => (l.maxzoom ?? 24) > WORLD_ZOOM + 1)
     .map((l) => ({ ...l, id: `world_${l.id}`, minzoom: Math.max(l.minzoom ?? 0, WORLD_ZOOM + 1), layout: { ...l.layout, visibility: worldShown ? 'visible' : 'none' } }) as typeof l);
-  // Over the pictures, only the names are left of the map.
-  const over = aerial !== 'on' ? [...far, ...near] : [...far, ...near].map((l) => (l.type !== 'symbol' ? { ...l, layout: { ...l.layout, visibility: 'none' } }
-    : l.paint?.['text-color'] ? { ...l, paint: { ...l.paint, 'text-color': '#fff', 'text-halo-color': '#0b141c', 'text-halo-width': 1.6 } } : l) as typeof l);
+  const over = aerial === 'on' ? [...far, ...near].map(overPictures) : [...far, ...near];
   return {
     version: 8,
     glyphs: `${here}basemap/fonts/{fontstack}/{range}.pbf`,
     sprite: `${here}basemap/sprites/v4/${look}`,
     sources: {
-      protomaps: { type: 'vector', tiles: ['installed://{z}/{x}/{y}'], maxzoom: 14, attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a>, <a href="https://docs.overturemaps.org/attribution/" target="_blank">Overture Maps Foundation</a>' },
+      protomaps: { type: 'vector', tiles: ['installed://{z}/{x}/{y}'], maxzoom: 14 },
       world: { type: 'vector', tiles: ['world://{z}/{x}/{y}'], maxzoom: WORLD_ZOOM },
-      aerial: { type: 'raster', tiles: ['aerial://{z}/{x}/{y}'], tileSize: 512, maxzoom: AERIAL > 512 ? 18 : 19, attribution: 'City of Austin, USDA, USGS' },
+      aerial: { type: 'raster', tiles: aerialTiles(), tileSize: 512, maxzoom: AERIAL_ZOOM },
       // Few and coarse, so there right away while the others are on their way.
-      'aerial-coarse': { type: 'raster', tiles: [USGS + '/{z}/{y}/{x}'], tileSize: 256, maxzoom: 13 },
+      'aerial-coarse': { type: 'raster', tiles: ['https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}'], tileSize: 256, maxzoom: 13 },
     },
     layers: [ground, ...['aerial-coarse', 'aerial'].map((id) => ({ id, type: 'raster' as const, source: id, layout: { visibility: aerial === 'off' ? 'none' as const : 'visible' as const } })), ...over],
   };
@@ -166,7 +237,16 @@ export const map = new maplibre.Map({
   container: 'map', center: [-98, 39], zoom: 3.5, attributionControl: false, transformCameraUpdate: chasing, maxPitch: 0, pitchWithRotate: false, touchPitch: false, style: { version: 8, sources: {}, layers: [] },
 });
 map.on('move', showWorld);
-map.addControl(new maplibre.AttributionControl({ compact: false }), 'bottom-right');
+/** Names those whose pictures or map are on the screen. */
+const credits = el('div', { className: 'maplibregl-ctrl maplibregl-ctrl-attrib' });
+const link = (textContent: string, href: string) => el('a', { textContent, href, target: '_blank', rel: 'noopener' });
+function credit() {
+  const from = new Map(aerialSeenNow().map((s) => [s.name, s.site]));
+  credits.replaceChildren(...[...from].flatMap(([name, site]) => [link(name, site), ' · ']), '© ', link('OpenStreetMap', 'https://www.openstreetmap.org/copyright'));
+}
+credit();
+map.on('idle', credit);
+map.addControl({ onAdd: () => credits, onRemove: () => credits.remove() }, 'bottom-right');
 const scale = new maplibre.ScaleControl({ unit: 'imperial' });
 map.addControl(scale, 'bottom-right');
 export const setScale = (units: Units) => scale.setUnit(units === 'km' ? 'metric' : 'imperial');

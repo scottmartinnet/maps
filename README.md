@@ -9,7 +9,8 @@ Once a map is installed, it works without a connection.
 - **Guidance**: spoken directions, lanes, speed limits, and a new route when you leave the old one.
 - **Voices**: that of your device, or one of 28 natural ones that your device makes itself, also offline.
 - **Search**: places, addresses, street corners and kinds of places, in this area or along your route.
-- **Aerial view**: pictures from the air under the names, routes and traffic. In and around Austin they show 6 inches a pixel. Needs a connection.
+- **Aerial view**: pictures from the air under the names, routes and traffic, straight from the servers of the governments that
+  have them. The sharpest and newest ones for the area are shown, and you can leave some out. Needs a connection.
 - **Your places**: saved places with notes and lists, and backups.
 
 ## Install a map
@@ -34,8 +35,8 @@ site's data deletes them and the maps, so keep a copy with **Settings → Data �
 The natural voices are downloaded once from [Hugging Face](https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX), when you
 choose one. What they say is made on your device.
 
-The aerial view asks the servers of the City of Austin, the USDA and the USGS for the pictures of the area on the screen, so they
-can tell which area that is.
+The aerial view asks the servers of the USGS, the USDA, and the states, counties and cities in view for the pictures of the area on
+the screen, so they can tell which area that is.
 
 Two things send data, and only if you use them. **Record usage data** is off until you turn it on, and sends the trips you
 drive, including positions. **Report a problem** sends what you write, what is on the screen and what happened in the ten
@@ -61,14 +62,24 @@ of them by itself every three months (`.github/workflows/maps.yml`).
 `public/world.pmtiles` is the coarse map of the world that shows where no map is installed. `node tools/build-world.ts`
 makes it anew.
 
+### Aerial pictures
+
+Sources are entries in `src/aerial-sources.json`: whose pictures they are, where, when they were taken, how sharp they are, the
+address, and the license. The app needs no other change for a new one. For an ArcGIS service, this finds out most of it:
+
+    node tools/aerial.ts add <address of the service> <census codes of its counties or states> [name]
+
+Look over what it adds, above all the date, the size of a pixel and the license. `node tools/aerial.ts check` asks every source for
+pictures, names those that are missing, slow or closed to other sites, and tells how many people live where it is how sharp.
+
 ## Credits
 
 - Roads, places and background map: © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, under the
   [Open Database License](https://opendatacommons.org/licenses/odbl/)
 - More places: [Overture Maps Foundation](https://overturemaps.org), see its [sources and licences](https://docs.overturemaps.org/attribution/)
 - Background tiles and style: [Protomaps](https://protomaps.com), drawn by [MapLibre](https://maplibre.org)
-- Aerial pictures: [City of Austin](https://geohub.austintexas.gov/content/d80f0c7881bf40e09f5735adea31abe3) (2025), [USDA](https://naip-usdaonline.hub.arcgis.com/)
-  National Agriculture Imagery Program and [USGS](https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer), placed with [Proj4js](https://github.com/proj4js/proj4js) (MIT)
+- Aerial pictures: the governments listed in [aerial-sources.json](src/aerial-sources.json), each with its license or what it says
+  about use, placed with [Proj4js](https://github.com/proj4js/proj4js) (MIT)
 - Opening hours: [opening_hours.js](https://github.com/opening-hours/opening_hours.js) (LGPL-3.0)
 - Voices: [Kokoro](https://github.com/hexgrad/kokoro), run by [Transformers.js](https://github.com/huggingface/transformers.js), with
   pronunciation by [misaki-js](https://github.com/CrealikaCom/misaki-js) (all Apache-2.0). Their [notices](public/voice-notices.txt)

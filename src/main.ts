@@ -914,8 +914,8 @@ map.on('contextmenu', (e) => {
 function aboutPicture(at: MapMouseEvent['lngLat']): Node | undefined {
   const about = aboutAerial(at);
   if (!about) return undefined;
-  const line = el('p', { textContent: 'Aerial picture…' });
-  about.then(({ from, taken, pixel }) => line.replaceChildren(`${from}, ${taken}`, el('br'), pixelSize(pixel)), () => { line.textContent = 'No answer about this picture'; });
+  const line = el('a', { className: 'about', textContent: 'Aerial picture…', target: '_blank', rel: 'noopener' });
+  about.then(({ from, taken, pixel, site }) => { line.href = site; line.title = 'Open their web site'; line.replaceChildren(`${from}, ${taken}`, el('br'), pixelSize(pixel)); }, () => { line.textContent = 'No answer about this picture'; });
   return line;
 }
 

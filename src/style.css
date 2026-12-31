@@ -97,11 +97,24 @@ summary { cursor: pointer; color: var(--dim); font-size: 13px; }
 .menu button { display: block; width: 100%; padding: 8px 18px; font-size: 14px; }
 .menu button:hover { background: var(--soft); }
 /* Two lines from the start, so that the menu keeps its size. */
-.menu p { min-height: calc(2lh + 14px); margin: 6px 0 -2px; padding: 8px 18px 6px; border-top: 1px solid var(--line); color: var(--dim); font-size: 13px; }
+.menu .about { display: block; text-decoration: none; min-height: calc(2lh + 14px); margin: 6px 0 -2px; padding: 8px 18px 6px; border-top: 1px solid var(--line); color: var(--dim); font-size: 13px; }
+.menu .about[href]:hover { background: var(--soft); }
 
 :is(.locate, .aerial) button { display: grid; place-items: center; color: var(--dim); }
 :is(.locate, .aerial) svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 :is(.locate, .aerial) .on { color: var(--accent); }
+.aerial { position: relative; }
+/* The space to the button is a part of it, so that it stays while the mouse goes there. */
+.aerial .sources { position: absolute; right: 100%; bottom: 0; padding-right: 8px; display: none; }
+.aerial .sources.open, .aerial:has(:focus-visible) .sources { display: block; }
+@media (hover: hover) { .aerial:hover .sources { display: block; } }
+.aerial .sources:not(:has(label)), .aerial .sources.off { display: none !important; }
+.aerial .sources > div { width: max-content; max-width: min(360px, 100vw - 72px); max-height: 50dvh; overflow: auto; padding: 6px 0; border-radius: 10px; background: var(--card); color: var(--text); font-size: 13px; line-height: 1.35; box-shadow: 0 1px 4px #0006; }
+.aerial label { display: flex; align-items: center; gap: 10px; padding: 5px 14px 5px 12px; cursor: pointer; }
+.aerial label:hover { background: var(--soft); }
+.aerial label small { display: block; color: var(--dim); font-size: 12px; }
+.aerial label:not(.seen) span { opacity: 0.6; }
+.aerial input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--fill); }
 .me { width: 18px; height: 18px; pointer-events: none; }
 .me i { position: absolute; inset: 0; border-radius: 50%; background: #1a73e8; border: 3px solid #fff; box-shadow: 0 0 5px #0007; }
 .me::before { content: ''; position: absolute; left: 50%; bottom: 50%; width: 44px; height: 38px; translate: -50% 0; display: none; background: linear-gradient(transparent, #1a73e8aa); clip-path: polygon(0 0, 100% 0, 50% 100%); }
@@ -338,6 +351,7 @@ body.guiding #fold { display: none; }
   .window { width: 100vw; max-width: none; height: 100dvh; max-height: none; border-radius: 0; }
   /* The buttons stay at the top, and the panel opens over the rest. */
   #map { isolation: isolate; }
+  .aerial .sources { top: 0; bottom: auto; }
   .maplibregl-ctrl-bottom-right { top: env(safe-area-inset-top); bottom: 78px; display: flex; flex-direction: column; align-items: flex-end; }
   .maplibregl-ctrl-bottom-right .maplibregl-ctrl-scale { margin-top: auto; }
   #measure, #guide #recenter, #guide #road { bottom: calc(var(--covered, 0px) + 34px); white-space: nowrap; }
