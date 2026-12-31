@@ -5,14 +5,26 @@
 Maps, place search and spoken turn-by-turn directions for the United States, all worked out in your browser.
 Once a map is installed, it works without a connection.
 
-- **Directions**: several stops, other routes to choose from, avoiding tolls or highways, and an easy-driving option with few hard turns.
-- **Guidance**: spoken directions, lanes, speed limits, and a new route when you leave the old one.
-- **Voices**: that of your device, or one of 28 natural ones that your device makes itself, also offline.
-- **Search**: places, addresses, street corners and kinds of places, in this area or along your route.
-- **Close up**: roads as wide as they are, with their lanes, turn arrows, crosswalks, bike lanes and traffic lights, as far as OpenStreetMap has them. Further out, only what matters there stands out.
-- **Aerial view**: pictures from the air under the names, routes and traffic, straight from the servers of the governments that
-  have them. The sharpest and newest ones for the area are shown, and you can leave some out. Needs a connection.
-- **Your places**: saved places with notes and lists, and backups.
+- **Fully offline**: once a map is installed, the map, search, routing, rerouting and spoken guidance all run on the device, with no
+  connection and no server behind them. Only the aerial pictures need a connection.
+- **Storage**: eight regional map files, kept in the browser's private file system. The whole country is 19 GB, and one region is
+  enough to start. Updates reuse the parts that haven't changed.
+- **Rendering**: MapLibre GL with Protomaps background tiles, read from the installed files. Lanes, turn arrows, crosswalks and bike
+  lanes are generated on the device as vector tiles, from OpenStreetMap tags and the road network. Gaps in the data are filled from the
+  pieces of road on either side.
+- **Routing**: A\* over roads with turn costs, plus a precomputed overlay of one-degree blocks for long trips. Written in TypeScript, runs
+  in a web worker. Handles several stops, alternatives, avoiding tolls or highways, and turn bans and closures that depend on the time.
+- **Travel times**: a model of traffic lights, stop signs, turns and real driving speeds. Unmapped stop signs are estimated from the
+  classes of the roads that meet and the crosswalks there.
+- **Directions**: steps with lanes, exits and road names, and follow-up phrases such as "Then turn left". Position matching, rerouting
+  and announcements are separate from the screen, so recorded drives can be replayed in tests.
+- **Voice**: the device's own, or one of 28 Kokoro voices run locally with Transformers.js after a single download. Phrases are made
+  ahead of time, and the device's voice steps in if one is late.
+- **Search**: places, addresses, street corners and categories, from an index inside the map files. Works in the current area or along
+  a route.
+- **Aerial pictures**: over 300 government sources, described in one JSON file. The sharpest and newest are picked for each area and
+  reprojected on the device.
+- **Privacy**: no account. Searches and routes stay on the device, unless you turn on usage recording or report a problem.
 
 ## Install a map
 
