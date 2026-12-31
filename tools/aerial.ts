@@ -202,8 +202,8 @@ export function served({ closest, grid }: Source, lat: number): number {
   return Math.round(grid.levels.at(-1)! * unit * 1000) / 1000;
 }
 export const tileAt = (lon: number, lat: number, z: number): TileId => { const [x, y] = onMap(lon, lat); return [z, Math.floor((x / (2 * HALF) + 0.5) * 2 ** z), Math.floor((0.5 - y / (2 * HALF)) * 2 ** z)]; };
-/** One line for each, so that changes are easy to see. */
-export const save = (sources: Source[]) => writeFile(SOURCES, `[\n${sources.map((s) => `  ${JSON.stringify(s)}`).join(',\n')}\n]\n`);
+/** One line for each attribute, so that they are easy to read and changes easy to see. */
+export const save = (sources: Source[]) => writeFile(SOURCES, `[\n${sources.map((s) => `  {\n${Object.entries(s).filter(([, v]) => v !== undefined).map(([k, v]) => `    ${JSON.stringify(k)}: ${JSON.stringify(v)}`).join(',\n')}\n  }`).join(',\n')}\n]\n`);
 
 // Checking ----------------------------------------------------------------------------------------
 const SHARP: [string, number][] = [['3 inches', 0.077], ['6 inches', 0.16], ['1 foot', 0.32], ['2 feet', 0.62]];
