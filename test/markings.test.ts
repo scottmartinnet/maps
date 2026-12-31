@@ -89,7 +89,7 @@ test('crossings are where they were mapped, and traffic stops before them', () =
   assert.ok(stops[0].at < bars[0].at - 1.5 * meter && stops[0].at > bars[0].at - 5 * meter);
 });
 test('crossings are found from either end, once', () => {
-  assert.deepEqual(acrossOn({ things: { 'crossing:zebra:90': [30], bump: [10] } }, { things: { 'crossing:zebra:90': [70], 'crossing:lines': [20] } }, 100), [{ look: 'zebra', at: 30, way: 90 }, { look: 'hump', at: 10 }, { look: 'lines', at: 80 }]);
+  assert.deepEqual(acrossOn({ things: { 'crossing:zebra:90': [30], bump: [10] } }, { things: { 'crossing:zebra:90': [70], 'crossing:lines': [20] } }, 100), [{ look: 'zebra', at: 30 }, { look: 'hump', at: 10 }, { look: 'lines', at: 80 }]);
 });
 test('lanes for bikes and parked cars are beside the others', () => {
   const plain = { highway: 'tertiary', lanes: '2' }, wide = (tags: Tags) => { const ys = shown([['Main', ['-1,0', '1,0'], tags]]).surface.flatMap((f) => f.points.flat().map((p) => p.y)); return Math.max(...ys) - Math.min(...ys); };

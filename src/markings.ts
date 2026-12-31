@@ -61,14 +61,15 @@ function besideOf(facts: Record<string, string> | undefined, end = ''): Beside {
 /** How wide a road is with so many lanes: freeways have more room beside them. */
 const paved = (count: number, lane: number, roadClass: number, flags: number) => count * lane + (roadClass <= RoadClass.trunk && !(flags & Flag.link) ? 3 : 1.2);
 const across = (b: Beside) => b.bike + b.space + b.parked;
-/** What is painted across a road, and how far along it. `way` is the direction people walk there, from north. */
-export interface Across { look: string; at: number; way?: number }
+/** What is painted across a road, and how far along it. */
+export interface Across { look: string; at: number }
 /** `long` is how long the road is. What is only on the way back is counted from the other end. */
 export function acrossOn(there: Note | null, back: Note | null | undefined, long: number): Across[] {
   const found: Across[] = [];
   for (const [things, turned] of [[there?.things, false], [back?.things, true]] as const) for (const [thing, places] of Object.entries(things ?? {})) {
-    const [, look, way] = /^crossing:(zebra|ladder|lines)(?::(\d+))?$/.exec(thing) ?? [undefined, /^(hump|bump|table|cushion)$/.test(thing) ? 'hump' : undefined, undefined];
-    if (look) for (const p of places) { const at = turned ? long - p : p; if (!found.some((f) => f.look === look && Math.abs(f.at - at) < 1.5)) found.push({ look, at, ...(way !== undefined && { way: Number(way) }) }); }
+    // The direction people walk there may follow. It is not used: crossings are drawn straight across.
+    const look = /^crossing:(zebra|ladder|lines)(?::\d+)?$/.exec(thing)?.[1] ?? (/^(hump|bump|table|cushion)$/.test(thing) ? 'hump' : undefined);
+    if (look) for (const p of places) { const at = turned ? long - p : p; if (!found.some((f) => f.look === look && Math.abs(f.at - at) < 1.5)) found.push({ look, at }); }
   }
   return found;
 }
@@ -454,14 +455,13 @@ export function markingTile(roads: Roads, [z, x, y]: TileId): Uint8Array {
     /** A point on the road, some way along it and to its right, in meters. */
     const spot = (way: number, by: number): Spot => { const { at, x: dx, y: dy } = along(base, way * meter), off = (by + line.slide(way * meter)) * meter; return [at[0] - dy * off, at[1] + dx * off]; };
     const block = (corners: Spot[]) => { if (corners.some((p) => inside(p, MARGIN / 2))) blocks.push({ type: 3, tags: { level }, geometry: [turned([...corners, corners[0]].map(round))] }); };
-    /** A stripe across the road, `thick` meters along it. `lean` is how much further along it is for each meter to the right. */
-    const stripe = (way: number, from: number, to: number, thick: number, lean = 0) => block([spot(way + from * lean - thick / 2, from), spot(way + to * lean - thick / 2, to), spot(way + to * lean + thick / 2, to), spot(way + from * lean + thick / 2, from)]);
+    /** A stripe across the road, `thick` meters along it. */
+    const stripe = (way: number, from: number, to: number, thick: number) => block([spot(way - thick / 2, from), spot(way - thick / 2, to), spot(way + thick / 2, to), spot(way + thick / 2, from)]);
     const crossed = acrossOn(line.there, line.back, long), out = line.wide / 2 - 0.4;
-    for (const { look, at, way } of crossed) {
-      const place = Math.max(0.01, Math.min(long - 0.01, at)), { x: dx, y: dy } = along(base, place * meter), heading = Math.atan2(dx, -dy) / RAD;
-      const off = way === undefined ? 0 : ((((way - heading) % 180) + 180) % 180) - 90, lean = -Math.tan(Math.max(-40, Math.min(40, off)) * RAD);
-      if (look === 'zebra' || look === 'ladder') for (let by = -out + 0.3; by <= out - 0.3; by += 1.2) block([spot(place + by * lean - 1.5, by - 0.3), spot(place + by * lean - 1.5, by + 0.3), spot(place + by * lean + 1.5, by + 0.3), spot(place + by * lean + 1.5, by - 0.3)]);
-      if (look !== 'zebra') for (const end of [-1, 1]) stripe(place + end * (look === 'hump' ? 0.8 : 1.5), -out, out, 0.3, lean);
+    for (const { look, at } of crossed) {
+      const place = Math.max(0.01, Math.min(long - 0.01, at));
+      if (look === 'zebra' || look === 'ladder') for (let by = -out + 0.3; by <= out - 0.3; by += 1.2) block([spot(place - 1.5, by - 0.3), spot(place - 1.5, by + 0.3), spot(place + 1.5, by + 0.3), spot(place + 1.5, by - 0.3)]);
+      if (look !== 'zebra') for (const end of [-1, 1]) stripe(place + end * (look === 'hump' ? 0.8 : 1.5), -out, out, 0.3);
     }
     if (flags & (Flag.insideLight | Flag.roundabout)) continue;
     // Everything else ends before the roads this one meets, and before a crossing there.
