@@ -8,6 +8,7 @@ import type { Avoid } from './preferences.ts';
 import { Roads } from './roads.ts';
 import type { Route } from './router.ts';
 import type { Traffic } from './traffic.ts';
+import type { TileId } from './traffic-tile.ts';
 
 let ready: Promise<Engine> | null = null;
 const open = () => { if (!ready) throw new Error('No map is installed'); return ready; };
@@ -28,6 +29,7 @@ const api = {
   /** Opens the rest of the maps. Questions asked in the meantime wait for it. */
   async open(packs: Pack[]) { ready = load(packs); await ready; },
   add: (files: File[]) => add(files, (progress, of) => postMessage({ progress, of })),
+  markings: async (tile: TileId) => (await open()).markings(tile),
   find: async (query: string, limit: number, near: { lon: number; lat: number }) => (await open()).find(query, limit, near),
   namedAt: async (name: string, lon: number, lat: number) => (await open()).namedAt(name, lon, lat),
   details: async (name: string, lon: number, lat: number) => (await open()).details(name, lon, lat),

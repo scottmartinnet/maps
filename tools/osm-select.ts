@@ -12,3 +12,5 @@ const isSign = (t: Tags) => t.tourism === 'information' && !['visitor_centre', '
 /** Most boundaries only divide the land. These are places to go to. */
 const isPark = (t: Tags) => t.boundary === 'national_park' || t.boundary === 'protected_area';
 export const isNamed = (t: Tags) => t.name && !isSign(t) && !t.highway && (!t.boundary || t.place || isPark(t)) && (isPark(t) || KINDS.some((k) => t[k] && !CLUTTER.has(t[k]))) && !KINDS.some((k) => CLUTTER.has(t[k]));
+/** Where people walk or ride across a road. */
+export const isCrossing = (t: Tags) => t.footway === 'crossing' || t.cycleway === 'crossing' || t.path === 'crossing';

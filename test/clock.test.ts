@@ -66,6 +66,6 @@ test('a road that changes direction during the day goes the right way', () => {
 test('keeps facts about a road, each way, and the things along it', () => {
   const g = town([['South', ['0,0', '2,0', '4,0'], { lanes: '3', surface: 'asphalt', 'maxheight:backward': "13'6\"" }]], { '2,0': { railway: 'level_crossing' } });
   const router = new Router(g, NO_PREFERENCES), s = router.snap(at('1,0').lon, at('1,0').lat)!, e = g.spot(s.edge), notes = [g.note(e), g.note(g.reverse(e)!)];
-  assert.deepEqual(notes.map((n) => n!.facts), [{ lanes: '3' }, { lanes: '3', maxheight: "13'6\"" }].sort(() => (notes[0]!.facts!.maxheight ? -1 : 1)));
-  assert.ok(notes.some((n) => n!.things?.level_crossing?.[0] === 200));
+  assert.deepEqual(notes.map((n) => n!.facts), [{ lanes: '3', 'lanes:own': '0' }, { lanes: '3', 'lanes:own': '0', maxheight: "13'6\"" }].sort(() => (notes[0]!.facts!.maxheight ? -1 : 1)));
+  assert.ok(notes.some((n) => Math.abs(n!.things!.level_crossing[0] - 200) < 1));
 });

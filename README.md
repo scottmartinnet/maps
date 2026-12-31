@@ -9,6 +9,7 @@ Once a map is installed, it works without a connection.
 - **Guidance**: spoken directions, lanes, speed limits, and a new route when you leave the old one.
 - **Voices**: that of your device, or one of 28 natural ones that your device makes itself, also offline.
 - **Search**: places, addresses, street corners and kinds of places, in this area or along your route.
+- **Close up**: roads as wide as they are, with their lanes, turn arrows, crosswalks, bike lanes and traffic lights, as far as OpenStreetMap has them. Further out, only what matters there stands out.
 - **Aerial view**: pictures from the air under the names, routes and traffic, straight from the servers of the governments that
   have them. The sharpest and newest ones for the area are shown, and you can leave some out. Needs a connection.
 - **Your places**: saved places with notes and lists, and backups.
@@ -69,8 +70,9 @@ address, and the license. The app needs no other change for a new one. For an Ar
 
     node tools/aerial.ts add <address of the service> <census codes of its counties or states> [name]
 
-Look over what it adds, above all the date, the size of a pixel and the license. `node tools/aerial.ts check` asks every source for
-pictures, names those that are missing, slow or closed to other sites, and tells how many people live where it is how sharp.
+Look over what it adds, above all the date, the size of a pixel and the license. If the pictures end before the counties do,
+`node tools/aerial.ts trace <id>` finds out where. `node tools/aerial.ts check` asks every source for pictures, and names those that
+are missing, slow or closed to other sites. `node tools/aerial.ts score` tells how many people live where it is how sharp.
 
 ## Credits
 

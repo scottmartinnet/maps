@@ -75,10 +75,51 @@ const FACTS = ['lanes', 'change:lanes', 'hov', 'hov:lanes', 'hov:minimum', 'hov:
   'surface', 'smoothness', 'lit', 'bridge', 'tunnel', 'covered', 'ford', 'toll:hov', 'toll:conditional', 'charge', 'seasonal', 'winter_service',
   'layer', 'destination', 'destination:ref', 'destination:street', 'destination:lanes', 'junction', 'junction:ref', 'placement', 'lanes:both_ways', 'turn:lanes:both_ways',
   'alt_name', 'loc_name', 'short_name', 'official_name', 'unsigned_ref', 'bridge:name', 'toll_method',
-  'hazard', 'traffic_calming', 'motorroad', 'expressway', 'shoulder', 'access:conditional', 'motor_vehicle:conditional'];
+  'width', 'lane_markings', 'hazard', 'traffic_calming', 'motorroad', 'expressway', 'shoulder', 'access:conditional', 'motor_vehicle:conditional'];
 const PLAIN = new Set(['no', 'none', 'default', 'below_default', 'asphalt', 'paved']);
 /** By the beginning of a tag, which of those it may be about, to pass over the many tags that are not. */
-const FACT_WORDS = new Set(FACTS.map((k) => k.split(':')[0])), FACT_PARTS = FACTS.map((k) => { const [base, when] = k.split(':conditional'); return { k, base, end: when === undefined ? '' : ':conditional' }; });
+const FACT_WORDS = new Set([...FACTS.map((k) => k.split(':')[0]), 'cycleway', 'parking']), FACT_PARTS = FACTS.map((k) => { const [base, when] = k.split(':conditional'); return { k, base, end: when === undefined ? '' : ':conditional' }; });
+/** How many lanes go this way, without one for turning left from both directions. 0 if only the total is known, and does not tell. Null if nothing is. */
+function lanesOneWay(t: Tags, back: boolean, oneWay: boolean): number | null {
+  const number = (v?: string) => (v && /^\d+$/.test(v) ? Number(v) : null), all = number(t.lanes), own = number(t[`lanes:${back ? 'backward' : 'forward'}`]), other = number(t[`lanes:${back ? 'forward' : 'backward'}`]);
+  if (oneWay) return own ?? all;
+  if (own !== null) return own;
+  if (all === null) return null;
+  const mid = number(t['lanes:both_ways']) ?? (t['turn:lanes:both_ways'] ? 1 : 0), rest = all - mid - (other ?? 0);
+  if (other !== null) return Math.max(0, rest);
+  return rest > 0 && rest % 2 === 0 ? rest / 2 : 0;
+}
+/** The bike lane on one side of a road: "lane", or "buffer" if a painted space is between it and the cars. */
+function bikeLane(t: Tags, side: string): string | null {
+  const of = (end = '') => t[`cycleway:${side}${end}`] ?? t[`cycleway:both${end}`] ?? t[`cycleway${end}`];
+  return of() !== 'lane' ? null : (of(':buffer') ?? 'no') !== 'no' ? 'buffer' : 'lane';
+}
+/** How cars are parked on one side of a road: "parallel", "diagonal" or "perpendicular". */
+function parking(t: Tags, side: string): string | null {
+  const of = (end = '') => t[`parking:${side}${end}`] ?? t[`parking:both${end}`], how = of(':orientation') ?? 'parallel', ways = ['parallel', 'diagonal', 'perpendicular'];
+  const older = t[`parking:lane:${side}`] ?? t['parking:lane:both'];
+  if (['lane', 'street_side'].includes(of() ?? '')) return ways.includes(how) ? how : 'parallel';
+  return of() === undefined && older && ways.includes(older) ? older : null;
+}
+/** What a crossing looks like, and the direction people go on it, such as "crossing:zebra:90". Null if nothing is painted. */
+export function crossingAt(t: Tags): string | null {
+  if (t.highway !== 'crossing' && !t.crossing && !t['crossing:markings']) return null;
+  const painted = t['crossing:markings']?.split(';')[0], known = painted !== undefined || t.crossing !== undefined;
+  const look = painted === undefined ? (['marked', 'zebra', 'uncontrolled', 'traffic_signals'].includes(t.crossing) ? 'zebra' : null)
+    // Of those that only say there is something, most turn out to be stripes.
+    : /^(zebra|yes)/.test(painted) ? 'zebra' : /^ladder/.test(painted) ? 'ladder' : /^(lines|dashes|dots|outline)/.test(painted) ? 'lines' : null;
+  return known && look ? `crossing:${look}${t['crossing:way'] ? `:${t['crossing:way']}` : ''}` : null;
+}
+/** Tells the nodes on crossings which way people go there, and what is only known about the crossing as a whole. */
+export function acrossRoads(crossings: Pick<OsmWay, 'refs' | 'tags'>[], nodes: NodeTable) {
+  for (const { refs, tags } of crossings) refs.forEach((r, i) => {
+    const a = nodes.get(refs[Math.max(0, i - 1)]), b = nodes.get(refs[Math.min(refs.length - 1, i + 1)]);
+    if (!a || !b || (a.lon === b.lon && a.lat === b.lat)) return;
+    const own = nodes.tagsOf(r) ?? {}, way = Math.round(bearing(a.lon, a.lat, b.lon, b.lat) / 5) * 5 % 180, more: Tags = { 'crossing:way': String(way) };
+    for (const k of ['crossing', 'crossing:markings']) if (!own[k] && tags[k]) more[k] = tags[k];
+    nodes.tag(r, { ...own, ...more });
+  });
+}
 function factsOf(t: Tags, back: boolean, oneWay: boolean): Record<string, string> | undefined {
   const facts: Record<string, string> = {};
   let some = false;
@@ -87,7 +128,15 @@ function factsOf(t: Tags, back: boolean, oneWay: boolean): Record<string, string
   for (const { k, base, end } of FACT_PARTS) {
     // Lists of lanes without a direction are only clear when there is one.
     const v = t[`${base}:${back ? 'backward' : 'forward'}${end}`] ?? (base.endsWith(':lanes') && !oneWay ? undefined : t[k]);
-    if (v && v.length < 200 && (k === 'lit' || !PLAIN.has(v))) facts[k] = v;
+    if (v && v.length < 200 && (k === 'lit' || k === 'lane_markings' || !PLAIN.has(v))) facts[k] = v;
+  }
+  const own = lanesOneWay(t, back, oneWay);
+  if (own !== null) facts['lanes:own'] = String(own);
+  // Traffic keeps to the right. On a one-way road, the left side counts too.
+  for (const [side, end] of oneWay ? [[back ? 'left' : 'right', ''], [back ? 'right' : 'left', ':left']] : [[back ? 'left' : 'right', '']]) {
+    const bike = bikeLane(t, side), parked = parking(t, side);
+    if (bike) facts[`bike${end}`] = bike;
+    if (parked) facts[`parking${end}`] = parked;
   }
   return Object.keys(facts).length > 0 ? facts : undefined;
 }
@@ -141,7 +190,7 @@ export function buildGraph(
     from: number; to: number; way: number;
     /** The way's nodes. This edge has `count` of them from `first`, driven backwards if `back`. */
     refs: number[]; first: number; back: boolean; roadClass: number; flags: number; mph: number; meters: number;
-    label: number; tags: Tags; geom: number; steps: number; count: number; twin: Edge | null; id: number; mid: number;
+    label: number; tags: Tags; geom: number; steps: number; count: number; twin: Edge | null; id: number; mid: number; crosswalk?: boolean;
   }
   const edges: Edge[] = [], shutOf = new Map(roads.filter((w) => w.road.shut.flat().length > 0).map((w) => [w.id, w.road.shut]));
   const geomLon = new Growing(Int16Array), geomLat = new Growing(Int16Array);
@@ -223,6 +272,8 @@ export function buildGraph(
       walked += metersBetween(q.lon, q.lat, p.lon, p.lat);
       q = p;
       const kind = p.tags?.highway;
+      // One with a light of its own is not a place to stop for a sign.
+      if (p.tags && k < e.count - 1 && e.meters - walked < 30 && p.tags.crossing !== 'traffic_signals' && crossingAt(p.tags)) e.crosswalk = true;
       if (!kind || !['traffic_signals', 'stop', 'give_way'].includes(kind)) continue;
       const left = e.meters - walked, last = k === e.count - 1;
       if (kind === 'traffic_signals' && last && isJunction(e.to)) { nodeSignal[e.to] = lights.add(r, p.lon, p.lat); continue; }
@@ -304,11 +355,11 @@ export function buildGraph(
     let found: Record<string, number[]> | null = null;
     // A thing at a junction is noted once, by the roads that lead to it.
     for (let k = 1; k < e.count; k++) {
-      const tags = osmNodes.tagsOf(refAt(e, k)), thing = tags && thingAt(tags);
-      if (!thing) continue;
+      const tags = osmNodes.tagsOf(refAt(e, k)), here = tags ? [thingAt(tags), crossingAt(tags)].filter((t) => t !== null) : [];
+      if (here.length === 0) continue;
       let walked = 0;
       for (let i = 1; i <= k; i++) { const p = pos(refAt(e, i)), q = pos(refAt(e, i - 1)); walked += metersBetween(q.lon, q.lat, p.lon, p.lat); }
-      ((found ??= {})[thing] ??= []).push(Math.round(walked));
+      for (const thing of here) ((found ??= {})[thing] ??= []).push(Math.round(walked * 10) / 10);
     }
     return found;
   };
@@ -374,7 +425,7 @@ export function buildGraph(
     reverse: Int32Array.from(edges, (e) => e.twin?.id ?? -1),
     meters: Float32Array.from(edges, (e) => e.meters), mph: Uint8Array.from(edges, (e) => e.mph),
     roadClass: Uint8Array.from(edges, (e) => e.roadClass), flags: Uint16Array.from(edges, (e) => e.flags),
-    midSignals: Uint8Array.from(edges, (e) => e.mid),
+    midSignals: Uint8Array.from(edges, (e) => e.mid), crosswalk: Uint8Array.from(edges, (e) => Number(e.crosswalk ?? false)),
     bearingStart: Uint8Array.from(edges, (e) => Math.round(heading(e) / BEARING)),
     bearingEnd: Uint8Array.from(edges, (e) => Math.round((heading(e, true) + 180) / BEARING)),
     label: Uint32Array.from(edges, (e) => e.label),

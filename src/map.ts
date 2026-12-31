@@ -3,7 +3,10 @@ import mapWorker from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import { layers, namedFlavor } from '@protomaps/basemaps';
 import { FileSource, PMTiles } from 'pmtiles';
 import { opened } from './back.ts';
-import { type About, type Offer, aboutPicture, onMap } from './aerial-tile.ts';
+import { MARKINGS_ZOOM, markingImage, markingLayers } from './marking-layers.ts';
+import { NAMES, readable, shieldImage } from './place-names.ts';
+import { colored, lineOffset, lineWidth, ordered, type RoadColors, widened } from './road-widths.ts';
+import { type About, type Offer, aboutPicture, onMap, zoomFor } from './aerial-tile.ts';
 import type { Made, Wanted } from './aerial-worker.ts';
 import { $, el } from './dom.ts';
 import { type Spot, smoothPlaces } from './curve.ts';
@@ -115,19 +118,57 @@ export function aboutAerial(at: maplibre.LngLat): Promise<About> | null {
   const seen = aerial === 'on' && seenAt(at);
   return seen ? aboutPicture(seen, at.lng, at.lat, async (url) => (await fetch(url, { signal: AbortSignal.timeout(8000) })).json()) : null;
 }
+/** The aerial view goes no closer than where a pixel of the picture in the middle is one of the screen. */
+async function limitZoom() {
+  const at = map.getCenter(), spot = onMap(at.lng, at.lat);
+  // From further out another one may be seen than from close up. Close up, one that has nothing there is not seen.
+  const there = aerial === 'off' ? undefined : (map.getZoom() >= 16 && seenAt(at)) || (await develop({ view: { z: 22, box: [...spot, ...spot] } })).sources?.find((s) => !hidden.has(s.id));
+  if (aerial === 'off') map.setMaxZoom(null);
+  // Moving to where the pictures are coarser does not push the map away.
+  else if (there) map.setMaxZoom(Math.max(map.getZoom(), zoomFor(there.pixel, map.getCenter().lat, devicePixelRatio)));
+}
 /** The map stays until the pictures are there, so that nothing is empty for a moment. */
 function changeAerial() {
   if (!map.getSource('measure') || hasAerial() === (aerial !== 'off')) return;
+  const seen = aerial === 'on';
   aerial = hasAerial() ? 'coming' : 'off';
-  recolor();
+  if (seen) melt(); else recolor();
+  void limitZoom();
   if (aerial === 'off') return;
   const began = performance.now(), look = () => {
     if (aerial !== 'coming') return;
     if (!aerialSeen || (!map.isSourceLoaded('aerial') && performance.now() - began < 4000)) { setTimeout(look, 50); return; }
     aerial = 'on';
-    recolor();
+    melt();
   };
   setTimeout(look, 50);
+}
+/** Changes the colors under a still copy of the map, which then fades away: names are placed anew, and would be gone for a moment. */
+function melt() {
+  const from = map.getCanvas(), copy = el('canvas', { className: 'melting', width: from.width, height: from.height });
+  copy.style.width = from.style.width;
+  copy.style.height = from.style.height;
+  let copied = false;
+  const begin = () => {
+    if (copied) return;
+    copied = true;
+    // What is drawn can only be read right after.
+    copy.getContext('2d')!.drawImage(from, 0, 0);
+    // The last copy is still fading: the new one goes under it.
+    from.after(copy);
+    recolor();
+    let frames = 0;
+    // The change itself takes a frame or two. A copy does not move with the map.
+    const look = () => { if (++frames > 2 && map.areTilesLoaded()) fade(); };
+    const fade = () => { map.off('render', look); map.off('idle', fade); map.off('movestart', fade); clearTimeout(late); copy.style.opacity = '0'; setTimeout(() => copy.remove(), 350); }, late = setTimeout(fade, 500);
+    map.on('render', look);
+    map.on('idle', fade);
+    map.on('movestart', fade);
+  };
+  map.once('render', begin);
+  map.triggerRepaint();
+  // Nothing is drawn while the page is not seen.
+  if (document.hidden) { copied = true; recolor(); }
 }
 /** Tiles that no installed map has. */
 const missing = new Set<string>();
@@ -152,15 +193,21 @@ maplibre.addProtocol('world', async ({ url }) => {
 /** Our own colors for the background map: pale and cool by day, deep blue by night. */
 const DAY = {
   background: '#dfe6e8', earth: '#f1f4f3', buildings: '#dde4e6', park_a: '#d5e6d6', park_b: '#bddcc3', wood_a: '#d2e4d4', wood_b: '#b9d9c0', scrub_a: '#d9e7dc', scrub_b: '#c5dfcb',
-  school: '#e8ebe6', hospital: '#f0e6e6', industrial: '#e6eaec', pedestrian: '#eceff0', water: '#a5cbe0', zoo: '#cfe3d3', highway: '#c3d0da', highway_casing_late: '#a4b6c4', highway_casing_early: '#a4b6c4', bridges_highway: '#c3d0da',
+  school: '#e8ebe6', hospital: '#f0e6e6', industrial: '#e6eaec', pedestrian: '#eceff0', water: '#a5cbe0', aerodrome: '#dbe3ee', runway: '#eef2f5', zoo: '#cfe3d3', highway: '#c3d0da', highway_casing_late: '#a4b6c4', highway_casing_early: '#a4b6c4', bridges_highway: '#c3d0da',
   major: '#ccd7df', bridges_major: '#ccd7df', link: '#ccd7df', bridges_link: '#ccd7df', major_casing_early: '#b9c6d0', major_casing_late: '#b9c6d0', link_casing: '#b9c6d0',
   minor_a: '#d6dfe5', minor_b: '#d6dfe5', bridges_minor: '#d6dfe5', minor_casing: '#c6d1d9', minor_service: '#e1e7ea', other: '#e1e7ea',
   roads_label_minor: '#3d4852', roads_label_major: '#3d4852',
 };
 const NIGHT = {
-  background: '#0b141c', earth: '#111d28', buildings: '#0d1720', park_a: '#13272a', park_b: '#16302f', water: '#1f3f5c', highway: '#3f566a', bridges_highway: '#3f566a',
+  background: '#0b141c', earth: '#111d28', buildings: '#0d1720', park_a: '#13272a', park_b: '#16302f', wood_a: '#12262a', wood_b: '#142b2c', scrub_a: '#12242a', scrub_b: '#13282b', zoo: '#142a2c',
+  school: '#15222e', hospital: '#1c222f', industrial: '#14202b', pedestrian: '#15222d', aerodrome: '#172634', runway: '#24384a', military: '#15222d', beach: '#1b2a30', sand: '#1b2a30', water: '#1f3f5c', highway: '#3f566a', bridges_highway: '#3f566a',
   major: '#34495b', bridges_major: '#34495b', link: '#34495b', bridges_link: '#34495b', minor_a: '#2a3d4d', minor_b: '#2a3d4d', bridges_minor: '#2a3d4d', minor_service: '#1f2f3c', other: '#1f2f3c',
   roads_label_minor: '#dbe3ea', roads_label_major: '#dbe3ea', roads_label_minor_halo: '#0b141c', roads_label_major_halo: '#0b141c',
+};
+/** Roads by how important they are, and all of them close up. */
+const ROADS: Record<'day' | 'night', RoadColors> = {
+  day: { highway: '#8ba2b8', main: '#aebdca', second: '#bfccd6', third: '#ccd6de', minor: '#d9e1e6', close: '#c3d0da' },
+  night: { highway: '#6f8ba5', main: '#4e677d', second: '#40566a', third: '#33475a', minor: '#223442', close: '#3a5063' },
 };
 export const dark = () => document.documentElement.hasAttribute('data-dark');
 /**
@@ -174,43 +221,55 @@ const OVER_ROADS: Record<string, { color: string; covers: number[]; wide?: numbe
   minor: { color: '#fff', covers: [12, 0, 13, 0.16, 15, 0.16, 16, 0] },
 };
 const OVER_NAMES: [RegExp, string][] = [[/water/, '#b5dcf5'], [/region/, '#dfe3e8']];
+const STATES = ['==', ['get', 'kind_detail'], 4];
 const PARKS = ['match', ['get', 'kind'], ['beach', 'forest', 'park', 'peak', 'zoo', 'garden'], '#a9e2ac', '#fff'];
 const roadOver = (id: string) => OVER_ROADS[/roads_(?:bridges_)?(highway|major|link|minor)$/.exec(id)?.[1] ?? ''], isBorder = (id: string) => /boundaries(_country)?$/.test(id);
 const staysOver = ({ id, type }: { id: string; type: string }) => type === 'symbol' || isBorder(id) || !!roadOver(id);
-/** The states by their names, further out than on the map, as there is less else to read. */
-const named = (field: unknown) => (Array.isArray(field) && field[0] === 'step' ? field.with(3, 4) : field);
 function overPictures(l: maplibre.LayerSpecification): maplibre.LayerSpecification {
   const byZoom = (stops: number[]) => ['interpolate', ['linear'], ['zoom'], ...stops];
   if (l.type === 'symbol') {
     if (!l.paint?.['text-color'] || l.id.endsWith('roads_shields')) return l;
     const color = l.id.endsWith('pois') ? PARKS : OVER_NAMES.find(([id]) => id.test(l.id))?.[1] ?? '#fff';
-    return { ...l, paint: { ...l.paint, 'text-color': color, 'text-halo-color': '#0b141c', 'text-halo-width': 1.6 }, layout: l.id.endsWith('places_region') ? { ...l.layout, 'text-field': named((l.layout as { 'text-field'?: unknown } | undefined)?.['text-field']) } : l.layout } as typeof l;
+    return { ...l, paint: { ...l.paint, 'text-color': color, 'text-halo-color': '#0b141c', 'text-halo-width': 1.6 } } as typeof l;
   }
   if (!staysOver(l)) return { ...l, layout: { ...l.layout, visibility: 'none' } } as typeof l;
   // The map of the world is too coarse to lie on the pictures closer up.
   const covers = (stops: number[]) => byZoom(l.id.startsWith('world_') ? [8, 0.6, 11, 0] : stops), road = roadOver(l.id), country = l.id.endsWith('country');
-  const only = !road && !country ? { filter: ['==', ['get', 'kind_detail'], 4] } : {};
+  const only = !road && !country ? { filter: STATES } : {};
   return { ...l, ...only, paint: road ? { ...(l.paint as object), 'line-color': road.color, 'line-opacity': covers(road.covers), ...(road.wide ? { 'line-width': byZoom(road.wide) } : {}) }
     : { 'line-color': '#fff', 'line-opacity': covers([0, country ? 0.8 : 0.5]), 'line-width': byZoom(country ? [3, 1, 8, 2] : [3, 0.7, 8, 1.5]) } } as typeof l;
+}
+/** Leaves out the borders of counties and cities, makes those of states and countries clearer, and draws rivers and creeks finer from far away. */
+function calmer(l: maplibre.LayerSpecification, border: string): maplibre.LayerSpecification {
+  if (isBorder(l.id)) return { ...l, ...(l.id === 'boundaries' && { filter: STATES }), paint: { ...l.paint, 'line-color': border, 'line-width': l.id === 'boundaries' ? 0.8 : 1.5 } } as typeof l;
+  // Bigger roads have their lanes painted close up, and mostly another road beside them that goes the other way.
+  if (l.id === 'roads_oneway') return { ...l, filter: ['all', ['==', ['get', 'oneway'], 'yes'], ['!=', ['get', 'kind'], 'highway'], ['!', ['has', 'is_link']]], layout: { ...l.layout, 'icon-image': dark() ? 'oneway-night' : 'oneway-day', 'icon-rotate': 0, 'symbol-spacing': 200, 'icon-size': 0.8 } } as typeof l;
+  if (l.id === 'water_river') return { ...l, paint: { ...l.paint, 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 9, 0, 10, 0.4, 13, 1.2, 18, 12] } } as typeof l;
+  return l;
 }
 let driving = false;
 function style(): maplibre.StyleSpecification {
   const here = new URL('.', location.href).href, night = dark() && aerial !== 'on', look = night ? 'dark' : 'light', flavor = { ...namedFlavor(look), ...(night ? NIGHT : DAY) };
   const [ground, ...plain] = layers('protomaps', flavor, { lang: 'en' });
+  const time = night ? 'night' : 'day', drawn = (l: maplibre.LayerSpecification) => colored(widened(calmer(readable(l, NAMES[time]), NAMES[time].state)), ROADS[time]), dress = aerial === 'on' ? (l: maplibre.LayerSpecification) => overPictures(readable(l, NAMES[time])) : drawn;
   const near = plain.map((l) => (l.id in STREET_NAMES && l.type === 'symbol' ? {
     ...l, minzoom: STREET_NAMES[l.id].from, paint: { ...l.paint, 'text-halo-width': 1.6 },
     layout: { ...l.layout, 'text-field': SHORT, 'text-font': ['Noto Sans Medium'], 'text-size': sizeOf(l.id, driving), 'symbol-spacing': APART },
   } : l) as typeof l);
   // Closer up, the world is only seen where nothing is drawn over it. Its names there give way to those of an installed map.
-  const far = layers('world', flavor, { lang: 'en' }).slice(1).filter((l) => (l.maxzoom ?? 24) > WORLD_ZOOM + 1)
+  const far = layers('world', flavor, { lang: 'en' }).slice(1).filter((l) => (l.maxzoom ?? 24) > WORLD_ZOOM + 1).map(aerial === 'on' ? (l) => l : drawn)
     .map((l) => ({ ...l, id: `world_${l.id}`, minzoom: Math.max(l.minzoom ?? 0, WORLD_ZOOM + 1), layout: { ...l.layout, visibility: worldShown ? 'visible' : 'none' } }) as typeof l);
-  const over = aerial === 'on' ? [...far, ...near].map(overPictures) : [...far, ...near];
+  const paint = markingLayers(night ? { road: ROADS.night.close, service: NIGHT.minor_service, edge: '#5a7389', white: '#8fa3b5', yellow: '#a08d4f', arrows: 0.6 } : { road: ROADS.day.close, service: DAY.minor_service, edge: '#a9bac7', white: '#fff', yellow: '#f5dc8c', arrows: 1 });
+  const hidden = (list: maplibre.LayerSpecification[]) => (aerial === 'on' ? list.map((l) => ({ ...l, layout: { ...l.layout, visibility: 'none' } }) as typeof l) : list);
+  const own = { below: hidden(paint.below), ground: hidden(paint.ground), bridges: hidden(paint.bridges), signs: hidden(paint.signs) };
+  const over = [...far, ...ordered(near.map(dress), own)];
   return {
     version: 8,
     glyphs: `${here}basemap/fonts/{fontstack}/{range}.pbf`,
     sprite: `${here}basemap/sprites/v4/${look}`,
     sources: {
       protomaps: { type: 'vector', tiles: ['installed://{z}/{x}/{y}'], maxzoom: 14 },
+      markings: { type: 'vector', tiles: ['markings://{z}/{x}/{y}'], minzoom: MARKINGS_ZOOM, maxzoom: MARKINGS_ZOOM },
       world: { type: 'vector', tiles: ['world://{z}/{x}/{y}'], maxzoom: WORLD_ZOOM },
       aerial: { type: 'raster', tiles: aerialTiles(), tileSize: 512, maxzoom: AERIAL_ZOOM },
       // Few and coarse, so there right away while the others are on their way.
@@ -234,9 +293,12 @@ addEventListener('focusout', keepHeight);
 /** The car being followed, and how far the map was from it to begin with, which wears off along the way. The map asks for it as soon as it is made. */
 let chased: { pose: Pose; began: number; lon: number; lat: number; turn: number } | null = null;
 export const map = new maplibre.Map({
-  container: 'map', center: [-98, 39], zoom: 3.5, attributionControl: false, transformCameraUpdate: chasing, maxPitch: 0, pitchWithRotate: false, touchPitch: false, style: { version: 8, sources: {}, layers: [] },
+  container: 'map', center: [-98, 39], zoom: 3.5, attributionControl: false, transformCameraUpdate: chasing, maxPitch: 0, pitchWithRotate: false, touchPitch: false,
+  // Otherwise it cuts the tiles up close to the limit, and the ends of wide roads show at the cuts.
+  zoomLevelsToOverscale: undefined, style: { version: 8, sources: {}, layers: [] },
 });
 map.on('move', showWorld);
+map.setMissingStyleImageResolver((id) => { const made = markingImage(id) ?? shieldImage(id); if (made && !map.hasImage(id)) map.addImage(id, made.data, made.options); });
 /** Names those whose pictures or map are on the screen. */
 const credits = el('div', { className: 'maplibregl-ctrl maplibregl-ctrl-attrib' });
 const link = (textContent: string, href: string) => el('a', { textContent, href, target: '_blank', rel: 'noopener' });
@@ -246,6 +308,7 @@ function credit() {
 }
 credit();
 map.on('idle', credit);
+for (const change of ['moveend', 'idle'] as const) map.on(change, () => void limitZoom());
 map.addControl({ onAdd: () => credits, onRemove: () => credits.remove() }, 'bottom-right');
 const scale = new maplibre.ScaleControl({ unit: 'imperial' });
 map.addControl(scale, 'bottom-right');
@@ -296,6 +359,7 @@ function colors(): Record<string, Record<string, unknown>> {
     chosen: { 'line-color': night ? '#ff7a2e' : '#ea5b0c' },
     near: { 'line-color': ['step', ['get', 'slow'], night ? '#ff7a2e' : '#ea5b0c', 1.2, '#f2b632', 2, '#c92a2a', 3, '#74102f'] },
     traffic: { 'line-color': ['match', ['get', 'level'], 1, night ? '#356f7b' : '#83b9c0', 2, '#e9b22c', 3, '#d8432f', 4, '#8a1538', night ? '#8b97a3' : '#4b5563'] },
+    'traffic-edge': { 'line-color': ['match', ['get', 'level'], 1, night ? '#1d4a55' : '#4f8e97', 2, '#b07f0f', 3, '#9c2a1c', 4, '#560c22', night ? '#5b6771' : '#2f3741'] },
     measure: { 'line-color': night ? '#fff' : '#202124' },
     'saved-names': names, 'results-names': names,
   };
@@ -307,7 +371,7 @@ export function recolor() {
   const own = colors();
   map.setStyle(style(), { transformStyle: (before, after) => {
     const plain = new Map(after.layers.map((l) => [l.id, l]));
-    return { ...after, sources: before!.sources, layers: before!.layers.map((l) => plain.get(l.id) ?? { ...l, paint: { ...l.paint, ...own['source' in l && l.source === 'traffic' ? 'traffic' : l.id] } } as typeof l) };
+    return { ...after, sources: before!.sources, layers: before!.layers.map((l) => plain.get(l.id) ?? { ...l, paint: { ...l.paint, ...own['source' in l && l.source === 'traffic' ? (l.id.startsWith('traffic-edge') ? 'traffic-edge' : 'traffic') : l.id] } } as typeof l) };
   } });
   placeNames();
 }
@@ -343,20 +407,19 @@ async function drawMap() {
     paint: { 'line-color': ['step', ['get', 'slow'], '#f2b632', 2, '#c92a2a', 3, '#74102f'], 'line-width': 6 },
   }, names);
   map.addLayer({ id: 'near', ...near, paint: { ...own.near, 'line-width': 6 } }, names);
-  // Right on top of each kind of road and as wide, so that it is the road that has the color, also where another one crosses over it.
+  // Right on top of each kind of road, also where another one crosses over it. Between the two directions, and around both, is a darker edge.
   // The closest tiles there are, and those from furthest away that show traffic. Closer views enlarge the closest.
   map.addSource('traffic', { type: 'vector', tiles: ['traffic://{z}/{x}/{y}'], minzoom: 9, maxzoom: 14 });
-  for (const { kind, id } of PAINTED) {
-    const order = map.getLayersOrder(), next = order[order.indexOf(id) + 1], [type, curve, zoom, ...stops] = map.getPaintProperty(id, 'line-width') as [string, unknown, unknown, ...number[]];
-    // From far away a road is thinner than a color can be seen.
-    const least = kind === 'highway' ? 2.4 : kind === 'major' ? 1.6 : 0;
-    const wide = (near: string, far = near) => [type, curve, zoom, ...stops.map((v, i) => (i % 2 === 0 ? v : ['*', Math.max(v, least), ['get', stops[i - 1] > 12 ? near : far]]))] as unknown as maplibre.ExpressionSpecification;
-    map.addLayer({
-      id: `traffic-${id}`, type: 'line', source: 'traffic', 'source-layer': 'traffic', filter: ['==', ['get', 'layer'], id], layout: { visibility: 'none', 'line-join': 'round', 'line-sort-key': ['get', 'level'] },
+  // Below what is drawn over all roads on the ground, or on bridges. So where roads meet, one does not cover the traffic on the other.
+  const over = { roads_tunnels: 'roads_pier', roads: 'roads_rail', roads_bridges: 'markings-arrows' };
+  for (const { kind, part, id } of PAINTED) {
+    const next = over[part];
+    for (const edge of [true, false]) map.addLayer({
+      id: `traffic-${edge ? 'edge-' : ''}${id}`, type: 'line', source: 'traffic', 'source-layer': 'traffic', filter: ['==', ['get', 'layer'], id], layout: { visibility: 'none', 'line-join': 'round', 'line-sort-key': ['get', 'level'] },
       paint: {
-        ...own.traffic,
-        'line-width': wide('share'),
-        'line-offset': wide('side', kind === 'highway' ? 'far' : 'side'),
+        ...(edge ? own['traffic-edge'] : own.traffic),
+        'line-width': lineWidth(kind, edge) as unknown as number,
+        'line-offset': lineOffset(kind) as unknown as number,
         'line-dasharray': ['match', ['get', 'level'], 5, ['literal', [2, 1]], ['literal', [1]]],
       },
     }, next);
@@ -448,12 +511,16 @@ export function drawTurns(list: { lon: number; lat: number; text: string; icon: 
   turns = list.map((t, i) => new maplibre.Marker({ element: el('div', { className: `turn${i === 0 ? ' next' : ''}` }, t.icon, el('span', { textContent: t.text })), anchor: 'bottom-left', offset: [10, -10] }).setLngLat([t.lon, t.lat]).addTo(map));
 }
 /** Which kinds of roads show traffic, and the layers of the background map that draw them. */
-const PAINTED = ['highway', 'major', 'link', 'minor'].flatMap((kind) => ['roads', 'roads_tunnels', 'roads_bridges'].map((part) => ({ kind, part, id: `${part}_${kind}` })));
+const PAINTED = (['minor', 'major', 'link', 'highway'] as const).flatMap((kind) => (['roads', 'roads_tunnels', 'roads_bridges'] as const).map((part) => ({ kind, part, id: `${part}_${kind}` })));
 /** Whether the traffic is on the map. */
-export function showTraffic(on: boolean) { for (const { id } of PAINTED) if (map.getLayer(`traffic-${id}`)) map.setLayoutProperty(`traffic-${id}`, 'visibility', on ? 'visible' : 'none'); }
+export function showTraffic(on: boolean) { for (const { id } of PAINTED) for (const line of [`traffic-edge-${id}`, `traffic-${id}`]) if (map.getLayer(line)) map.setLayoutProperty(line, 'visibility', on ? 'visible' : 'none'); }
 /** `give` has the traffic of a tile. The map asks while it moves, for the tiles that come into view, and again when they expire. */
 export function serveTraffic(give: (id: TileId, signal: AbortSignal) => Promise<Served>) {
   maplibre.addProtocol('traffic', ({ url }, { signal }) => give(url.split('/').slice(-3).map(Number) as TileId, signal));
+}
+/** `give` has what is painted on the roads of a tile. */
+export function serveMarkings(give: (id: TileId) => Promise<Uint8Array>) {
+  maplibre.addProtocol('markings', async ({ url }) => ({ data: await give(url.split('/').slice(-3).map(Number) as TileId) }));
 }
 /** A tile of an installed background map, as it is drawn. */
 export async function roadTile([z, x, y]: TileId): Promise<Uint8Array | null> {

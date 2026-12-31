@@ -8,13 +8,13 @@ import { metersBetween } from '../src/graph.ts';
 import { FORMAT } from '../src/pack.ts';
 import { type NamedPlace, type Street, encodePlaces } from '../src/places-file.ts';
 import { buildShortcuts, connectingRoads } from './build-shortcuts.ts';
-import { buildGraph, classify, thingAt, type OsmRelation, type OsmWay, type Tags } from './graph-builder.ts';
+import { acrossRoads, buildGraph, classify, thingAt, type OsmRelation, type OsmWay, type Tags } from './graph-builder.ts';
 import { type OverturePlace, cityName, kindWords, mergeOverture, phoneNumber, readable, webAddress } from './merge-places.ts';
 import { Fame, factsAbout, fetchFame, isAbout, otherNames, townFame } from './fame.ts';
 import { type Ring, contains, joinRings, simplify } from './outlines.ts';
 import { Growing, NodeTable } from './node-table.ts';
 import { OsmReader } from './osm-reader.ts';
-import { KINDS, isAddress, isDoor, isNamed } from './osm-select.ts';
+import { KINDS, isAddress, isCrossing, isDoor, isNamed } from './osm-select.ts';
 import { cutRoads, insideState } from './state-line.ts';
 import { files, state as stateOf } from './regions.ts';
 import { encodeRoads } from './tiles.ts';
@@ -27,6 +27,8 @@ const input = source.osm, began = Date.now();
 const progress = (text: string) => console.log(`${Math.round((Date.now() - began) / 1000)} s: ${text}`);
 
 const ways: OsmWay[] = [], relations: OsmRelation[] = [], nodes = new NodeTable();
+/** Where people cross. */
+const crossings: Pick<OsmWay, 'refs' | 'tags'>[] = [];
 const addresses: { tags: Tags; ref?: number; lon?: number; lat?: number }[] = [];
 interface Named { tags: Tags; refs?: number[]; lon?: number; lat?: number; /** Closed rings of nodes. */ rings?: number[][]; /** Ways that make up the edge. */ edge?: number[]; /** The walls of a building. */ walls?: number[] }
 const named: Named[] = [];
@@ -63,6 +65,7 @@ for await (const part of osm.lines()) {
   part.pieces.forEach((id, i) => { pieceIds.push(id); pieceStart.push(pieceNodes.length); for (let k = part.start[i]; k < part.start[i + 1]; k++) pieceNodes.push(part.nodes[k]); });
   for (const { id, refs, tags: t } of part.ways) {
     if (only !== 'places' && t.highway && classify(t)) { ways.push({ id, refs, tags: t }); refs.forEach((r) => nodes.note(r)); }
+    if (only !== 'places' && isCrossing(t)) { crossings.push({ refs, tags: t }); refs.forEach((r) => nodes.note(r)); }
     if (isAddress(t)) { addresses.push({ tags: addressTags(t), ref: refs[0] }); nodes.note(refs[0]); }
     const closed = refs[0] === refs[refs.length - 1];
     if (isNamed(t)) {
@@ -121,6 +124,8 @@ const write = (name: string, parts: Uint8Array[]) => {
 };
 /** Its own function, so that the memory is free again before the places. */
 async function buildRoads() {
+  acrossRoads(crossings, nodes);
+  crossings.length = 0;
   const cut = cutRoads(ways, nodes, within);
   progress('roads cut');
   ways.length = 0;

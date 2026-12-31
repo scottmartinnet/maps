@@ -55,13 +55,13 @@ test('under way with several stops, the later ones stay', () => {
 });
 
 const shape = (ways: 1 | 2 | undefined, ...ks: string[]) => ({ points: ks.map((k): [number, number] => { const p = at(k); return [p.lon, p.lat]; }), layer: 'roads_major', ways });
-const painted = (road: ReturnType<typeof shape>, ...lines: TrafficLine[]) => paint([road], new TrafficMap({ within: 10, lines }), 1).map(({ level, share, side }) => ({ level, share, side }));
+const painted = (road: ReturnType<typeof shape>, ...lines: TrafficLine[]) => paint([road], new TrafficMap({ within: 10, lines }), 1).map(({ level, side }) => ({ level, side }));
 test('a road takes the color of its traffic, each half its own', () => {
-  assert.deepEqual(painted(shape(1, '0,0', '8,0'), line(3, '0,0', '8,0')), [{ level: 3, share: 1, side: 0 }]);
-  assert.deepEqual(painted(shape(2, '0,0', '8,0'), line(3, '0,0', '8,0'), line(1, '8,0', '0,0')), [{ level: 3, share: 0.5, side: 0.25 }, { level: 1, share: 0.5, side: -0.25 }]);
+  assert.deepEqual(painted(shape(1, '0,0', '8,0'), line(3, '0,0', '8,0')), [{ level: 3, side: 0 }]);
+  assert.deepEqual(painted(shape(2, '0,0', '8,0'), line(3, '0,0', '8,0'), line(1, '8,0', '0,0')), [{ level: 3, side: 0.5 }, { level: 1, side: -0.5 }]);
   // Known one way only, along a road that was drawn the other way.
-  assert.deepEqual(painted(shape(2, '8,0', '0,0'), line(4, '0,0', '8,0')), [{ level: 4, share: 0.5, side: -0.25 }]);
-  assert.deepEqual(painted(shape(undefined, '8,0', '0,0'), line(4, '0,0', '8,0')), [{ level: 4, share: 1, side: 0 }]);
+  assert.deepEqual(painted(shape(2, '8,0', '0,0'), line(4, '0,0', '8,0')), [{ level: 4, side: -0.5 }]);
+  assert.deepEqual(painted(shape(undefined, '8,0', '0,0'), line(4, '0,0', '8,0')), [{ level: 4, side: 0 }]);
   assert.deepEqual(painted(shape(1, '0,0', '8,0')), []);
 });
 test('the color changes where the traffic does', () => {

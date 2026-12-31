@@ -13,6 +13,8 @@ interface Arrays {
   meters: Float32Array; mph: Uint8Array; roadClass: Uint8Array; flags: Uint16Array;
   /** Signals along the edge that belong to no junction. */
   midSignals: Uint8Array;
+  /** Whether a road leads over a marked crosswalk right before its junction. */
+  crosswalk: Uint8Array;
   /** Compass bearing, times BEARING for degrees, when leaving `from` and when arriving at `to`. */
   bearingStart: Uint8Array; bearingEnd: Uint8Array;
   /** Which of `labels` the road goes by. */

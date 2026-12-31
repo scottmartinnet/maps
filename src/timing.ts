@@ -59,3 +59,9 @@ export const LIKELY_STOP = {
   /** Where the street ends. */
   ending: [[0.8, 0.78, 0.71, 0.3, 0.23], [0.89, 0.89, 0.83, 0.71, 0.58], [0.55, 0.64, 0.67, 0.46, 0.48], [0.83, 0.84, 0.83, 0.69, 0.66]],
 };
+/** The same where a marked crosswalk leads over the street right before the junction. Counted in nine cities, at 14,000 junctions with signs. */
+export const LIKELY_STOP_CROSSWALK: typeof LIKELY_STOP = {
+  crossing: [[0.97, 0.96, 0.86, 0.44, 0.44], [0.98, 0.98, 0.96, 0.78, 0.7], [0.98, 0.98, 0.98, 0.92, 0.82], [0.98, 0.98, 0.98, 0.92, 0.92]],
+  passing: [[0.73, 0.73, 0.58, 0.2, 0.18], [0.81, 0.81, 0.81, 0.54, 0.47], [0.7, 0.7, 0.7, 0.69, 0.49], [0.8, 0.8, 0.8, 0.7, 0.67]],
+  ending: [[0.95, 0.92, 0.9, 0.9, 0.9], [0.96, 0.96, 0.9, 0.9, 0.9], [0.98, 0.98, 0.94, 0.93, 0.86], [0.98, 0.98, 0.98, 0.98, 0.98]],
+};

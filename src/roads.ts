@@ -85,7 +85,7 @@ const HOT = {
   /** An arriving road's bearing, and its class plus ARRIVES flags. */
   arrivalBearing: [Uint8Array, (c: Counts) => c.arrivals], arrivalKind: [Uint8Array, (c: Counts) => c.arrivals],
 } as const;
-export const ARRIVES = { stop: 16, oneWay: 32 };
+export const ARRIVES = { stop: 16, oneWay: 32, /** Over a marked crosswalk, which usually has a sign that nobody has mapped. */ crosswalk: 64 };
 export const LIGHT_STEP = 2;
 
 type ColdCounts = Counts & { steps: number; listed: number; noted: number; text: number };

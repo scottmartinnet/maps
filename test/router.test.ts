@@ -389,6 +389,15 @@ test('expects stop signs that nobody has mapped, but not on main roads, where on
   near(seconds('tertiary', 'residential', { '2,0': { highway: 'traffic_signals' } }) - seconds('tertiary', 'residential'), TIMING.lightStraight - 0.25 * TIMING.stopSign);
 });
 
+test('a marked crosswalk before a junction usually goes with a stop sign, on the way it leads over', () => {
+  const seconds = (signs: Record<string, Tags>, mine = 'tertiary') => drive(town([['Way', ['0,0', '1.8,0', '2,0', '2.2,0', '4,0'], { highway: mine, maxspeed: '30 mph' }], ['Cross', ['2,-2', '2,-0.2', '2,0', '2,2'], { highway: 'residential' }]], signs), '1,0', '3,0').route!.seconds;
+  const marked = { highway: 'crossing', crossing: 'marked' }, more = (at: string, tags: Tags) => (seconds({ [at]: tags }) - seconds({})) / TIMING.stopSign;
+  assert.ok(Math.abs(more('1.8,0', marked) - 0.45) < 0.01, `${more('1.8,0', marked)}`);
+  // Behind the junction, over the other street, without paint, or with a light of its own, it says nothing.
+  for (const [at, tags] of [['2.2,0', marked], ['2,-0.2', marked], ['1.8,0', { highway: 'crossing', crossing: 'unmarked' }], ['1.8,0', { highway: 'crossing', crossing: 'traffic_signals' }]] as const) assert.ok(Math.abs(more(at, tags)) < 0.01, `${at} ${more(at, tags)}`);
+  assert.equal(seconds({ '1.8,0': marked }, 'primary'), seconds({}, 'primary'));
+});
+
 test('drives easily: around by the light rather than left across traffic, and big roads are fine', () => {
   const g = town(busy, { '6,0': { highway: 'traffic_signals' } });
   // Also off a busy road, which the usual preferences do not mind.

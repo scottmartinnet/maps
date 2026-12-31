@@ -9,7 +9,7 @@ import { Blob, BlobHeader } from 'osm-pbf-parser-node/proto/fileformat.js';
 import { PrimitiveBlock } from 'osm-pbf-parser-node/proto/osmformat.js';
 import { type OsmNode, type OsmRelation, type OsmWay, type Tags, classify, thingAt } from './graph-builder.ts';
 import { NodeTable, type SharedNodes } from './node-table.ts';
-import { isAddress, isDoor, isNamed } from './osm-select.ts';
+import { isAddress, isCrossing, isDoor, isNamed } from './osm-select.ts';
 
 /** The parser comes with its own version of this. */
 const Pbf = createRequire(import.meta.resolve('osm-pbf-parser-node'))('pbf') as new (b: Uint8Array) => unknown;
@@ -54,7 +54,7 @@ function linesOf(block: Buffer): Lines {
     const t: Tags = o.tags ?? {};
     if (o.type === 'way') {
       ids.push(o.id); first.push(o.refs[0]);
-      if ((t.highway && classify(t)) || isAddress(t) || isNamed(t) || (t.boundary && t.name)) ways.push({ id: o.id, refs: o.refs, tags: t });
+      if ((t.highway && classify(t)) || isAddress(t) || isNamed(t) || isCrossing(t) || (t.boundary && t.name)) ways.push({ id: o.id, refs: o.refs, tags: t });
       if (!t.building && !t.highway) { pieces.push(o.id); for (const r of o.refs) nodes.push(r); start.push(nodes.length); }
     } else if (o.type === 'relation' && (t.type === 'restriction' || t.name)) relations.push({ id: o.id, tags: t, members: o.members });
   }

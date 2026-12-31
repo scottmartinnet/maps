@@ -120,7 +120,7 @@ export function encodeRoads(g: Graph, connecting: Set<number> = new Set()): Uint
         for (let k = g.firstIn[n]; k < g.firstIn[n + 1]; k++) {
           const e = g.inEdges[k];
           arrivalBearing.push(g.bearingEnd[e]);
-          arrivalKind.push(g.roadClass[e] + (g.flags[e] & Flag.stop ? ARRIVES.stop : 0) + (g.reverse[e] < 0 ? ARRIVES.oneWay : 0));
+          arrivalKind.push(g.roadClass[e] + (g.flags[e] & Flag.stop ? ARRIVES.stop : 0) + (g.reverse[e] < 0 ? ARRIVES.oneWay : 0) + (g.crosswalk[e] ? ARRIVES.crosswalk : 0));
         }
         arrivalStart[i + 1] = arrivalBearing.length;
       });

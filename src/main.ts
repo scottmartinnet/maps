@@ -12,7 +12,7 @@ import { onKeys } from './keys.ts';
 import type { MapMouseEvent } from 'maplibre-gl';
 import { currentPlace, follow, lastPosition, onPosition, prepareLocation, pressLocate } from './location.ts';
 import { metersBetween } from './graph.ts';
-import { type Camera, type End, aboutAerial, appear, camera, dark, drawOutline, drawPlaces, drawRoutes, drawSlow, chooseOther, fit, focus, goTo, hit, include, map, marker, onResult, onRouteDrag, pointOut, prepareMap, recolor, sees, setScale, showMenu, showRegion, showTraffic, viaMarker, visibleBox } from './map.ts';
+import { type Camera, type End, aboutAerial, appear, camera, dark, drawOutline, drawPlaces, drawRoutes, drawSlow, chooseOther, fit, focus, goTo, hit, include, map, marker, onResult, onRouteDrag, pointOut, prepareMap, recolor, sees, serveMarkings, setScale, showMenu, showRegion, showTraffic, viaMarker, visibleBox } from './map.ts';
 import { prepareMaps } from './maps-panel.ts';
 import { addPoint, measuring, stopMeasuring } from './measure.ts';
 import { buildOf } from './pack.ts';
@@ -235,6 +235,7 @@ const last = store.view, [west, south, east, north] = pack && packs.every((p) =>
 if (last) map.jumpTo({ center: [last.lon, last.lat], zoom: last.zoom });
 else showRegion([west, south, east, north]);
 prepareAerial(store);
+serveMarkings((tile) => (pack ? engine.markings(tile).catch(() => new Uint8Array()) : Promise.resolve(new Uint8Array())));
 await prepareMap(await engine.background(packs).catch(failed));
 // It comes into view in one piece, along with the buttons on it.
 void appear(() => {}, 2500).then(() => document.body.classList.remove('opening'));

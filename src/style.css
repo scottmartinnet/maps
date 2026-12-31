@@ -90,6 +90,8 @@ summary { cursor: pointer; color: var(--dim); font-size: 13px; }
 .filling #panel > *, .filling #fold, .opening #shortcuts, .opening .maplibregl-control-container { opacity: 0; }
 /* Gone at once, back softly. */
 #map .maplibregl-canvas-container { transition: opacity .25s; }
+/* The view before, over the new one until that is ready. */
+#map .melting { position: absolute; inset: 0 auto auto 0; pointer-events: none; transition: opacity .3s; }
 #map.away .maplibregl-canvas-container { opacity: 0; transition: none; }
 .pin { width: 26px; height: 26px; border-width: 6px; box-shadow: 0 0 0 2px #14304a, 0 2px 6px 2px #0006; cursor: pointer; }
 .maplibregl-popup-content { padding: 6px 0; border-radius: 10px; font: inherit; }

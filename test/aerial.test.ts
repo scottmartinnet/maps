@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { type Areas, type Matrix, type Offer, type Source, aboutPicture, best, clearEmpty, layersOf, ready, sheetOf, siteOf } from '../src/aerial-tile.ts';
+import { type Areas, type Matrix, type Offer, type Source, aboutPicture, best, clearEmpty, layersOf, ready, sheetOf, siteOf, zoomFor } from '../src/aerial-tile.ts';
 import type { TileId } from '../src/traffic-tile.ts';
 import { merged, served, simpler, tileAt } from '../tools/aerial.ts';
 
@@ -105,4 +105,11 @@ test('what is told about a picture is where it is from, when it was taken and it
   assert.deepEqual(await aboutPicture(usda, ...HOUSTON, survey('m_2909514_sw_15_060_20241013', Date.UTC(2024, 9, 13))), { from: 'USDA', taken: 'October 13, 2024', pixel: 0.6, site: usda.site });
   assert.equal((await aboutPicture(told('usgs'), ...HOUSTON, never)).taken, 'date unknown');
   await assert.rejects(aboutPicture(usda, ...HOUSTON, async () => ({ error: {} })));
+});
+test('at full detail a pixel of the picture is one of the screen', () => {
+  // How wide a pixel of the screen is, with 512 pixels of the page to a tile.
+  for (const dense of [1, 2, 3]) for (const pixel of [0.0762, 0.6]) {
+    const z = zoomFor(pixel, 30.27, dense), wide = (40075016.7 * Math.cos((30.27 * Math.PI) / 180)) / 2 ** z / 512 / dense;
+    assert.ok(Math.abs(wide / pixel - 1) < 1e-3, `${wide} ${pixel}`);
+  }
 });

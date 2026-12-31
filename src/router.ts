@@ -2,7 +2,7 @@ import { Effort } from './effort.ts';
 import { BEARING, E6, E7, Flag, RoadClass, bearing, metersBetween, turnAngle } from './graph.ts';
 import { ARRIVES, COLUMNS, LAYERS, type Layer, LIGHT_STEP, ROOM, type Roads, type Spot, cellColumn, cellRow, tileOfCell } from './roads.ts';
 import { type Block, type Way, blockOf, cornerOf, WAYS } from './shortcuts.ts';
-import { BUSY, BUSY_ENOUGH, LIKELY_STOP, TIMING, cruising, openness } from './timing.ts';
+import { BUSY, BUSY_ENOUGH, LIKELY_STOP, LIKELY_STOP_CROSSWALK, TIMING, cruising, openness } from './timing.ts';
 import type { Rules } from './clock.ts';
 import { metersToStretch } from './places.ts';
 import type { Preferences } from './preferences.ts';
@@ -263,7 +263,7 @@ export class Router {
   private likelyStop(A: Layer, a: number, N: Layer, n: number): number {
     const mine = A.roadClass[a], came = A.bearingEnd[a] * BEARING;
     if (mine < RoadClass.secondary || mine > RoadClass.living) return 0;
-    let streets = 0, biggest: number = RoadClass.service, on = false;
+    let streets = 0, biggest: number = RoadClass.service, on = false, crosswalk = false;
     // At the state line, each file has only the roads on its side.
     for (const { l, i: at } of [{ l: N, i: n }, ...(N.beyond?.get(n) ?? []).map((next) => this.roads.spot(next))]) {
       for (let i = l.arrivalStart[at], end = l.arrivalStart[at + 1]; i < end; i++) {
@@ -271,6 +271,8 @@ export class Router {
         if (kind & ARRIVES.stop || theirs < RoadClass.primary) return 0;
         if (theirs >= RoadClass.service) continue;
         streets++;
+        // This is the road itself, on its way in.
+        if (kind & ARRIVES.crosswalk && theirs === mine && l.arrivalBearing[i] === A.bearingEnd[a]) crosswalk = true;
         const side = Math.abs(turnAngle(came + 180, l.arrivalBearing[i] * BEARING));
         if (side < 35) on = true;
         else if (side > 50 && side < 130) biggest = Math.min(biggest, theirs);
@@ -278,7 +280,7 @@ export class Router {
     }
     if (streets < 3 || biggest === RoadClass.service) return 0;
     const least = (c: number) => Math.min(c, RoadClass.residential);
-    return LIKELY_STOP[!on ? 'ending' : streets > 3 ? 'crossing' : 'passing'][least(mine) - RoadClass.secondary][least(biggest) - RoadClass.primary];
+    return (crosswalk ? LIKELY_STOP_CROSSWALK : LIKELY_STOP)[!on ? 'ending' : streets > 3 ? 'crossing' : 'passing'][least(mine) - RoadClass.secondary][least(biggest) - RoadClass.primary];
   }
 
   /** How busy the traffic is that this move has to give way to, with no light. */

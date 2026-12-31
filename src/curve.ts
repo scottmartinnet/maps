@@ -58,7 +58,9 @@ export function bend(points: Spot[], meter: number, before?: Spot, after?: Spot,
     if (u === 0 || v === 0) return sharp;
     const turn = Math.abs(Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy));
     if (turn / RAD > CORNER || turn / RAD < STRAIGHT) return sharp;
-    const most = (2 * OFF * meter) / Math.sin(turn / 2), s = Math.min(u / 2, most) / u, t = Math.min(v / 2, most) / v;
+    const most = (2 * OFF * meter) / Math.sin(turn / 2),
+      // Where the line ends and goes on in another one, the curve is as long on both sides, so that its middle does not slide along the road.
+      near = i === 0 || i === points.length - 1 ? Math.min(u, v) / 2 : Infinity, s = Math.min(u / 2, most, near) / u, t = Math.min(v / 2, most, near) / v;
     const b: Spot = [p[0] - ux * s, p[1] - uy * s], d: Spot = [p[0] + vx * t, p[1] + vy * t], off = Math.hypot(b[0] + d[0] - 2 * p[0], b[1] + d[1] - 2 * p[1]) / 4 / meter;
     // As many parts on either side.
     const half = Math.max(1, Math.ceil(Math.sqrt(off / fine) / 2)), on = (k: number): Spot => {

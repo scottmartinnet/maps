@@ -4,10 +4,12 @@ import { metersBetween, sideOf } from './graph.ts';
 import type { Rules } from './clock.ts';
 import { type Box, type Details, type Place, PlaceSearch } from './places.ts';
 import { type Avoid, EASY, NO_PREFERENCES, PREFERENCES, avoiding } from './preferences.ts';
+import { markingTile } from './markings.ts';
 import type { Roads } from './roads.ts';
 import { type Route, Router, type Snap } from './router.ts';
 import { openness } from './timing.ts';
 import { type Traffic, TrafficMap } from './traffic.ts';
+import type { TileId } from './traffic-tile.ts';
 
 export interface Choice { route: Route; note: string }
 type Point = { lon: number; lat: number };
@@ -32,6 +34,9 @@ export class Engine {
 
   /** To be called after each question. */
   finish() { this.router.roads.finish(); }
+
+  /** What is painted on the roads of one tile. */
+  markings(tile: TileId): Uint8Array { return markingTile(this.router.roads, tile); }
 
   find(query: string, limit: number, near: Point): Place[] {
     const at = coordinates(query);

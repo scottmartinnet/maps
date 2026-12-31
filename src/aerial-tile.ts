@@ -50,6 +50,9 @@ const FOOT = 0.3048;
 const corner = (z: number, x: number, y: number): Spot => [(x / 2 ** z - 0.5) * AROUND, (0.5 - y / 2 ** z) * AROUND];
 export const onMap = (lon: number, lat: number): Spot => [(lon / 360) * AROUND, (Math.asinh(Math.tan((lat * Math.PI) / 180)) / (2 * Math.PI)) * AROUND];
 
+/** The zoom at which this many meters are one pixel of a screen with `dense` pixels to each of the page. */
+export const zoomFor = (meters: number, lat: number, dense: number) => Math.log2((AROUND * Math.cos((lat * Math.PI) / 180)) / (512 * dense * meters));
+
 export function inside([x, y]: Spot, rings: Spot[][]): boolean {
   let is = false;
   for (const ring of rings) ring.forEach(([ax, ay], i) => {
