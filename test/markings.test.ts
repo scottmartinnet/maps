@@ -74,7 +74,8 @@ test('a road gets narrower towards the next one', () => {
 test('one lane for turning left from both directions, but two where a freeway is near', () => {
   const main: [string, string[], Tags] = ['Main', ['-1,0', '0.6,0'], { highway: 'primary', lanes: '6', 'turn:lanes:forward': 'left||', 'turn:lanes:backward': 'left||' }];
   const yellow = (streets: [string, string[], Tags?][]) => new Set(shown(streets).paint.filter((f) => f.tags.color === 'yellow').map((f) => f.points[0][0].y)).size;
-  assert.equal(yellow([main]), 2);
+  // Two lines on each side of it: whole ones, and broken ones on the inside.
+  assert.equal(yellow([main]), 4);
   assert.equal(yellow([main, ['Freeway', ['0.6,0', '0.6,1'], { highway: 'motorway', oneway: 'yes' }]]), 1);
 });
 test('crossings are where they were mapped, and traffic stops before them', () => {
@@ -131,4 +132,14 @@ test('the edges of a road that bends and gets wider in short pieces meet and do 
 test('no more than three arrows lead to a light, however long the road', () => {
   const { arrows } = shown([['Main', ['-3,0', '0,0'], { highway: 'primary', oneway: 'yes', lanes: '2', 'turn:lanes': 'left|through' }], ['Main', ['0,0', '1,0'], { highway: 'primary', oneway: 'yes', lanes: '2' }], ['Cross', ['0,-1', '0,0', '0,1'], { highway: 'secondary', lanes: '2' }]], { '0,0': { highway: 'traffic_signals' } });
   assert.equal(new Set(arrows.filter((f) => f.tags.icon === 'lane-left').map((f) => f.points[0][0].x)).size, 3);
+});
+test('a lane for turning opens beside the lanes that go on, and the street stays as wide', () => {
+  const { edges, paint } = shown([['Main', ['-1,0', '0,0'], { highway: 'secondary', lanes: '4' }], ['Main', ['0,0', '1,0'], { highway: 'secondary', lanes: '5', 'lanes:forward': '3', 'lanes:backward': '2', 'turn:lanes:forward': 'left|through|through' }]]);
+  assert.equal(new Set(edges.flatMap((f) => f.points.flat().map((p) => Math.round(p.y / 4)))).size, 2);
+  // Yellow is one line, without a jump where the lane begins. From there it makes room to the other side.
+  const yellow = paint.filter((f) => f.tags.color === 'yellow'), at = tips(yellow).filter((p) => Math.abs(p.x - mid.x) < 4).map((p) => p.y);
+  assert.ok(at.length >= 2 && Math.max(...at) - Math.min(...at) <= 3);
+  // The whole white line beside the new lane only begins where the lane is wide enough.
+  const whole = paint.filter((f) => f.tags.color === 'white').flatMap((f) => f.points).filter((l) => Math.abs(l[0].x - l[l.length - 1].x) > 150);
+  assert.ok(whole.length > 0 && whole.every((l) => Math.min(l[0].x, l[l.length - 1].x) > mid.x + 50));
 });

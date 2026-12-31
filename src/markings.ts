@@ -10,6 +10,13 @@ const EXTENT = 8192, RAD = Math.PI / 180, AROUND = 40075016.7;
 const MARGIN = 400;
 /** Roads this far outside of a tile still matter for what is in it, in degrees. */
 const NEAR = 0.0015;
+/**
+ * A street keeps its width where a lane for turning is added, and the others get narrower. So a piece of it is as wide as those within
+ * `SIGHT` meters. Longer ones than `PIECE` are not: they may well get wider somewhere. Lanes are not wider than `WIDEST`.
+ */
+const SIGHT = 150, PIECE = 300, WIDEST = 4.2;
+/** Over this many meters, lanes move to where those of the next piece are. */
+const MOVE = 18;
 /** A freeway may begin this far away, in degrees, where its part of the map is another one. */
 const LONG = 0.03;
 /** Within this many meters, a street is at a freeway. */
@@ -78,7 +85,7 @@ interface Line {
   /** Where the road was mapped, and how far its lanes are moved to the right of that to meet others, in meters. `points` is both together. */
   base: Spot[]; slide: (way: number) => number;
 }
-interface End { line: Line; at: number; lit: boolean; /** The point before the end, so where the road leads from there. */ next: Spot; place: Spot; with?: End; /** How far the lanes move to the right to meet those of the next road, and where the edges of both are then, in meters. */ shift: number; edges?: [left: number, right: number]; /** How far the line in the middle goes to the right, to meet that of the next road where the lanes for turning change sides. */ cross?: number }
+interface End { line: Line; at: number; lit: boolean; /** The point before the end, so where the road leads from there. */ next: Spot; place: Spot; with?: End; /** How far the lanes move to the right to meet those of the next road, and where the edges of both are then, in meters. */ shift: number; edges?: [left: number, right: number]; /** How far each line between the lanes, from the left, goes to the right to meet those of the next road. */ to?: number[] }
 const wayFrom = (e: End): Spot => { const x = e.next[0] - e.place[0], y = e.next[1] - e.place[1], l = Math.hypot(x, y) || 1; return [x / l, y / l]; };
 
 /** A line moved to its right by `by`, which may differ from point to point. `before` and `after` are where it goes on, so that it fits to the next one. */
@@ -146,6 +153,7 @@ function turned(ring: Spot[]): Spot[] {
   return area < 0 ? ring.toReversed() : ring;
 }
 
+const sizeOf = (l: Lanes) => l.back + l.mid + l.on;
 /** Where the lanes of a road begin, from its middle, in meters. */
 const beginOf = ({ lanes, lane, left, right }: Line) => (across(left) - across(right) - (lanes ? lanes.back + lanes.mid + lanes.on : 0) * lane) / 2;
 
@@ -158,9 +166,9 @@ export function markingTile(roads: Roads, [z, x, y]: TileId): Uint8Array {
 
   // The roads around here, each once, in one of its directions.
   const seen = new Set<number>(), lines: Line[] = [], ends = new Map<number, End[]>();
-  const add = (road: Road) => {
+  const add = (road: Road, main = false) => {
     const { l, i } = road, number = l.first + i;
-    if (seen.has(number)) return;
+    if (seen.has(number) || (main && l.roadClass[i] > RoadClass.tertiary)) return;
     const other = roads.reverse(road);
     seen.add(number);
     if (other) seen.add(other.l.first + other.i);
@@ -183,15 +191,20 @@ export function markingTile(roads: Roads, [z, x, y]: TileId): Uint8Array {
     for (const [end, node] of [[line.first, from], [line.last, to]] as const) { const at = node.l.first + node.i, list = ends.get(at); if (list) list.push(end); else ends.set(at, [end]); }
     lines.push(line);
   };
-  for (let cx = cellColumn(west); cx <= cellColumn(east); cx++) for (let cy = cellRow(south); cy <= cellRow(north); cy++) {
+  // Further away only the larger ones, for how wide the street is here.
+  const deg = (SIGHT + PIECE) / 111195, wider = deg / Math.cos(latOf(y + 0.5) * RAD);
+  const near = [cellColumn(west), cellColumn(east), cellRow(south), cellRow(north)], box = [cellColumn(lonOf(x) - wider), cellColumn(lonOf(x + 1) + wider), cellRow(latOf(y + 1) - deg), cellRow(latOf(y) + deg)];
+  const collect = (cx: number, cy: number, main: boolean) => {
     const c = (cy % 10) * 10 + (cx % 10);
     for (const tile of roads.tilesAt(tileOfCell(cx, cy))) for (let k = 0; k < LAYERS.length; k++) {
       const l = tile.layer(k);
       if (!l) continue;
       const { cellStart, cellRoads } = l.cold;
-      for (let i = cellStart[c]; i < cellStart[c + 1]; i++) add({ l: l.layerOf(cellRoads[i]), i: cellRoads[i] % ROOM });
+      for (let i = cellStart[c]; i < cellStart[c + 1]; i++) add({ l: l.layerOf(cellRoads[i]), i: cellRoads[i] % ROOM }, main);
     }
-  }
+  };
+  const isNear = (cx: number, cy: number) => cx >= near[0] && cx <= near[1] && cy >= near[2] && cy <= near[3];
+  for (const main of [false, true]) for (let cx = box[0]; cx <= box[1]; cx++) for (let cy = box[2]; cy <= box[3]; cy++) if (isNear(cx, cy) !== main) collect(cx, cy, main);
   const from = [west, south].map((v) => v - LONG), to = [east, north].map((v) => v + LONG), keys = new Set<number>();
   for (let cx = cellColumn(from[0]); cx <= cellColumn(to[0]); cx++) for (let cy = cellRow(from[1]); cy <= cellRow(to[1]); cy++) keys.add(tileOfCell(cx, cy));
   for (const key of keys) for (const tile of roads.tilesAt(key)) {
@@ -225,12 +238,41 @@ export function markingTile(roads: Roads, [z, x, y]: TileId): Uint8Array {
       if (!o || !l || o.line.roadClass !== line.roadClass || (o.line.back === undefined) !== (line.back === undefined) || (o.line.flags & Flag.link) !== (line.flags & Flag.link)) return null;
       return o.at === e.at ? { back: l.on, mid: l.mid, on: l.back } : l;
     });
-    const size = (l: Lanes) => l.back + l.mid + l.on, same = a && b && a.back === b.back && a.mid === b.mid && a.on === b.on;
+    const size = sizeOf, same = a && b && a.back === b.back && a.mid === b.mid && a.on === b.on;
     const lanes = line.lanes ? (same && long < 20 ? a : null) : a && b ? (size(a) < size(b) ? a : b) : long < 60 ? a ?? b : null;
     if (!lanes || (line.lanes && size(lanes) === size(line.lanes))) continue;
     line.lanes = lanes; line.uses = [undefined, undefined]; line.shared = false;
     line.wide = paved(size(lanes), line.lane, line.roadClass, line.flags) + across(line.left) + across(line.right);
   }
+  // The same width along the street, shared by its lanes.
+  const own = new Map(lines.map((l) => [l, l.wide])), street = (l: Line) => l.roadClass > RoadClass.trunk && l.roadClass <= RoadClass.tertiary && !(l.flags & (Flag.link | Flag.roundabout));
+  for (const line of lines) if (street(line) && length(line.points) < PIECE * meter) {
+    const mine = own.get(line)!, most = mine + 1.25 * laneWidth(line.roadClass);
+    for (const end of [line.first, line.last]) {
+      let far = 0;
+      for (let at = end.with; at && far < SIGHT; at = (at.at === 0 ? at.line.last : at.line.first).with) {
+        const o = at.line, wide = own.get(o)!;
+        if (o === line || o.roadClass !== line.roadClass || !street(o) || (o.back === undefined) !== (line.back === undefined) || wide > most) break;
+        line.wide = Math.max(line.wide, wide);
+        far += length(o.points) / meter;
+      }
+    }
+    if (line.lanes) line.lane = Math.max(line.lane, Math.min(WIDEST, (line.wide - across(line.left) - across(line.right) - 1.2) / (line.lanes.back + line.lanes.mid + line.lanes.on)));
+  }
+  /** Where each line between the lanes at the end of a road is on the next road, which has fewer lanes: the lanes for turning begin there. */
+  const meet = (end: End, next: End) => {
+    const { line } = end, L = line.lanes!, other = next.line, turn = next.at === end.at ? -1 : 1, o = other.lanes!, O = turn > 0 ? o : { back: o.on, mid: o.mid, on: o.back }, size = O.back + O.mid + O.on;
+    const start = turn > 0 ? beginOf(other) : -(beginOf(other) + size * other.lane), place = (k: number) => start + k * other.lane + turn * next.shift - end.shift;
+    const only = (l: string, way: string) => l !== '' && l.split(';').every((w) => w.endsWith(way) || (way === 'left' && w === 'reverse'));
+    // How many lanes only turn left, and only right, of those in one direction.
+    const count = (list: string[] | undefined, n: number) => { if (list?.length !== n) return [0, 0]; let a = 0, b = 0; while (a < n && only(list[a], 'left')) a++; while (b < n - a && only(list[n - 1 - b], 'right')) b++; return [a, b]; };
+    const on = count(line.uses[0], L.on), back = count(line.uses[1], L.back), mid = O.mid > 0 && !L.mid, mine = mid && (on[0] > 0 || back[0] === 0), its = mid && !mine;
+    /** The lines of one direction, from the middle of the road: which one it is on the next road. */
+    const lanes = (n: number, m: number, left: number) => { const added = Math.min(Math.max(0, n - m), left); return Array.from({ length: n }, (_, k) => (k + 1 <= added ? 0 : Math.min(k + 1 - added, m))); };
+    const a = O.back + (its ? 1 : 0), b = mine ? O.back : O.back + O.mid;
+    const to = [...lanes(L.back, a, back[0]).reverse().map((k) => a - k), a, ...(L.mid ? [b] : []), ...lanes(L.on, size - b, on[0]).map((k) => b + k)], begin = beginOf(line);
+    end.to = to.map((k, i) => place(k) - (begin + i * line.lane));
+  };
   // Where the lanes change, those that go on should meet: the line in the middle, or, on a one-way road, the side where nothing is added.
   for (const line of lines) for (const end of [line.first, line.last]) {
     const next = end.with;
@@ -240,12 +282,17 @@ export function markingTile(roads: Roads, [z, x, y]: TileId): Uint8Array {
     if (L && O && (line.back === undefined) === (other.back === undefined)) {
       const mine = beginOf(line), its = beginOf(other);
       if (line.back === undefined) {
-        const more = L.on > O.on ? line : other, [uses] = more.uses, only = (l: string | undefined, way: string) => !!l && l.split(';').every((w) => w.endsWith(way));
-        off = L.on === O.on ? 0 : only(uses?.[0], 'left') && !only(uses?.at(-1), 'right') ? mine + L.on * line.lane - (its + O.on * other.lane) : mine - its;
+        // As wide as before, so the road itself goes straight on.
+        const same = street(line) && Math.abs(line.wide - other.wide) < 0.5, more = L.on > O.on ? line : other, [uses] = more.uses, only = (l: string | undefined, way: string) => !!l && l.split(';').every((w) => w.endsWith(way));
+        off = same || L.on === O.on ? 0 : only(uses?.[0], 'left') && !only(uses?.at(-1), 'right') ? mine + L.on * line.lane - (its + O.on * other.lane) : mine - its;
       } else {
         // As wide as before, so the road itself goes straight on.
         const wide = Math.abs(line.wide - other.wide) < 0.5, a = mine + L.back * line.lane, b = its + O.back * other.lane;
-        if (wide && !L.mid && !O.mid && Math.abs(a - turn * b) > 0.1) { end.cross = (turn * b - a) / 2; next.cross = (turn * a - b) / 2; }
+        // The lanes for turning may only change sides. Then the line in the middle crosses over.
+        if (wide && !L.mid && !O.mid && sizeOf(L) === sizeOf(O) && Math.abs(a - turn * b) > 0.1) {
+          const only = (l: Line, at: number, by: number) => Array.from({ length: sizeOf(l.lanes!) + 1 }, (_, k) => (k === at ? by : 0));
+          end.to = only(line, L.back, (turn * b - a) / 2); next.to = only(other, O.back, (turn * a - b) / 2);
+        }
         const lines = (l: Line, { back, mid }: Lanes, from: number) => [from + back * l.lane, from + (back + mid) * l.lane];
         if (!wide) for (const a of lines(line, L, mine)) for (const b of lines(other, O, its)) if (off === 0 || Math.abs(a - turn * b) < Math.abs(off)) off = a - turn * b || 1e-6;
       }
@@ -254,6 +301,7 @@ export function markingTile(roads: Roads, [z, x, y]: TileId): Uint8Array {
     // Most of the way there is on the longer one, as a short one would have to turn sharply.
     const [m, k] = [line, other].map((l) => Math.min(40, length(l.points) / meter)), share = m / (m + k || 1);
     end.shift = -off * share; next.shift = turn * off * (1 - share);
+    if (L && O && (line.back === undefined) === (other.back === undefined) && sizeOf(L) !== sizeOf(O) && street(line) && street(other)) { if (sizeOf(L) > sizeOf(O)) meet(end, next); else meet(next, end); }
     // The edges of the narrower one, from the middle of each.
     const [w, o] = [line.wide / 2, other.wide / 2], [l, q] = Math.abs(w - o) < 0.1 ? [(end.shift - w + turn * next.shift - o) / 2, (end.shift + w + turn * next.shift + o) / 2] : w < o ? [end.shift - w, end.shift + w] : [turn * next.shift - o, turn * next.shift + o];
     end.edges = [l, q]; next.edges = turn > 0 ? [l, q] : [-q, -l];
@@ -330,8 +378,9 @@ export function markingTile(roads: Roads, [z, x, y]: TileId): Uint8Array {
    * The line `by` meters to the right of the middle of a road, over a part of it. What is to the side is measured from where the road was
    * mapped, and not from where its lanes were moved to: on a short road those would lean, and its edges would not meet those of the next.
    */
-  const aside = (line: Line, from: number, to: number, by: (way: number) => number): Spot[] => {
-    const total = length(line.base), piece = part(line.base, from, to).filter((p, k, all) => k === 0 || Math.hypot(p[0] - all[k - 1][0], p[1] - all[k - 1][1]) > 0.02 * meter);
+  const aside = (line: Line, from: number, to: number, by: (way: number) => number, at: number[] = []): Spot[] => {
+    const total = length(line.base), stops = [from, ...at.filter((w) => w > from && w < to), to];
+    const piece = stops.slice(1).flatMap((w, k) => part(line.base, stops[k], w)).filter((p, k, all) => k === 0 || Math.hypot(p[0] - all[k - 1][0], p[1] - all[k - 1][1]) > 0.02 * meter);
     if (piece.length < 2) return [];
     let way = from;
     const ways = piece.map((p, k) => (k > 0 ? way += Math.hypot(p[0] - piece[k - 1][0], p[1] - piece[k - 1][1]) : from));
@@ -377,7 +426,9 @@ export function markingTile(roads: Roads, [z, x, y]: TileId): Uint8Array {
     const { points, base, lanes, level, lane, roadClass, flags } = line, total = length(base);
     if (points.length < 2 || points.every((p) => p[0] < -MARGIN) || points.every((p) => p[1] < -MARGIN) || points.every((p) => p[0] > EXTENT + MARGIN) || points.every((p) => p[1] > EXTENT + MARGIN)) continue;
     /** At each end, how much further in the left and right edges are than on the rest of the road, in meters, and over which part of it. */
-    const reach = [line.first, line.last].map(({ edges: at, shift }) => {
+    const reach = [line.first, line.last].map((end) => {
+      // At a crossing, the other road is over it.
+      const { edges: at, shift } = clear(end) > 4 && street(line) ? { shift: 0 } as End : end;
       const left = at ? at[0] - shift + line.wide / 2 : 0, right = at ? shift + line.wide / 2 - at[1] : 0, most = Math.max(Math.abs(left), Math.abs(right));
       return { left, right, long: most > 0.25 ? Math.min(total * 0.45, 5 * most * meter) : 0 };
     });
@@ -423,26 +474,27 @@ export function markingTile(roads: Roads, [z, x, y]: TileId): Uint8Array {
     if (!small && room && (line.last.lit || flags & Flag.stop)) stripe(to + 0.4, half + (lanes ? lanes.mid * lane : 0) + 0.2, begin + core + across(right) - right.parked, 0.5);
     if (!small && room && reverse && (line.first.lit || reverse.l.flags[reverse.i] & Flag.stop)) stripe(from - 0.4, begin - across(left) + left.parked, half - 0.2, 0.5);
     if (line.there?.facts?.lane_markings === 'no') continue;
-    const side = (k: number) => begin + k * lane;
-    /** The part of a line along the road where the road is wide enough for it. */
-    const shifted = (by: number) => {
-      const fits = (way: number) => Math.abs(by) <= line.wide / 2 - narrower(way * meter, by < 0 ? 'left' : 'right') + 0.1;
+    /** How far the lines between lanes go to the side at each end, over how many meters. Not at a crossing: all lanes go up to it. */
+    const moves = [line.first, line.last].map((e) => ({ to: clear(e) > 4 ? undefined : e.to, last: e.at === 1 })).filter((m) => m.to), over = Math.min(MOVE, moves.length > 1 ? long / 2 : long);
+    const stops = moves.flatMap(({ last }) => Array.from({ length: 9 }, (_, k) => (last ? long - (over * (9 - k)) / 9 : (over * (k + 1)) / 9) * meter));
+    /** Where the line on the right of the first `k` lanes is, some way along the road. */
+    const side = (k: number) => (way: number) => begin + k * lane + moves.reduce((n, { to, last }) => { const t = Math.max(0, 1 - (last ? long - way : way) / over); return n + to![k] * t * t * (3 - 2 * t); }, 0);
+    /** How wide a lane is there. */
+    const roomOf = (k: number, way: number) => side(k + 1)(way) - side(k)(way);
+    /** The part of a line along the road where the road is wide enough for it, and the lanes on both sides of it, if it is between two. */
+    const shifted = (by: number | ((way: number) => number), k?: number) => {
+      const place = typeof by === 'number' ? () => by : by;
+      const fits = (way: number) => Math.abs(place(way)) <= line.wide / 2 - narrower(way * meter, place(way) < 0 ? 'left' : 'right') + 0.1 && (k === undefined || Math.min(roomOf(k - 1, way), roomOf(k, way)) > 2);
       let [a, b] = [from, to];
       while (a < b && !fits(a)) a++;
       while (b > a && !fits(b)) b--;
-      return aside(line, a * meter, Math.max(a + 0.1, b) * meter, () => by);
+      return aside(line, a * meter, Math.max(a + 0.1, b) * meter, (way) => place(way / meter), typeof by === 'number' ? [] : stops);
     };
-    /** The line between the two directions. */
-    const center = (by: number) => {
-      const long = Math.min(12, (to - from) / 2) * meter, near = (end: End, way: number) => (end.cross ?? 0) * Math.max(0, 1 - way / long), [a, b] = [from * meter, to * meter];
-      // The parts at both ends, as the line only turns where it has a point.
-      const piece = (p: number, q: number) => aside(line, p, q, (way) => by + near(line.first, way) + near(line.last, total - way));
-      draw(paint, [[...piece(a, a + long), ...piece(a + long, b - long).slice(1, -1), ...piece(b - long, b)]], { level, color: 'yellow' });
-    };
-    const solid = (by: number, color: string) => draw(paint, [shifted(by)], { level, color });
-    const dashes = (by: number, color: string) => {
+    type By = Parameters<typeof shifted>[0];
+    const solid = (by: By, color: string, k?: number) => draw(paint, [shifted(by, k)], { level, color });
+    const dashes = (by: By, color: string, k?: number) => {
       // Ten feet long and thirty apart, as nearly everywhere in the country.
-      const whole = shifted(by), total = length(whole) / meter, [dash, gap] = [3, 9.2], parts = Math.max(1, Math.round((total + gap) / (dash + gap))), step = total / parts;
+      const whole = shifted(by, k), total = length(whole) / meter, [dash, gap] = [3, 9.2], parts = Math.max(1, Math.round((total + gap) / (dash + gap))), step = total / parts;
       draw(paint, Array.from({ length: parts }, (_, k) => part(whole, (k * step + (step - dash) / 2) * meter, (k * step + (step + dash) / 2) * meter)), { level, color });
     };
     for (const [b, way, edge] of [[left, -1, begin], [right, 1, begin + core]] as const) {
@@ -463,21 +515,23 @@ export function markingTile(roads: Roads, [z, x, y]: TileId): Uint8Array {
     }
     if (!lanes) continue;
     const { back, mid, on } = lanes;
-    if (roadClass <= RoadClass.trunk && !back) for (const [by, color] of [[side(0), 'yellow'], [side(count), 'white']] as const) draw(paint, apart(shifted(by), line), { level, color });
+    if (roadClass <= RoadClass.trunk && !back) for (const [by, color] of [[begin, 'yellow'], [begin + count * lane, 'white']] as const) draw(paint, apart(shifted(by), line), { level, color });
     // Small streets have no line in the middle, unless they were painted for bikes.
     if (roadClass >= RoadClass.residential && count === 2 && back === 1 && !left.bike && !right.bike) continue;
     const turning = (list: string[] | undefined, size: number) => (list?.length === size ? list.map((l) => l !== '' && !/none|through|merge/.test(l)) : Array.from({ length: size }, () => false));
     // From the left. The lanes of the other direction are listed from their own left.
     const turns = [...turning(line.uses[1], back).reverse(), ...Array.from({ length: mid }, () => false), ...turning(line.uses[0], on)];
     for (let k = 1; k < count; k++) {
-      if (mid && (k === back || k === back + mid)) solid(side(k), 'yellow');
-      else if (k === back) { if (line.first.cross || line.last.cross) center(side(k)); else solid(side(k), 'yellow'); }
-      else if (turns[k - 1] !== turns[k]) solid(side(k), 'white');
-      else dashes(side(k), 'white');
+      if (k === back || (mid && k === back + mid)) solid(side(k), 'yellow');
+      else if (turns[k - 1] !== turns[k]) solid(side(k), 'white', k);
+      else dashes(side(k), 'white', k);
+      // Around a lane for turning from both directions the lines are broken on the inside: one may cross them to get there.
+      if (mid && (k === back || k === back + mid)) dashes((way) => side(k)(way) + (k === back ? 0.35 : -0.35), 'yellow');
     }
-    /** An arrow on a lane, `way` meters along the road. */
-    const arrow = (icon: string, by: number, way: number, reverse: boolean) => {
-      const { x: dx, y: dy } = along(base, way * meter), p = spot(way, by);
+    /** An arrow on lane `k`, `way` meters along the road, if the lane is as wide as it there. */
+    const arrow = (icon: string, k: number, way: number, reverse: boolean) => {
+      if (roomOf(k, way) < 2.5) return;
+      const { x: dx, y: dy } = along(base, way * meter), p = spot(way, (side(k)(way) + side(k + 1)(way)) / 2);
       if (inside(p)) arrows.push({ type: 1, tags: { level, icon: `lane-${icon}`, turn: Math.round((Math.atan2(dx, -dy) / RAD + (reverse ? 180 : 0) + 360) % 360) }, geometry: [round(p)] });
     };
     for (const [list, size, reverse] of [[line.uses[0], on, false], [line.uses[1], back, true]] as const) {
@@ -486,18 +540,16 @@ export function markingTile(roads: Roads, [z, x, y]: TileId): Uint8Array {
       list.forEach((l, k) => {
         const icon = arrowOf(l);
         if (!icon) return;
-        const by = reverse ? side(back - k - 0.5) : side(back + mid + k + 0.5);
+        const own = reverse ? back - k - 1 : back + mid + k;
         // Three at most, on the way to where the lanes are used.
         const later = rest(reverse ? line.first : line.last, list);
-        // None where the line in the middle crosses over to the other side of the lane.
-        const most = k === 0 && (reverse ? line.last : line.first).cross ? to - from - 16 : Infinity;
-        for (const d of [7, 32, 57]) if (d - later < most && d >= later && d - later < Math.max(7.1, to - from - 5)) arrow(icon, by, reverse ? from + Math.max(d - later, 5) : to - Math.max(d - later, 5), reverse);
+        for (const d of [7, 32, 57]) if (d >= later && d - later < Math.max(7.1, to - from - 5)) arrow(icon, own, reverse ? from + Math.max(d - later, 5) : to - Math.max(d - later, 5), reverse);
       });
     }
-    if (line.shared) { arrow('left', side(back + 0.5), Math.max((from + to) / 2, to - 6), false); arrow('left', side(back + 0.5), Math.min((from + to) / 2, from + 6), true); } else if (mid && to - from > 25) for (let k = 0, n = Math.max(1, Math.round((to - from) / 100)), step = (to - from) / n; k < n; k++) {
-      const way = from + (k + 0.5) * step, by = side(back + 0.5);
-      arrow('left', by, way + 4, true);
-      arrow('left', by, way - 4, false);
+    if (line.shared) { arrow('left', back, Math.max((from + to) / 2, to - 6), false); arrow('left', back, Math.min((from + to) / 2, from + 6), true); } else if (mid && to - from > 25) for (let k = 0, n = Math.max(1, Math.round((to - from) / 100)), step = (to - from) / n; k < n; k++) {
+      const way = from + (k + 0.5) * step;
+      arrow('left', back, way + 4, true);
+      arrow('left', back, way - 4, false);
     }
   }
   // One light for each crossing, though every road has its own.
