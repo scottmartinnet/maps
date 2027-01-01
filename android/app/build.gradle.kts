@@ -16,8 +16,9 @@ android {
         applicationId = "net.scottmartin.maps"
         minSdk = 29
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1"
+        // Counted up by the workflow that makes the releases. Android refuses an update with a lower one.
+        versionCode = (findProperty("build") as String?)?.toInt() ?: 1
+        versionName = "0.$versionCode"
         buildConfigField("String", "SITE", "\"https://maps.scottmartin.net/\"")
     }
     signingConfigs {

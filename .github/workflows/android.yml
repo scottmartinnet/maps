@@ -1,0 +1,56 @@
+name: Build Android app
+
+# Builds the signed app when its code changes and offers it on the releases page, always at the same address.
+on:
+  push:
+    branches: [main]
+    paths: ['android/**', '.github/workflows/android.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android
+
+jobs:
+  build:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      # Android installs an update only if it has the same key as the app it replaces.
+      - name: Key
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          if [ -z "$KEYSTORE" ] || [ -z "$PASSWORD" ] || [ -z "$ALIAS" ]; then
+            echo '::error::The ANDROID_KEYSTORE, ANDROID_KEY_PASSWORD and ANDROID_KEY_ALIAS secrets must be set'
+            exit 1
+          fi
+          printf %s "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.jks"
+          printf 'file=%s\npassword=%s\nalias=%s\n' "$RUNNER_TEMP/release.jks" "$PASSWORD" "$ALIAS" > android/signing.properties
+      # The build on the owner's computer is version 1, so these start at 2.
+      - name: Build
+        working-directory: android
+        run: ./gradlew --no-daemon assembleRelease -Pbuild=$((GITHUB_RUN_NUMBER + 1))
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk maps.apk
+          notes="The Android app, version 0.$((GITHUB_RUN_NUMBER + 1)), from $GITHUB_SHA. Open maps.apk on the phone to install or update it."
+          if gh release view android > /dev/null 2>&1; then
+            gh release upload android maps.apk --clobber
+            gh release edit android --notes "$notes"
+          else
+            gh release create android maps.apk --target "$GITHUB_SHA" --title 'Android app' --notes "$notes" --latest=false
+          fi
