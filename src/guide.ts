@@ -13,6 +13,8 @@ import type { Place } from './places.ts';
 import type { Route, Step } from './router.ts';
 import type { Store, Voice } from './store.ts';
 import { endNotice, inShell, notice } from './shell.ts';
+import { TripLog, type Why } from './trip-log.ts';
+import { closeSummary, compared, exactly, openSummary } from './trip-summary.ts';
 import { canReport, openReport, recorder } from './usage.ts';
 import { announcer } from './voice.ts';
 
@@ -147,19 +149,18 @@ export function startDrive(first: Route, store: Store, trip: Trip, start: [lon: 
   /** The step being looked at instead of the next one. */
   let peeking: number | null = null;
   let view: 'follow' | 'overview' | 'free' = 'follow', looking = false, lookedAt = 0, heardAt = performance.now(), arrived = false, turned = '';
-  /** When the car set off, and how long the trip was to take. A made-up drive does not take real time. */
-  let began = 0, expected = first.seconds, took = '';
+  /** How the trip goes against what was expected. A made-up drive has its own time, in seconds like the real one. */
+  const log = new TripLog();
+  let pretended = Date.now() / 1000;
+  const time = () => (simulated ? pretended : Date.now() / 1000);
   let awake: WakeLockSentinel | null = null, stopped = false;
 
   // Voice
   const say = (text: string, alert = false) => {
     recorder.note('say', { text });
     if (store.voice === 'off' || (store.voice === 'alerts' && !alert)) return;
-    // At a turn there is little time. Before setting off there is more.
-    void announcer.say(text, alert || (fix?.speed ?? 0) < MOVING ? 12_000 : 1500);
+    announcer.say(text);
   };
-  /** Has what will be said made ready. */
-  const foresee = () => announcer.plan(store.voice === 'all' ? drive.foresee() : []);
 
   // The map
   /** Zoomed by hand, the map stays that way until it is told to go back to the car. While that is going on it does not follow, which would end it. */
@@ -299,11 +300,12 @@ export function startDrive(first: Route, store: Store, trip: Trip, start: [lon: 
     road.textContent = latest ? drive.route.steps[latest.next - 1]?.name ?? '' : '';
     road.hidden = view !== 'follow' || !road.textContent || latest!.lost || latest!.arrived;
   };
+  const took = () => { const s = log.summary(); return s ? `${exactly(s.seconds)}, ${compared(s.behind)}` : ''; };
   const showBar = () => {
     if (!latest) return;
     const p = latest, late = drive.route.stretches.length > 0 && drive.route.delay > 60 && !p.arrived;
     summary.replaceChildren(el('strong', { className: late ? 'late' : '', textContent: p.arrived ? 'Arrived' : duration(p.seconds) }),
-      el('small', { textContent: p.arrived ? took : `${distance(p.meters)} · ${arrival(p.seconds)}` }));
+      el('small', { textContent: p.arrived ? took() : `${distance(p.meters)} · ${arrival(p.seconds)}` }));
     const { fast, limit } = { fast: speed((fix?.speed ?? 0) * 2.23694), limit: p.mph ? speed(p.mph) : 0 };
     speedometer.hidden = fix?.speed == null || p.arrived;
     speedometer.classList.toggle('over', limit > 0 && fast > limit + speed(TOLERANCE));
@@ -312,6 +314,9 @@ export function startDrive(first: Route, store: Store, trip: Trip, start: [lon: 
   };
   const reporting = button('report', 'Report a problem', openReport);
   reporting.append(el('span', { textContent: 'Report' }));
+  const destination = () => { const { steps } = drive.route, last = steps[steps.length - 1]; return last.home ? 'home' : last.name; };
+  const summing = button('chart', 'Trip summary', () => openSummary(() => log.summary(), destination()));
+  summing.append(el('span', { textContent: 'Summary' }));
   const settings = button('settings', 'Options', () => {
     if (!options.hidden) { hideOptions(); closed(); return; }
     const done = el('button', { type: 'button', className: 'plain main', textContent: 'Done' });
@@ -341,14 +346,13 @@ export function startDrive(first: Route, store: Store, trip: Trip, start: [lon: 
     const voice = toggle(sound, `${label}. Press to change.`, label, false, () => {
       store.voice = voices[(voices.indexOf(store.voice) + 1) % voices.length];
       if (store.voice === 'off') announcer.hush();
-      foresee();
       drawControls();
     });
     voice.removeAttribute('aria-pressed');
     controls.replaceChildren(voice,
       toggle('overview', 'Whole route', 'Overview', view === 'overview', () => look(view === 'overview' ? 'follow' : 'overview')),
       toggle('compass', 'Keep north up', 'North up', store.northUp, () => { store.northUp = !store.northUp; if (view === 'follow') center(); drawControls(); }),
-      settings, ...(canReport ? [reporting] : []));
+      summing, settings, ...(canReport ? [reporting] : []));
   }
 
   // Other ways
@@ -358,11 +362,11 @@ export function startDrive(first: Route, store: Store, trip: Trip, start: [lon: 
   }), (i) => take(others[i]));
   function take(other: (typeof others)[number]) {
     trip.take(other.choice, here(), latest?.passed ?? 0);
-    follow(other.choice.route);
+    follow(other.choice.route, 'faster');
   }
   /** Goes on with another route. */
-  function follow(route: Route) {
-    drive = new Drive(route, (fix?.speed ?? 0) > MOVING);
+  function follow(route: Route, why: Why) {
+    drive = new Drive(route, log.underway || (fix?.speed ?? 0) > MOVING);
     others = [];
     listed = null;
     peeking = null;
@@ -375,7 +379,12 @@ export function startDrive(first: Route, store: Store, trip: Trip, start: [lon: 
     arrow = '';
     drawRoute(600);
     drawCar(0);
-    if (!simulated && fix) show(drive.move(fix));
+    if (!simulated && fix) {
+      const p = drive.move(fix);
+      log.turn(why, time(), drive, p);
+      log.move(time(), drive, p, fix.speed ?? 0);
+      show(p);
+    } else log.turn(why, time(), drive, { along: 0, seconds: drive.left(0) });
     if (view === 'overview') look('follow');
   }
   function suggest(other: (typeof others)[number], saves: number) {
@@ -402,6 +411,7 @@ export function startDrive(first: Route, store: Store, trip: Trip, start: [lon: 
     // Slower than expected, and now a turn on the way will be banned.
     if (found.banned) { void change((at, n) => trip.reroute(at, n)); return; }
     drive.renew(found.same);
+    log.renew(drive.left(latest.along));
     // Another way only counts until the place where it leaves this one.
     const own = new Map(drive.route.points.map((p, i) => [String(p), i]));
     others = found.others.flatMap((choice) => {
@@ -424,9 +434,8 @@ export function startDrive(first: Route, store: Store, trip: Trip, start: [lon: 
     const found = await act(here(), latest.passed).catch(() => null);
     looking = false;
     if (stopped) return;
-    // Another trip than before, so it takes another time.
-    if (found && anew) expected = (began ? (Date.now() - began) / 1000 : 0) + found.route.seconds;
-    if (found) follow(found.route); else { recorder.note('no route', {}); message('No route from here'); }
+    // Another trip than before takes another time.
+    if (found) follow(found.route, anew ? 'changed' : 'left'); else { recorder.note('no route', {}); message('No route from here'); }
   }
 
   /** The notification of the app around the page. */
@@ -439,11 +448,10 @@ export function startDrive(first: Route, store: Store, trip: Trip, start: [lon: 
   function show(p: Progress) {
     const before = latest;
     latest = p;
-    if (p.arrived && !arrived && began && !simulated) took = `${duration((Date.now() - began) / 1000)}, expected ${duration(expected)}`;
     glide(before, p);
     if (view === 'follow') center();
     const s = drive.route.steps[p.next];
-    if (s !== listed) { listed = s; if (peeking !== null && peeking <= p.next) peeking = null; list(); foresee(); }
+    if (s !== listed) { listed = s; if (peeking !== null && peeking <= p.next) peeking = null; list(); }
     if (p.say) say(p.say);
     showBar();
     showRoad();
@@ -454,10 +462,17 @@ export function startDrive(first: Route, store: Store, trip: Trip, start: [lon: 
     if (p.lost) { void change((from, n) => trip.reroute(from, n)); return; }
     if (looking && banner.querySelector('strong') === null) return;
     showNext();
-    if (p.arrived && !arrived) { recorder.note('arrive', { expected, ...(began ? { seconds: (Date.now() - began) / 1000 } : {}) }); trip.arrived(); if (store.voice !== 'off') chime(); finish(); }
+    if (p.arrived && !arrived) { trip.arrived(); if (store.voice !== 'off') chime(); finish(); }
     arrived = p.arrived;
   }
   function finish() {
+    const s = log.summary();
+    if (s) {
+      const { samples: _, marks, ...most } = s, { seconds, expected, stood, waits, causes } = s;
+      recorder.note('arrive', { ...most, marks, pace: log.pace });
+      if (!simulated) store.addTrip({ at: Math.round(s.began), seconds, expected, stood, waits, causes, pace: log.pace });
+      openSummary(() => log.summary(), destination());
+    } else recorder.note('arrive', {});
     const { steps } = drive.route, last = steps[steps.length - 1], keep = el('button', { type: 'button', className: 'plain' }, icon('parking'), 'Save parking spot');
     keep.onclick = () => { trip.park(latest!.lon, latest!.lat); keep.textContent = 'Saved as “Parked car”'; keep.disabled = true; };
     offer.replaceChildren(el('div', {}, el('strong', { textContent: last.name || 'You have arrived' }), el('span', { textContent: last.side ? `On the ${last.side}` : '' })), keep);
@@ -470,12 +485,13 @@ export function startDrive(first: Route, store: Store, trip: Trip, start: [lon: 
   let from = start;
   const moved = (at: Fix) => { fix = at; heardAt = performance.now(); bar.classList.remove('deaf');
     const p = drive.move(at);
-    if (!began && at.accuracy <= SURE.accuracy) {
-      if ((at.speed ?? 0) > MOVING) began = Date.now();
+    if (!log.underway && at.accuracy <= SURE.accuracy) {
+      if ((at.speed ?? 0) > MOVING) log.begin(time(), drive, p);
       // The route was made from a rough position, or the car is parked somewhere else than where it was asked for.
       else if (!simulated && !looking && metersBetween(at.lon, at.lat, ...from) > SURE.off) { from = [at.lon, at.lat]; latest ??= p; void change((place, passed) => trip.reroute(place, passed), true); }
     }
     recorder.note('fix', { ...at, along: p.along, next: p.next, lost: p.lost, left: p.seconds });
+    log.move(time(), drive, p, at.speed ?? 0);
     show(p);
   };
 
@@ -483,6 +499,7 @@ export function startDrive(first: Route, store: Store, trip: Trip, start: [lon: 
   let car = { along: 0 }, hurry = 1;
   const pretend = () => {
     const v = drive.pace(car.along);
+    pretended += hurry;
     car.along = Math.min(drive.length, car.along + v * hurry);
     const s = drive.spot(car.along);
     moved({ lon: s.lon, lat: s.lat, accuracy: 5, speed: car.along < drive.length ? v : 0, heading: s.bearing });
@@ -529,14 +546,14 @@ export function startDrive(first: Route, store: Store, trip: Trip, start: [lon: 
     document.removeEventListener('visibilitychange', stayAwake);
     void awake?.release();
     endNotice();
+    closeSummary();
     announcer.hush();
-    announcer.plan([]);
     drawTurns([]);
     releaseDot();
     // Whoever ends this turns the map north again, along with where it goes next.
     map.stop();
   });
-  apply = () => { foresee(); drawControls(); if (latest) { showBar(); showNext(); list(); } };
+  apply = () => { drawControls(); if (latest) { showBar(); showNext(); list(); } };
   const renew = () => {
     if (!wanted || stopped || looking || !latest || latest.lost || latest.arrived) return;
     wanted = false;

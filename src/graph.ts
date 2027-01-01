@@ -19,6 +19,10 @@ export const Flag = {
   rear: 32768,
 } as const;
 
+const COMPASS = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'];
+/** A direction in degrees as a word. */
+export const compass = (degrees: number) => COMPASS[Math.round(degrees / 45) % 8];
+
 /** Node positions are whole numbers of 1/E7 degrees. */
 export const E7 = 1e7;
 /** Road shapes are steps of 1/E6 degrees, about 10 cm. */

@@ -30,11 +30,11 @@ import type { Traffic } from './traffic.ts';
 import './traffic-layer.ts';
 import { canReport, openReport, prepareUsage, recorder } from './usage.ts';
 import { prepareAerial } from './aerial.ts';
-import { announcer, prepareVoice, readySound } from './voice.ts';
+import { forgetVoices, readySound } from './voice.ts';
 import { words } from './words.ts';
 
 const store = new Store(localStorage, sessionStorage);
-prepareVoice(store);
+forgetVoices();
 const content = $('#content'), sheet = $('#sheet');
 const query = $<HTMLInputElement>('#query');
 /** By place in `ends`. Points the route was dragged through have none. */
@@ -662,8 +662,6 @@ async function update(move = false) {
   if (choices.length > 0) showAll(); else if (stops[0] && !locating && !sees(camera(), stops[0])) focus(stops[0].lon, stops[0].lat, 14);
 }
 
-/** How many phrases to make ready before setting off. */
-const FIRST = 6;
 function render() {
   // Something else than a search along the route is shown from here on.
   if (closeAlong) { const close = closeAlong; closeAlong = null; close(); drawResults([], () => {}); }
@@ -671,8 +669,6 @@ function render() {
   const shown = choices[chosen]?.route;
   const ahead = shown && new Drive(shown);
   drawSlow(ahead ? ahead.slowParts(0, Infinity) : []);
-  // The first things to be said, so that they are ready if this route is taken.
-  if (!guiding() && !dragged) announcer.plan(ahead && trip && ends[0]?.live && store.voice === 'all' ? ahead.foresee(FIRST) : []);
   if (!pack) {
     const b = el('button', { type: 'button', className: 'plain main', textContent: 'Choose a map' });
     b.onclick = () => openSettings('Maps');
@@ -954,7 +950,7 @@ addEventListener('storage', (e: StorageEvent) => {
   if (e.key === 'maps.map' && e.newValue !== JSON.stringify(packs.map(buildOf).join())) location.reload();
 });
 drawTraffic();
-prepareUsage(store, () => ({ app: __BUILD__, maps: store.map, device: navigator.userAgent, settings: { avoid: store.avoid, units: store.units, voice: store.voice, speaker: store.speaker, traffic: trafficOn() } }), () => {
+prepareUsage(store, () => ({ app: __BUILD__, maps: store.map, device: navigator.userAgent, settings: { avoid: store.avoid, units: store.units, voice: store.voice, traffic: trafficOn() } }), () => {
   const { lng, lat } = map.getCenter();
   return { view, ends, chosen, live, guiding: guiding(), text: content.innerText.slice(0, 2000), map: { lon: lng, lat, zoom: map.getZoom() }, screen: [innerWidth, innerHeight] };
 });

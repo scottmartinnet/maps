@@ -160,6 +160,22 @@ test('uses private roads and parking lots only to reach something in them', () =
   assert.deepEqual(drive(g({ highway: 'service' }), '0.5,0', '0.5,2', { cutThrough: 600 }).names, ['South', 'East', 'North']);
 });
 
+test('takes the steps in a parking lot together, and arrives on entering one', () => {
+  const lane = { highway: 'service', name: '' }, g = town([['Row', ['-3,2', '-3,1', '-1,1'], lane], ['Exit', ['-1,1', '-1,0'], lane], ['Main', ['-5,0', '-1,0', '4,0', '8,0']], ['In', ['4,0', '4,1'], lane], ['Aisle', ['4,1', '6,1'], lane]]);
+  for (const way of [1, -1]) {
+    const { route } = drive(g, way > 0 ? '-3,1.8' : '5.5,1', way > 0 ? '5.5,1' : '-3,1.8'), r = route!, [start, onto, into, end] = r.steps;
+    assert.equal(r.steps.length, 4);
+    assert.deepEqual([start.kind, start.toward, start.way, onto.kind, onto.name], ['start', 'Main', way > 0 ? 'southeast' : 'southwest', way > 0 ? 'left' : 'right', 'Main']);
+    assert.deepEqual([into.kind, into.into, into.at, end.kind], [way > 0 ? 'left' : 'right', true, r.enters[0], 'arrive']);
+    assert.ok(Math.abs(r.steps.reduce((t, s) => t + s.meters, 0) - r.meters) < 1 && Math.abs(r.steps.reduce((t, s) => t + s.seconds, 0) - r.seconds) < 0.01);
+    assert.equal(r.clock.length, r.points.length);
+    assert.ok(r.clock.every((t, i) => i === 0 || t >= r.clock[i - 1]) && Math.abs(r.clock.at(-1)! - r.seconds) < 0.01);
+  }
+  // Straight on out of the lot, and a place on the street.
+  const on = town([['Lane', ['0,0', '1,0'], lane], ['Main', ['1,0', '5,0']], ['Side', ['1,0', '1,2']]]), { route } = drive(on, '0.2,0', '4,0');
+  assert.deepEqual([route!.steps.map((s) => s.kind), route!.steps[1].name, route!.enters], [['start', 'straight', 'arrive'], 'Main', [null]]);
+});
+
 test('waits less at a second light right after the first', () => {
   const lit = { highway: 'traffic_signals' };
   const at = (second: string) => drive(town([

@@ -181,6 +181,8 @@ function arriving(route: Route, stops: Place[]): Route {
   const places = stops.slice(1).filter((p) => !p.via);
   let next = 0;
   const steps = route.steps.map((s) => {
+    // A place picked on the map has no name to go by.
+    if (s.into) { const to = places[next]; return { ...s, name: to && !to.home && (to.kind || to.street) ? to.title : '' }; }
     if (s.kind !== 'arrive') return s;
     const place = places[next++];
     if (place?.home) return { ...s, name: place.title, home: true };
@@ -203,7 +205,7 @@ const total = (r: Route) => r.seconds + r.penaltySeconds;
 
 /** One route out of the legs between stops. The legs themselves stay as they are. */
 function join(legs: Route[], stops: Place[]): Route {
-  const all: Route = { edges: [], points: [], meters: 0, seconds: 0, delay: 0, penaltySeconds: 0, penalties: [], steps: [], stretches: [], halts: [], corners: [], legs: [], explored: 0, legEnds: [] };
+  const all: Route = { edges: [], points: [], meters: 0, seconds: 0, delay: 0, penaltySeconds: 0, penalties: [], steps: [], stretches: [], halts: [], corners: [], legs: [], explored: 0, legEnds: [], clock: [], enters: [] };
   legs.forEach((leg, i) => {
     const steps = leg.steps.map((s) => ({ ...s, at: s.at + all.points.length }));
     steps[steps.length - 1].name = stops[i + 1].title;
@@ -216,6 +218,8 @@ function join(legs: Route[], stops: Place[]): Route {
     all.stretches.push(...leg.stretches.map((s) => ({ ...s, at: s.at + all.points.length })));
     all.halts.push(...leg.halts.map((h) => ({ ...h, at: h.at + all.points.length })));
     all.corners.push(...leg.corners.map((c) => ({ ...c, at: c.at + all.points.length })));
+    all.clock.push(...leg.clock.map((t) => t + all.seconds));
+    all.enters.push(...leg.enters.map((at) => (at === null ? null : at + all.points.length)));
     all.edges.push(...leg.edges);
     all.legs.push(...leg.legs);
     all.points.push(...leg.points);

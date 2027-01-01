@@ -84,7 +84,7 @@ export const ordinal = (n: number) => ORDINALS[n - 1] ?? `${n}th`;
 export function stepText(s: Step): string {
   const road = s.name || 'an unnamed road';
   switch (s.kind) {
-    case 'start': return `Start on ${road}`;
+    case 'start': return s.way ? `Head ${s.way}${s.toward ? ` toward ${s.toward}` : ''}` : `Start on ${road}`;
     case 'arrive': return s.home ? 'Arrive home' : s.name ? `Arrive at ${s.name}` : 'Arrive';
     case 'straight': return `Continue onto ${road}`;
     case 'exit': case 'ramp': {
@@ -100,7 +100,7 @@ export function stepText(s: Step): string {
     case 'roundabout': return s.nth ? `At the roundabout, take the ${ordinal(s.nth)} exit onto ${road}` : `Go around the roundabout to ${road}`;
     case 'turnaround': return 'Take the turnaround';
     case 'u-turn': return `Turn around on ${road}`;
-    default: return `${s.kind.startsWith('slight') ? s.kind.replace('slight', 'Bear') : `Turn ${s.kind}`} onto ${road}${s.light ? ' at the light' : ''}`;
+    default: return `${s.kind.startsWith('slight') ? s.kind.replace('slight', 'Bear') : `Turn ${s.kind}`}${s.into ? (s.name ? ` into ${s.name}` : ' to arrive') : ` onto ${road}`}${s.light ? ' at the light' : ''}`;
   }
 }
 

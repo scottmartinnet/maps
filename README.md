@@ -18,8 +18,7 @@ Once a map is installed, it works without a connection.
   classes of the roads that meet and the crosswalks there.
 - **Directions**: steps with lanes, exits and road names, and follow-up phrases such as "Then turn left". Position matching, rerouting
   and announcements are separate from the screen, so recorded drives can be replayed in tests.
-- **Voice**: the device's own, or one of 28 Kokoro voices run locally with Transformers.js after a single download. Phrases are made
-  ahead of time, and the device's voice steps in if one is late.
+- **Voice**: the one the device is set to.
 - **Search**: places, addresses, street corners and categories, from an index inside the map files. Works in the current area or along
   a route.
 - **Aerial pictures**: over 300 government sources, described in one JSON file. The sharpest and newest are picked for each area and
@@ -44,9 +43,6 @@ The files are also on the [releases page](https://github.com/scottmartinnet/maps
 
 There is no account. Searches and routes are worked out on your device, and your places stay in your browser. Clearing the
 site's data deletes them and the maps, so keep a copy with **Settings → Data → Save a backup**.
-
-The natural voices are downloaded once from [Hugging Face](https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX), when you
-choose one. What they say is made on your device.
 
 The aerial view asks the servers of the USGS, the USDA, and the states, counties and cities in view for the pictures of the area on
 the screen, so they can tell which area that is.
@@ -81,6 +77,9 @@ makes it anew.
 the next turn in a notification and on the lock screen, and a small map over other apps. The page is the same, and is kept on the
 device after it has been opened once. Maps have to be added in the app too, as it does not see those of the browser.
 
+To install or update it, open [maps.apk](https://github.com/scottmartinnet/maps/releases/download/android/maps.apk) on the phone. It is
+built by `.github/workflows/android.yml` whenever `android` changes on the main branch.
+
 It needs JDK 21 and the Android SDK. To try it with the page of `npm run dev`, on a phone or an emulator:
 
     adb reverse tcp:5180 tcp:5180
@@ -110,8 +109,6 @@ are missing, slow or closed to other sites. `node tools/aerial.ts score` tells h
 - Aerial pictures: the governments listed in [aerial-sources.json](src/aerial-sources.json), each with its license or what it says
   about use, placed with [Proj4js](https://github.com/proj4js/proj4js) (MIT)
 - Opening hours: [opening_hours.js](https://github.com/opening-hours/opening_hours.js) (LGPL-3.0)
-- Voices: [Kokoro](https://github.com/hexgrad/kokoro), run by [Transformers.js](https://github.com/huggingface/transformers.js), with
-  pronunciation by [misaki-js](https://github.com/CrealikaCom/misaki-js) (all Apache-2.0). Their [notices](public/voice-notices.txt)
 - Font: Figtree (SIL Open Font License)
 
 ## License

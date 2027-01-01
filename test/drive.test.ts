@@ -12,7 +12,7 @@ const N = 1 / 111195, LAT = 30, E = N / Math.cos((LAT * Math.PI) / 180);
 const at = (x: number, y: number): [number, number] => [x * E, LAT + y * N];
 const step = (kind: Step['kind'], name: string, i: number, meters: number, seconds: number): Step => ({ kind, name, at: i, meters, seconds, light: false, lon: 0, lat: 0 });
 const route: Route = {
-  edges: [], points: [at(0, 0), at(0, 1000), at(0, 2000), at(500, 2000), at(1000, 2000)], meters: 3000, seconds: 200, delay: 0, penaltySeconds: 0, penalties: [], stretches: [{ at: 0, mph: 30, slow: 1 }, { at: 2, mph: 0, slow: 2 }], legs: [], explored: 0,
+  edges: [], points: [at(0, 0), at(0, 1000), at(0, 2000), at(500, 2000), at(1000, 2000)], meters: 3000, seconds: 200, delay: 0, penaltySeconds: 0, penalties: [], stretches: [{ at: 0, mph: 30, slow: 1, road: 6 }, { at: 2, mph: 0, slow: 2, road: 6 }], clock: [0, 50, 100, 150, 200], enters: [null], legs: [], explored: 0,
   halts: [], corners: [], steps: [step('start', 'A Street', 0, 2000, 100), step('right', 'B Street', 2, 1000, 100), step('arrive', 'The Shop', 4, 0, 0)],
 };
 const fix = (x: number, y: number, heading: number | null = 0, speed = 15): Fix => ({ lon: at(x, y)[0], lat: at(x, y)[1], accuracy: 5, speed, heading });
@@ -27,23 +27,27 @@ test('says each thing once and in time, and counts down', () => {
   assert.deepEqual(said, ['Head north on A Street', 'In half a mile, turn right onto B Street', 'Turn right onto B Street', 'In half a mile, you will arrive at The Shop', 'You have arrived at The Shop']);
   assert.ok(p.arrived);
 });
-test('foresees what it will say, whatever the speed', () => {
-  for (const speed of [6, 11, 15, 19]) {
-    const d = new Drive(route), foreseen = d.foresee(), said: string[] = [];
-    assert.ok(foreseen.indexOf('In half a mile, turn right onto B Street') < foreseen.indexOf('Turn right onto B Street'));
-    for (let y = 0; y <= 2000; y += speed) { const p = d.move(fix(3, y, 0, speed)); if (p.say) said.push(p.say); }
-    for (let x = 10; x <= 1000; x += speed) { const p = d.move(fix(x, 1998, 90, speed)); if (p.say) said.push(p.say); }
-    assert.equal(said.length, 5);
-    assert.deepEqual(said.filter((s) => !foreseen.includes(s)), []);
-  }
-  // It changes nothing, and what was said is not foreseen again.
-  const d = new Drive(route), first = d.move(fix(0, 100)).say!;
-  assert.deepEqual([first, d.foresee().includes(first), d.move(fix(0, 1300)).say], ['Head north on A Street', false, 'In half a mile, turn right onto B Street']);
-});
 test('notices leaving the route, but not one bad position', () => {
   const d = new Drive(route);
   d.move(fix(0, 500));
   assert.deepEqual([fix(300, 500), fix(0, 520), fix(100, 540, 90), fix(150, 540, 90), fix(200, 540, 90)].map((f) => d.move(f).lost), [false, false, false, false, true]);
+});
+test('entering the lot of a place is arriving, and its time does not count', () => {
+  // The last 500 m lead into the lot and around it.
+  const steps = [route.steps[0], { ...step('right', 'The Shop', 2, 1000, 100), into: true }, route.steps[2]], lot: Route = { ...route, steps, enters: [2] }, d = new Drive(lot), said: string[] = [];
+  assert.ok(Math.abs(d.move(fix(0, 1000)).seconds - 50) < 1);
+  for (let y = 1000; y <= 2000; y += 10) { const p = d.move(fix(0, y, 0, 10)); if (p.say) said.push(p.say); assert.ok(!p.arrived); }
+  const p = d.move(fix(12, 2000, 90, 4));
+  assert.deepEqual([p.arrived, p.seconds, p.say], [true, 0, 'You have arrived at The Shop']);
+  assert.equal(said.at(-1), 'Turn right into The Shop');
+  // After coming in by another way the car is there at once, but not when it sets off.
+  const inside: Route = { ...route, enters: [0] };
+  assert.deepEqual([new Drive(inside, true).move(fix(0, 50)).arrived, new Drive(inside).move(fix(0, 50)).arrived], [true, false]);
+});
+test('says where to head out of a lot, and then nothing until the road', () => {
+  const start = { ...step('start', '', 0, 2000, 100), way: 'northeast', toward: 'B Street' }, d = new Drive({ ...route, steps: [start, route.steps[1], route.steps[2]] }), said: string[] = [];
+  for (let y = 0; y <= 2000; y += 10) { const p = d.move(fix(0, y, 0, 5)); if (p.say) said.push(p.say); }
+  assert.deepEqual(said, ['Head northeast toward B Street', 'Turn right onto B Street']);
 });
 test('counts driving back along the route as leaving it', () => {
   const d = new Drive(route);
@@ -88,7 +92,7 @@ test('arrives when the car is parked near the end, but not at a light there', ()
   // In the lot beside it, at the curb, waiting at a light, and too far away.
   assert.deepEqual(drive(route, 910, 1978, 30), [5, 'You have arrived at The Shop']);
   assert.equal(drive(route, 910, 1998, 90)?.[0], 60);
-  assert.equal(drive({ ...route, halts: [{ at: 4, light: true }] }, 910, 1998, 90), null);
+  assert.equal(drive({ ...route, halts: [{ at: 4, light: true, seconds: 20 }] }, 910, 1998, 90), null);
   assert.equal(drive(route, 850, 1978, 90), null);
 });
 test('arrives on turning in at the place, but not into a side street or on the other side', () => {
@@ -167,7 +171,7 @@ test('knows the speed limit where the car is', () => {
 });
 test('takes on new times without saying anything again', () => {
   const d = new Drive(route), said = [d.move(fix(0, 1970)).say];
-  d.renew({ ...route, steps: route.steps.map((s) => ({ ...s, seconds: s.seconds * 2 })) });
+  d.renew({ ...route, seconds: 400, clock: route.clock.map((t) => t * 2), steps: route.steps.map((s) => ({ ...s, seconds: s.seconds * 2 })) });
   const p = d.move(fix(0, 1972));
   assert.ok(said[0] && p.say === null);
   assert.ok(p.seconds > 199, `${p.seconds}`);

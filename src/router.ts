@@ -1,5 +1,5 @@
 import { Effort } from './effort.ts';
-import { BEARING, E6, E7, Flag, RoadClass, bearing, metersBetween, turnAngle } from './graph.ts';
+import { BEARING, E6, E7, Flag, RoadClass, bearing, compass, metersBetween, turnAngle } from './graph.ts';
 import { ARRIVES, COLUMNS, LAYERS, type Layer, LIGHT_STEP, ROOM, type Roads, type Spot, cellColumn, cellRow, tileOfCell } from './roads.ts';
 import { type Block, type Way, blockOf, cornerOf, WAYS } from './shortcuts.ts';
 import { BUSY, BUSY_ENOUGH, LIKELY_STOP, LIKELY_STOP_CROSSWALK, TIMING, cruising, openness } from './timing.ts';
@@ -38,6 +38,10 @@ export interface Step {
   at: number;
   /** When arriving: the side of the road the place is on. */
   side?: 'left' | 'right';
+  /** Setting off in a parking lot or driveway: which way its exit is. `toward` is the road to get to. */
+  way?: string;
+  /** This turn leads into the lot or driveway of the destination, and `name` is that of the destination. */
+  into?: boolean;
   /** When arriving: this is home, where nobody needs to be told the address. */
   home?: boolean;
 }
@@ -52,9 +56,11 @@ export interface Stretch {
   mph: number;
   /** How many times longer than usual it takes in traffic. */
   slow: number;
+  /** What kind of road it is (see RoadClass). */
+  road: number;
 }
 
-export interface Halt { at: number; light: boolean }
+export interface Halt { at: number; light: boolean; /** How long the wait is expected to be. */ seconds: number }
 
 /** A street that leaves the route to one side. */
 export interface Corner { at: number; side: 'left' | 'right' }
@@ -76,6 +82,10 @@ export interface Route {
   halts: Halt[];
   /** The side streets close to the end, but no driveways or parking lots. */
   corners: Corner[];
+  /** When the car is to be at each point, in seconds from the start. */
+  clock: number[];
+  /** For each leg, the point where it enters the parking lot or driveway at its end, which counts as arriving. Null if it ends on a street. */
+  enters: (number | null)[];
   /** What each leg is made of, to work out its times again later. */
   legs: Leg[];
   /** Where in `points` each leg between stops ends, when there are several. */
@@ -688,7 +698,9 @@ export class Router {
   describe(edges: number[], start: Snap, end: Snap, explored: number): Route {
     const { roads } = this, path = edges.map((e) => this.edge(e));
     const at = (s: Snap, e: number) => (e === s.edge ? s.along : 1 - s.along);
-    const points: [number, number][] = [[start.lon, start.lat]];
+    const points: [number, number][] = [[start.lon, start.lat]], clock = [0];
+    /** Where each road begins: in the points, and after how many meters and seconds. */
+    const begins: Begin[] = [];
     const penalties = this.price(edges, start);
     const penaltySeconds = penalties.reduce((t, p) => t + p.seconds, 0);
     const steps: Step[] = [], stretches: Stretch[] = [], halts: Halt[] = [], corners: Corner[] = [];
@@ -722,12 +734,15 @@ export class Router {
       const node = i > 0 ? this.between(before, e) : null, waited = node ? this.moveSeconds : 0;
       if (node) {
         const from = before.l.flags[before.i], lit = node.l.lit[node.i] > 0, ring = (from & Flag.roundabout) !== 0;
-        if (lit ? !(from & Flag.insideLight) : from & Flag.stop) halts.push({ at: points.length, light: lit });
+        if (lit ? !(from & Flag.insideLight) : from & Flag.stop) halts.push({ at: points.length, light: lit, seconds: Math.max(0, waited - (Math.abs(turnAngle(this.arriving(before), this.leaving(e))) > TURN ? TIMING.turnSlowdown : 0)) });
+        // Inside a big junction, a left waits once more at the same light.
+        else if (lit && from & Flag.insideLight && halts.length > 0) halts[halts.length - 1].seconds += Math.max(0, waited - TIMING.turnSlowdown);
         if (i >= close) corners.push(...this.sides(before, node).map((side) => ({ at: points.length, side })));
         // Each way off a roundabout that is passed, and then the one taken.
         const round = steps[steps.length - 1];
         if (ring && round.kind === 'roundabout' && (!(l.flags[k] & Flag.roundabout) || this.exits(node.l, node.i) > 1)) round.nth = (round.nth ?? 0) + 1;
       }
+      begins.push({ at: i === 0 ? 0 : points.length, meters, seconds });
       const slip = i === 0 ? null : this.slipLane(path, i);
       let kind = i === 0 ? 'start' : slip ?? this.instruction(before, e);
       if (slip) slipping = true;
@@ -748,7 +763,7 @@ export class Router {
       if (kind) { viaLink = link; next = null; road = follow(step, e); }
       if (name && (!step.name || (viaLink && !link))) { step.name = name; viaLink = link; road = follow(step, e); }
       const mph = l.flags[k] & Flag.guessedSpeed ? 0 : l.mph[k], slow = l.times?.[k] ?? 1, latest = stretches.at(-1);
-      if (latest?.mph !== mph || latest.slow !== slow) stretches.push({ at: i === 0 ? 0 : points.length, mph, slow });
+      if (latest?.mph !== mph || latest.slow !== slow || latest.road !== l.roadClass[k]) stretches.push({ at: i === 0 ? 0 : points.length, mph, slow, road: l.roadClass[k] });
       const m = l.meters[k] * share, s = this.time(l, k) * share;
       const same = link || !name || !step.name || goesOn(road, e, name);
       add(road, link || !same ? '' : name, m, s + waited);
@@ -775,8 +790,14 @@ export class Router {
       meters += m;
       delay += this.freely(l, k) * (slow - 1) * share;
       seconds += s + waited;
-      points.push(...slice(roads.points(e), lo, hi));
+      const shape = slice(roads.points(e), lo, hi), line: [number, number][] = [i === 0 ? points[0] : shape[0], ...shape, ...(i === path.length - 1 ? [[end.lon, end.lat] as [number, number]] : [])].filter(Boolean);
+      const gone = [0];
+      for (let j = 1; j < line.length; j++) gone.push(gone[j - 1] + metersBetween(...line[j - 1], ...line[j]));
+      const long = gone[gone.length - 1];
+      shape.forEach((_, j) => clock.push(seconds - s + (long > 0 ? (s * gone[j + 1]) / long : s)));
+      points.push(...shape);
     });
+    clock.push(seconds);
     points.push([end.lon, end.lat]);
     // A road that changes its name in the middle of a curve is a turn to the driver.
     for (const s of steps) {
@@ -784,8 +805,52 @@ export class Router {
       const bend = bendAt(points, s.at);
       if (Math.abs(bend) > 30) s.kind = bend < 0 ? 'slight left' : 'slight right';
     }
+    const enters = this.lots(path, begins, steps, meters);
     steps.push({ kind: 'arrive', name: '', at: points.length - 1, meters: 0, seconds: 0, light: false, lon: end.lon, lat: end.lat });
-    return { edges, points, meters, seconds, delay, penaltySeconds, penalties, steps, stretches, halts, corners, legs: [{ edges, start, end }], explored };
+    return { edges, points, meters, seconds, delay, penaltySeconds, penalties, steps, stretches, halts, corners, clock, enters: [enters], legs: [{ edges, start, end }], explored };
+  }
+
+  /** Whether this is a way in a parking lot or the like, which nobody knows by name. */
+  private isLot(e: Spot): boolean {
+    return (classOf(e) === RoadClass.service || (e.l.flags[e.i] & (Flag.noThrough | Flag.cutThrough)) !== 0) && !this.roads.label(e).some(Boolean);
+  }
+  /**
+   * In a parking lot all there is to know is which road to get to, and nobody needs to be led to a parking space. So the steps in the
+   * lots at both ends are taken together. Gives the point where the lot at the destination begins, if it does not go on for too long.
+   */
+  private lots(path: Spot[], begins: Begin[], steps: Step[], meters: number): number | null {
+    const inside = path.map((e) => this.isLot(e));
+    if (inside.every(Boolean)) return meters <= LOT ? 0 : null;
+    // A short street without a name between a lot and the road belongs to it.
+    const stub = (from: number, by: 1 | -1) => {
+      if (from < 0 || from >= path.length || !inside[from]) return;
+      let i = from, far = 0;
+      while (inside[i]) i += by;
+      for (const first = i; path[i] && !isLink(path[i]) && !this.roads.label(path[i]).some(Boolean); i += by) {
+        far += path[i].l.meters[path[i].i];
+        if (far > STUB) return;
+        if (path[i + by] && this.roads.label(path[i + by]).some(Boolean)) { for (let k = first; k !== i + by; k += by) inside[k] = true; return; }
+      }
+    };
+    stub(0, 1);
+    stub(path.length - 1, -1);
+    const out = inside.indexOf(false), last = inside.lastIndexOf(false);
+    if (out > 0 && steps[0].at < begins[out].at) {
+      const { at, meters: far, seconds } = begins[out], node = this.roads.start(path[out]), within = steps.filter((s) => s.at < at), lon = this.roads.lon(node), lat = this.roads.lat(node);
+      const left = { meters: within.reduce((t, s) => t + s.meters, 0) - far, seconds: within.reduce((t, s) => t + s.seconds, 0) - seconds };
+      steps.splice(0, within.length);
+      // Straight on out of the lot.
+      if (steps[0]?.at !== at) steps.unshift({ kind: 'straight', ...this.names(path[out]), at, ...left, light: node.l.lit[node.i] > 0, lon, lat });
+      const first = within[0], toward = steps.find((s) => s.name)?.name;
+      steps.unshift({ kind: 'start', name: '', at: first.at, meters: far, seconds, light: false, lon: first.lon, lat: first.lat, way: compass(bearing(first.lon, first.lat, lon, lat)), ...(toward ? { toward } : {}) });
+    }
+    const first = last + 1, close = begins.findIndex((b, i) => i >= first && meters - b.meters <= LOT);
+    if (close < 0) return null;
+    const { at } = begins[close], beyond = steps.findIndex((s) => s.at > at);
+    if (beyond > 0) for (const s of steps.splice(beyond)) { steps[beyond - 1].meters += s.meters; steps[beyond - 1].seconds += s.seconds; }
+    const turn = steps[steps.length - 1];
+    if (close === first && turn.at === at) { turn.into = true; turn.name = ''; }
+    return at;
   }
 
   /** What the signs say about going from a to b. `out` is where that leads: for a roundabout, the road after it. */
@@ -1044,6 +1109,9 @@ const DECK = 2500, STACKED = 30;
 /** Branches of a freeway that have not come together again after this many meters are different ways to go. */
 const REJOINS = 15000;
 const DECK_SIGN = /\b(upper|lower) (?:level|deck)\b/i;
+/** A lot longer than this, in meters, such as a private neighborhood, is not reached by entering it. */
+const LOT = 400, STUB = 100;
+interface Begin { at: number; meters: number; seconds: number }
 /** How close to the end side streets are of interest, in meters. */
 const CLOSE = 300;
 /** How much a route turns around one of its points, from 35 m before it to 35 m after. */

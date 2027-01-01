@@ -10,7 +10,7 @@ const at = (x: number, y: number): [number, number] => [x * E, LAT + y * N];
 const step = (kind: Step['kind'], i: number): Step => ({ kind, name: '', at: i, meters: 1000, seconds: 60, light: false, lon: 0, lat: 0 });
 const drive = (mph: number, steps = [step('start', 0), step('right', 2), step('arrive', 4)]) => new Drive({
   edges: [], points: [at(0, 0), at(0, 1000), at(0, 2000), at(500, 2000), at(1000, 2000)], meters: 3000, seconds: 200, delay: 0, penaltySeconds: 0, penalties: [],
-  stretches: [{ at: 0, mph, slow: 1 }], legs: [], explored: 0, halts: [], corners: [], steps,
+  stretches: [{ at: 0, mph, slow: 1, road: 6 }], legs: [], clock: [], enters: [], explored: 0, halts: [], corners: [], steps,
 } as Route);
 const room = { up: 450, down: 200, side: 180 };
 /** Pixels between two spots this many meters apart. */

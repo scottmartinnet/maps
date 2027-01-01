@@ -252,6 +252,8 @@ function calmer(l: maplibre.LayerSpecification, border: string): maplibre.LayerS
 let driving = false;
 /** The street close up, with its lanes, is for looking around. A driver only gets the traffic lights. */
 const marked = (id: string) => aerial !== 'on' && (!driving || id === 'markings-lights');
+/** Buildings and built-up grounds, which are only blocks beside the road to a driver. Water and parks stay. */
+const BLOCKS = /^(buildings|address_label|landuse_(hospital|industrial|school|pedestrian|pier|zoo|aerodrome|runway))$/;
 function style(): maplibre.StyleSpecification {
   const here = new URL('.', location.href).href, night = dark() && aerial !== 'on', look = night ? 'dark' : 'light', flavor = { ...namedFlavor(look), ...(night ? NIGHT : DAY) };
   const [ground, ...plain] = layers('protomaps', flavor, { lang: 'en' });
@@ -266,7 +268,8 @@ function style(): maplibre.StyleSpecification {
   const paint = markingLayers(night ? { road: ROADS.night.close, service: NIGHT.minor_service, edge: '#5a7389', white: '#8fa3b5', yellow: '#a08d4f', arrows: 0.6 } : { road: ROADS.day.close, service: DAY.minor_service, edge: '#a9bac7', white: '#fff', yellow: '#f5dc8c', arrows: 1 });
   const hidden = (list: maplibre.LayerSpecification[]) => list.map((l) => (marked(l.id) ? l : { ...l, layout: { ...l.layout, visibility: 'none' } }) as typeof l);
   const own = { below: hidden(paint.below), ground: hidden(paint.ground), bridges: hidden(paint.bridges), signs: hidden(paint.signs) };
-  const over = inOurFont([...far, ...ordered(near.map(dress), own)]);
+  const clear = (l: maplibre.LayerSpecification) => (driving && BLOCKS.test(l.id) ? { ...l, layout: { ...l.layout, visibility: 'none' } } as typeof l : l);
+  const over = inOurFont([...far, ...ordered(near.map(dress), own)]).map(clear);
   return {
     version: 8,
     sprite: `${here}basemap/sprites/v4/${look}`,
@@ -340,7 +343,10 @@ function placeNames() {
 export function forDriving(on: boolean) {
   driving = on;
   changeAerial();
-  for (const id of map.getLayersOrder()) if (id.startsWith('markings-')) map.setLayoutProperty(id, 'visibility', marked(id) ? 'visible' : 'none');
+  for (const id of map.getLayersOrder()) {
+    if (id.startsWith('markings-')) map.setLayoutProperty(id, 'visibility', marked(id) ? 'visible' : 'none');
+    else if (BLOCKS.test(id) && aerial !== 'on') map.setLayoutProperty(id, 'visibility', on ? 'none' : 'visible');
+  }
   for (const id in STREET_NAMES) if (map.getLayer(id)) map.setLayoutProperty(id, 'text-size', sizeOf(id, on));
 }
 

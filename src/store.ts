@@ -1,5 +1,6 @@
 import type { Place } from './places.ts';
 import { AVOID, type Avoid } from './preferences.ts';
+import type { Causes, Pace } from './trip-log.ts';
 
 export type SavedAs = 'home' | 'work' | 'star';
 export interface Saved {
@@ -10,6 +11,9 @@ export interface Saved {
   /** When a drive there last began. */
   driven?: number;
 }
+export interface Trip { at: number; seconds: number; expected: number; stood: number; waits: number; causes: Causes; pace: Pace }
+/** How many trips to remember. */
+const TRIPS = 300;
 const ORDER: SavedAs[] = ['home', 'work', 'star'];
 export type Theme = 'auto' | 'light' | 'dark';
 /** What guidance says out loud: everything, only what is out of the ordinary, or nothing. */
@@ -66,12 +70,13 @@ export class Store {
   }
   get voice(): Voice { return this.read('voice', 'all'); }
   set voice(voice: Voice) { this.write('voice', voice); }
-  /** Whose voice it is: one of those in voices.ts, or empty for that of the device. Only set once its files are there. */
-  get speaker(): string { return this.read('speaker', ''); }
-  set speaker(speaker: string) { this.write('speaker', speaker); }
   /** While being guided, keep north at the top instead of the road ahead. */
   get northUp(): boolean { return this.read('northUp', false); }
   set northUp(northUp: boolean) { this.write('northUp', northUp); }
+
+  /** How long the last trips took, and what was expected, to learn how someone drives. They stay on this device. */
+  get trips(): Trip[] { return this.read('trips', []); }
+  addTrip(trip: Trip) { this.write('trips', [...this.trips, trip].slice(-TRIPS)); }
 
   get recents(): Place[] { return this.read('recents', []); }
   addRecent(p: Place) {

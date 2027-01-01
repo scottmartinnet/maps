@@ -32,6 +32,8 @@ export const MOVING = 2;
 const AWAY = 15;
 /** Close enough to a stop, in meters. */
 const ARRIVED = 30;
+/** This far into the lot or driveway of the destination, in meters, and no further beside its way than `aside`, the car has arrived. */
+const ENTERED = { far: 10, aside: 20 };
 /**
  * Few drive up to the very point where the route ends. Turning off the road within `near` meters of it, on the side the place is on,
  * is arriving: by `least` to `most` degrees and at least `off` meters, unless there is a side street within `corner` meters.
@@ -67,10 +69,6 @@ const SPEAK = {
   /** At least this many seconds between getting ready and the turn. */
   apart: 6,
 };
-/** The speeds to foresee announcements at: a share of the usual one with its stops, or else of the posted limit. */
-const GHOSTS = [{ usual: true, share: 1 }, { usual: false, share: 1 }, { usual: false, share: 0.7 }, { usual: false, share: 1.12 }];
-/** How far to look ahead for that, in seconds. */
-const AHEAD = 1200;
 /** Which piece a distance from the start is on, by where the pieces begin. */
 function piece(starts: number[], along: number): number {
   let lo = 0, hi = starts.length - 1;
@@ -103,10 +101,12 @@ export class Drive {
   /** Where the car was first, until it moves. Before that there is nothing to say. */
   private stood: Fix | null = null;
   private moved = false;
+  private readonly underway: boolean;
 
   /** `underway`: the car is moving already, so there is no need to say which way to set off. */
   constructor(route: Route, underway = false) {
     this.route = route;
+    this.underway = underway;
     if (underway) { this.said.add('start'); this.moved = true; }
     this.renew(route);
   }
@@ -195,13 +195,33 @@ export class Drive {
     const { last } = this;
     if (!last || this.strays > 0 || (last.speed ?? 0) < MOVING || this.coasted + seconds > COASTING) return null;
     // It may just as well be waiting at the last light. Only a real position tells that it has arrived.
-    if (this.along + last.speed! * seconds > this.length - ARRIVED) return null;
+    if (this.along + last.speed! * seconds > Math.min(this.length - ARRIVED, this.entry(-1))) return null;
     const { lon, lat, bearing } = this.spot(this.along + last.speed! * seconds), coasted = this.coasted + seconds;
     const p = this.move({ ...last, lon, lat, heading: bearing });
     this.coasted = coasted;
     return p;
   }
   private along = 0;
+  /** How far along the car is in the lot at the end of a leg, if there is one. */
+  private entry(leg: number): number {
+    const at = this.route.enters.at(leg) ?? null;
+    // Already there. That is no arrival on setting off, but it is after coming in by another way.
+    return at === null || (at === 0 && !this.underway) ? Infinity : this.far[at] + (at === 0 ? 0 : ENTERED.far);
+  }
+  /** When the car is to be at a distance from the start, in seconds. */
+  private due(along: number): number {
+    const { far, route: { clock } } = this, i = piece(far, along), long = far[i + 1] - far[i];
+    return clock[i] + (clock[i + 1] - clock[i]) * (long > 0 ? clamp((along - far[i]) / long, 0, 1) : 1);
+  }
+  /** What is expected from there on, up to entering the lot at the end. What happens in it is not part of the trip. */
+  left(along: number): number {
+    const { enters, clock, seconds } = this.route, at = enters.at(-1) ?? 0;
+    return Math.max(0, (at > 0 ? clock[at] : seconds) - this.due(along));
+  }
+  /** Where the car leaves the lot it starts in, or null if it starts on a street. */
+  get exit(): number | null { const { steps } = this.route; return steps[0].way && steps[1] ? this.starts[1] : null; }
+  /** How long the lights and stop signs between two distances are expected to take. */
+  waits(from: number, to: number): number { return this.route.halts.reduce((t, h) => (this.far[h.at] > from && this.far[h.at] <= to ? t + h.seconds : t), 0); }
 
   /** `now` is in seconds. */
   move(fix: Fix, now = performance.now() / 1000): Progress {
@@ -230,12 +250,12 @@ export class Drive {
 
     let next = starts.findIndex((s, i) => i > 0 && s > along + 5);
     const left = total - along;
-    const parked = !this.over && (this.turnedIn(fix, off, match.aside, along) || this.parked(fix, now, match.aside, along));
+    const parked = !this.over && ((!off && match.aside <= ENTERED.aside && along >= this.entry(-1)) || this.turnedIn(fix, off, match.aside, along) || this.parked(fix, now, match.aside, along));
     if ((!off && left < ARRIVED) || parked) this.over = true;
     const arrived = this.over;
     if (next < 0 || arrived) next = steps.length - 1;
-    const toNext = Math.max(0, starts[next] - along), current = steps[next - 1], length = starts[next] - starts[next - 1];
-    const seconds = steps.slice(next).reduce((t, s) => t + s.seconds, 0) + (length > 0 ? current.seconds * Math.min(1, toNext / length) : 0);
+    const toNext = Math.max(0, starts[next] - along), length = starts[next] - starts[next - 1];
+    const seconds = arrived ? 0 : this.left(along);
     const share = far[this.segment + 1] > far[this.segment] ? (along - far[this.segment]) / (far[this.segment + 1] - far[this.segment]) : 0;
     // Someone standing still is not going another way, and someone turning in at the end is about to park.
     const speed = fix.speed ?? 0, lost = this.strays >= 3 && !arrived && (fix.speed === null || speed >= MOVING) && !(speed < 7 && this.atEnd(fix, left));
@@ -243,35 +263,10 @@ export class Drive {
       next, toNext, meters: left, seconds, arrived, lost,
       lon: off ? fix.lon : a[0] + (b[0] - a[0]) * share, lat: off ? fix.lat : a[1] + (b[1] - a[1]) * share,
       bearing: off && fix.heading !== null ? fix.heading : bearing(a, b),
-      passed: legEnds ? legEnds.filter((end) => far[Math.min(end, points.length) - 1] <= along + ARRIVED).length : 0,
+      passed: legEnds ? legEnds.filter((end, i) => far[Math.min(end, points.length) - 1] <= along + ARRIVED || this.entry(i) <= along).length : 0,
       along, mph: off ? 0 : this.stretch(along)?.mph ?? 0,
       say: parked ? this.parking() : off ? null : this.speak(next, toNext, fix, length),
     };
-  }
-  /**
-   * What will be said on the next part of the route, in order, to have it ready by then. The wording depends on how fast the car
-   * goes, so it is tried out at several speeds. Gives up to `most` phrases for each.
-   */
-  foresee(most = 24): string[] {
-    const { route, route: { steps } } = this, found = new Map<string, number>();
-    const add = (text: string, at: number) => { if (at < (found.get(text) ?? Infinity)) found.set(text, at); };
-    // Which side of the road the car stands on is not known yet.
-    if (!this.said.has('start') && steps.length > 1) for (const turn of [undefined, 'left', 'right'] as const) add(setOff(route, false, turn), this.along);
-    if (this.over || steps.length < 2) return [...found.keys()];
-    for (const { usual, share } of GHOSTS) {
-      const ghost: Drive = Object.assign(Object.create(Drive.prototype), this, { said: new Set(this.said) });
-      let { along } = this, n = 0;
-      for (let t = 0; t < AHEAD && n < most; t++) {
-        const posted = (this.stretch(along)?.mph ?? 0) * 0.447;
-        const speed = Math.max(3, share * (usual || !posted ? this.pace(along) : posted)), { lon, lat, bearing } = this.spot(along);
-        const p = ghost.move({ lon, lat, accuracy: 5, speed, heading: bearing }, t);
-        if (p.say) { add(p.say, along); n++; }
-        // It may also end in a parking lot beside the road.
-        if (p.arrived) { add(arrivedAt(steps[steps.length - 1]), along); break; }
-        along = Math.min(this.length, along + speed);
-      }
-    }
-    return [...found].sort((a, b) => a[1] - b[1]).map(([text]) => text);
   }
   private atEnd(fix: Fix, left: number): boolean {
     const [lon, lat] = this.route.points[this.route.points.length - 1];
@@ -355,13 +350,13 @@ export class Drive {
     if (toNext <= now || this.over) {
       if (!once(`${id} now`) || quiet) return null;
       said.add(`${id} ready`).add(`${id} early`).add(`${id} follow`);
-      const then = step.kind !== 'arrive' && follows(next);
+      const then = step.kind !== 'arrive' && !step.into && follows(next);
       if (then) said.add(`${steps[next + 1].at} then`);
       return atTurn(route, next, then);
     }
     if (next === 1 && once('start')) { said.add(`${id} follow`); return setOff(route, false, this.onto(fix)); }
-    // Nobody needs to be told where home is.
-    if (step.home) return null;
+    // Nobody needs to be told where home is, nor how to get out of a parking lot.
+    if (step.home || steps[next - 1].way || steps[next - 1].into) return null;
     if (toNext <= (fast ? at.readyFast : at.ready.find((m) => m + at.room <= length) ?? at.ready[at.ready.length - 1])) {
       // Not when the turn itself is announced a moment later, or was along with the one before.
       if (!once(`${id} ready`) || quiet || said.has(`${id} then`) || toNext < now + v * at.apart) return null;

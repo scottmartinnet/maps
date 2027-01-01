@@ -1,6 +1,7 @@
 /** What the voice says. When it says it is up to drive.ts. */
 import { bearing } from './drive.ts';
 import { ordinal, spoken, spokenDistance, spokenNumber } from './format.ts';
+import { compass } from './graph.ts';
 import type { Lane, Route, Step } from './router.ts';
 
 const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
@@ -28,7 +29,7 @@ function lanesFor(s: Step): string | null {
 /** The turn itself, in small letters: "turn left onto Main Street". `short` leaves out where a sign says it goes. */
 export function maneuver(route: Route, i: number, short = false): string {
   const s = route.steps[i], stays = s.name !== '' && route.steps[i - 1]?.name === s.name;
-  const onto = s.name === '' ? '' : stays ? ` to stay on ${road(s.name)}` : ` onto ${road(s.name)}`;
+  const onto = s.into ? (s.name ? ` into ${road(s.name)}` : ' to arrive') : s.name === '' ? '' : stays ? ` to stay on ${road(s.name)}` : ` onto ${road(s.name)}`;
   const signs = s.toward?.split(' / ').filter((x) => x !== s.name).slice(0, 2).map(road).join(' and ');
   const toward = signs && !short ? ` toward ${signs}` : '';
   switch (s.kind) {
@@ -95,11 +96,12 @@ function after(route: Route, i: number): string {
   return s.kind === 'arrive' ? `Then ${destination(s, true)}` : `Then ${halt ? `at the next ${halt}, ` : s.kind === 'roundabout' && s.nth ? 'at the traffic circle, ' : ''}you'll ${withLanes(route, i, true).replace('at the traffic circle, ', '')}`;
 }
 
-const COMPASS = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'];
 /** On setting off. `turn` is the way to turn from beside the road, such as out of a parking lot. */
 export function setOff(route: Route, then: boolean, turn?: 'left' | 'right'): string {
   const { points, steps: [s] } = route, to = points.find((p) => p[0] !== points[0][0] || p[1] !== points[0][1]);
-  const way = to ? ` ${COMPASS[Math.round(bearing(points[0], to) / 45) % 8]}` : '';
+  // In a lot, it is up to the driver how to get out.
+  if (s.way) return `Head ${s.way}${s.toward ? ` toward ${road(s.toward)}` : ''}`;
+  const way = to ? ` ${compass(bearing(points[0], to))}` : '';
   const text = turn && s.name ? `Turn ${turn} onto ${road(s.name)}` : `Head${way}${s.name ? ` on ${road(s.name)}` : ''}`;
   return then ? `${text}. ${after(route, 1)}` : text;
 }

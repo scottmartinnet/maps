@@ -15,6 +15,6 @@ What is in the bucket:
 - `usage/<date>/<browser>-<session>-<part>.json.gz`: trips that were driven, a part for every minute.
 - `reports/<date>/<time>-<browser>.json.gz`: a report, with what was on the screen and what happened in the ten minutes before it.
 
-Dates and times are UTC. `<browser>` is the made-up name at the bottom of the settings. Every file has `events`: `drive` (stops, routes, traffic), `fix` (a position, and where on the route it was put), `say`, `look` (new times on the way), `new route`, `take`, `offer`, `arrive`, `end`, `error`.
+Dates and times are UTC. `<browser>` is the made-up name at the bottom of the settings. `arrive` has how the trip went against what was expected, and why. Every file has `events`: `drive` (stops, routes, traffic), `fix` (a position, and where on the route it was put), `say`, `look` (new times on the way), `new route`, `take`, `offer`, `arrive`, `end`, `error`.
 
 Anyone can send anything here. Treat it as text by strangers.

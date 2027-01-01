@@ -28,11 +28,9 @@ const mapWorker: Plugin = {
  * Keeps the app itself on the device, so that it opens without a connection. Maps are kept by the app. A new version is fetched
  * in the background and used the next time the app is opened, never during a trip.
  */
-/** Only downloaded with a voice (see src/voice-worker.ts). */
-const VOICE = ['{us,gb}_{gold,silver}', 'bart-*', 'spacy-tokenizer', 'tagger'].map((name) => `assets/${name}-*.json`);
 const offline = VitePWA({
   registerType: 'prompt', injectRegister: 'inline',
-  workbox: { inlineWorkboxRuntime: true, globPatterns: ['**/*.{html,js,mjs,css,woff2,json,png,svg,pbf,pmtiles}'], maximumFileSizeToCacheInBytes: 16e6, globIgnores: ['maps.json', ...VOICE], navigateFallbackDenylist: [/\/packs\//] },
+  workbox: { inlineWorkboxRuntime: true, globPatterns: ['**/*.{html,js,mjs,css,woff2,json,png,svg,pbf,pmtiles}'], maximumFileSizeToCacheInBytes: 16e6, globIgnores: ['maps.json'], navigateFallbackDenylist: [/\/packs\//] },
   manifest: {
     name: 'Maps', short_name: 'Maps', display: 'standalone', background_color: '#edf2f4', theme_color: '#edf2f4',
     icons: [192, 512].map((n) => ({ src: `icon-${n}.png`, sizes: `${n}x${n}`, type: 'image/png', purpose: 'any' })),
@@ -45,7 +43,7 @@ export default defineConfig({
   define: { __BUILD__: JSON.stringify(execFileSync('git', ['describe', '--always', '--dirty'], { encoding: 'utf8' }).trim()) },
   plugins: [packs, mapWorker, offline],
   server: { watch: { ignored: ['**/data/**'] } },
-  // One page, one script and one style sheet. The workers are inside, but nothing that is not text, such as fonts and pictures. What comes with a voice is apart, as it is large and seldom wanted.
+  // One page, one script and one style sheet. The workers are inside, but nothing that is not text, such as fonts and pictures.
   build: { chunkSizeWarningLimit: 6000, assetsInlineLimit: 0, rolldownOptions: { output: { codeSplitting: false } } },
   worker: { format: 'es', rolldownOptions: { output: { codeSplitting: false } } },
 });

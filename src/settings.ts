@@ -9,9 +9,6 @@ import { AVOIDABLE, type Avoid } from './preferences.ts';
 import { save } from './shell.ts';
 import type { Store, Theme, Units } from './store.ts';
 import { canReport, openReport, recorder } from './usage.ts';
-import { DOWNLOAD } from './voice-files.ts';
-import { announcer, install, installed, readySound, removeVoices, sample } from './voice.ts';
-import { VOICES, voiceName } from './voices.ts';
 
 const button = (text: string, act: () => unknown, className = 'plain') => {
   const b = el('button', { type: 'button', className, textContent: text });
@@ -92,82 +89,9 @@ export function prepareSettings(store: Store, maps: MapsPanel, changed: () => vo
     try { store.restore(await file.text()); changed(); status.textContent = 'Restored.'; } catch (e) { status.textContent = (e as Error).message; }
   };
 
-  // The voice
-  const voiceNote = el('p', { className: 'note', role: 'status' }), voiceBar = el('progress', { hidden: true, max: DOWNLOAD, ariaLabel: 'Preparing the voice' });
-  /** How long it takes to make speech is not known, so then the bar only shows that something goes on. */
-  function making() { voiceBar.hidden = false; voiceBar.removeAttribute('value'); voiceNote.textContent = 'Preparing the voice…'; }
-  /** The voice being downloaded or made ready, if any. */
-  let fetching = '';
-  const voices = new Map(['', ...Object.values(VOICES).flat()].map((id) => {
-    const b = button(id ? voiceName(id) : 'Built-in', () => { if (id === store.speaker && !announcer.problem) void listen(); else void useVoice(id); });
-    return [id, b];
-  }));
-  const deleteVoices = button('Delete voices', async () => {
-    store.speaker = '';
-    await removeVoices();
-    markVoices();
-    voiceNote.textContent = 'Deleted.';
-  });
-  /** Shows which voice is in use, and whether there are any to delete. */
-  function markVoices() {
-    for (const [id, b] of voices) { b.ariaPressed = String(id === (fetching || store.speaker)); b.disabled = fetching !== '' && id !== fetching; }
-    void installed().then((there) => { deleteVoices.hidden = !there || fetching !== ''; });
-  }
-  const drawVoice = (): Node[] => {
-    markVoices();
-    if (!fetching && store.speaker) voiceNote.textContent = announcer.problem;
-    const kind = (name: string, ids: string[]) => [el('h2', { textContent: name }), el('div', { className: 'voices' }, ...ids.map((id) => voices.get(id)!))];
-    return [...kind('This device', ['']), ...Object.entries(VOICES).flatMap(([name, ids]) => kind(name, ids)),
-      el('div', { className: 'row' }, deleteVoices), el('div', { className: 'making' }, voiceBar, voiceNote)];
-  };
-  /** Goes up when something else is to be heard. */
-  let turn = 0;
-  /** Says something in the voice in use. */
-  async function listen() {
-    if (fetching) return;
-    const mine = ++turn, now = () => mine === turn && !fetching;
-    readySound();
-    voiceNote.textContent = '';
-    // Most often it was made before.
-    const soon = setTimeout(() => { if (now()) making(); }, 200);
-    await sample(() => { clearTimeout(soon); if (now()) { voiceBar.hidden = true; voiceNote.textContent = ''; } });
-    if (now() && store.speaker) voiceNote.textContent = announcer.problem;
-  }
-  async function useVoice(id: string) {
-    if (fetching) return;
-    readySound();
-    turn++;
-    voiceBar.hidden = true;
-    voiceNote.textContent = '';
-    let problem = '';
-    if (id) {
-      fetching = id;
-      markVoices();
-      // Not for one that is there already.
-      const soon = setTimeout(making, 200);
-      try {
-        await install(id, (bytes) => {
-          clearTimeout(soon);
-          if (bytes >= DOWNLOAD) { making(); return; }
-          voiceBar.hidden = false;
-          voiceBar.value = bytes;
-          voiceNote.textContent = `Downloading ${Math.round(bytes / 1e6)} of ${Math.round(DOWNLOAD / 1e6)} MB. Keep this page open.`;
-        }, announcer.problem !== '');
-      } catch (e) { problem = `This voice could not be used: ${(e as Error).message}`; }
-      clearTimeout(soon);
-      fetching = '';
-    }
-    if (!problem) { store.speaker = id; announcer.renew(); changed(); }
-    voiceBar.hidden = true;
-    voiceNote.textContent = problem;
-    markVoices();
-    if (!problem && box.open && tab === 'Voice') void listen();
-  }
-
   // The window
   const TABS: Record<string, () => Node[]> = {
     Routes: () => [drawAvoid()],
-    Voice: drawVoice,
     Display: () => [select<Units>('Distances', [['mi', 'Miles'], ['km', 'Kilometers']], store.units, (v) => { store.units = v; }), appearance(),
       el('div', { className: 'keys' }, el('h2', { textContent: 'Keyboard' }), el('dl', {}, ...KEYS.flatMap(([key, what]) => [el('dt', {}, el('kbd', { textContent: key })), el('dd', { textContent: what })])))],
     Maps: () => [maps.node],
@@ -194,7 +118,6 @@ export function prepareSettings(store: Store, maps: MapsPanel, changed: () => vo
   function openTab(name: string) {
     tab = name;
     status.textContent = '';
-    if (!fetching) voiceNote.textContent = '';
     drawTab();
     body.scrollTop = 0;
     if (tab === 'Data') void tellUsage();
