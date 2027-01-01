@@ -1,8 +1,9 @@
 /** The page's side of the worker: the same functions, each giving a promise. */
 import type { Api } from './worker.ts';
+import MapEngine from './worker.ts?worker&inline';
 
 type Remote = { [K in keyof Api]: (...args: Parameters<Api[K]>) => Promise<Awaited<ReturnType<Api[K]>>> };
-const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
+const worker = new MapEngine();
 /** Those who want to know how much of the work on some routes is done. */
 const watches = new Map<number, (share: number) => void>();
 const waiting = new Map<number, { done: (v: unknown) => void; fail: (e: Error) => void }>();

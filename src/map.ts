@@ -1,13 +1,14 @@
 import * as maplibre from 'maplibre-gl';
-import mapWorker from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
+import mapWorker from 'virtual:map-worker';
 import { layers, namedFlavor } from '@protomaps/basemaps';
 import { FileSource, PMTiles } from 'pmtiles';
 import { opened } from './back.ts';
 import { MARKINGS_ZOOM, markingImage, markingLayers } from './marking-layers.ts';
-import { NAMES, readable, shieldImage } from './place-names.ts';
+import { MEDIUM, NAMES, fontsReady, inOurFont, readable, shieldImage } from './place-names.ts';
 import { colored, lineOffset, lineWidth, ordered, type RoadColors, widened } from './road-widths.ts';
 import { type About, type Offer, aboutPicture, onMap, zoomFor } from './aerial-tile.ts';
 import type { Made, Wanted } from './aerial-worker.ts';
+import Darkroom from './aerial-worker.ts?worker&inline';
 import { $, el } from './dom.ts';
 import { type Spot, smoothPlaces } from './curve.ts';
 import { bearing } from './drive.ts';
@@ -15,6 +16,7 @@ import { turnAngle } from './graph.ts';
 import type { Box, Place } from './places.ts';
 import { SMOOTH_FROM } from './smooth-tile.ts';
 import type { Rough } from './smooth-worker.ts';
+import Bender from './smooth-worker.ts?worker&inline';
 import type { Units } from './store.ts';
 import { APART, SHORT, STREET_NAMES, sizeOf } from './street-names.ts';
 import type { Served, TileId } from './traffic-tile.ts';
@@ -22,7 +24,7 @@ import type { Served, TileId } from './traffic-tile.ts';
 type Point = [number, number];
 type Line = { points: Point[]; label: string };
 
-maplibre.setWorkerUrl(mapWorker);
+maplibre.setWorkerUrl(URL.createObjectURL(new Blob([mapWorker], { type: 'text/javascript' })));
 // By itself it often prepares the tiles one after another, and they show up like that too.
 maplibre.setWorkerCount(Math.max(1, Math.min(4, navigator.hardwareConcurrency - 1 || 1)));
 /** The background maps of all installed regions. Where two have the same tile, it is the same in both. */
@@ -33,7 +35,7 @@ const bending = new Map<number, { data: Uint8Array; done: (made: Uint8Array) => 
 function bent(tile: TileId, data: Uint8Array): Promise<Uint8Array> {
   if (tile[0] < SMOOTH_FROM) return Promise.resolve(data);
   if (!bender) {
-    bender = new Worker(new URL('./smooth-worker.ts', import.meta.url), { type: 'module' });
+    bender = new Bender();
     bender.onmessage = ({ data: { id, made } }) => { bending.get(id)?.done(made); bending.delete(id); };
     bender.onerror = (e) => { console.warn(e.message); for (const { data, done } of bending.values()) done(data); bending.clear(); };
   }
@@ -55,7 +57,7 @@ const developing = new Map<number, (made: Made) => void>();
 /** Asks the worker that makes the pictures. No answer if it fails. */
 function develop(wanted: Omit<Wanted, 'id'>, signal?: AbortSignal): Promise<Partial<Made>> {
   if (!darkroom) {
-    darkroom = new Worker(new URL('./aerial-worker.ts', import.meta.url), { type: 'module' });
+    darkroom = new Darkroom();
     darkroom.onmessage = ({ data }: MessageEvent<Made>) => { developing.get(data.id)?.(data); developing.delete(data.id); };
     darkroom.onerror = (e) => { console.warn(e.message); for (const [id, done] of developing) done({ id }); developing.clear(); };
   }
@@ -248,24 +250,25 @@ function calmer(l: maplibre.LayerSpecification, border: string): maplibre.LayerS
   return l;
 }
 let driving = false;
+/** The street close up, with its lanes, is for looking around. A driver only gets the traffic lights. */
+const marked = (id: string) => aerial !== 'on' && (!driving || id === 'markings-lights');
 function style(): maplibre.StyleSpecification {
   const here = new URL('.', location.href).href, night = dark() && aerial !== 'on', look = night ? 'dark' : 'light', flavor = { ...namedFlavor(look), ...(night ? NIGHT : DAY) };
   const [ground, ...plain] = layers('protomaps', flavor, { lang: 'en' });
   const time = night ? 'night' : 'day', drawn = (l: maplibre.LayerSpecification) => colored(widened(calmer(readable(l, NAMES[time]), NAMES[time].state)), ROADS[time]), dress = aerial === 'on' ? (l: maplibre.LayerSpecification) => overPictures(readable(l, NAMES[time])) : drawn;
   const near = plain.map((l) => (l.id in STREET_NAMES && l.type === 'symbol' ? {
     ...l, minzoom: STREET_NAMES[l.id].from, paint: { ...l.paint, 'text-halo-width': 1.6 },
-    layout: { ...l.layout, 'text-field': SHORT, 'text-font': ['Noto Sans Medium'], 'text-size': sizeOf(l.id, driving), 'symbol-spacing': APART },
+    layout: { ...l.layout, 'text-field': SHORT, 'text-font': MEDIUM, 'text-size': sizeOf(l.id, driving), 'symbol-spacing': APART },
   } : l) as typeof l);
   // Closer up, the world is only seen where nothing is drawn over it. Its names there give way to those of an installed map.
   const far = layers('world', flavor, { lang: 'en' }).slice(1).filter((l) => (l.maxzoom ?? 24) > WORLD_ZOOM + 1).map(aerial === 'on' ? (l) => l : drawn)
     .map((l) => ({ ...l, id: `world_${l.id}`, minzoom: Math.max(l.minzoom ?? 0, WORLD_ZOOM + 1), layout: { ...l.layout, visibility: worldShown ? 'visible' : 'none' } }) as typeof l);
   const paint = markingLayers(night ? { road: ROADS.night.close, service: NIGHT.minor_service, edge: '#5a7389', white: '#8fa3b5', yellow: '#a08d4f', arrows: 0.6 } : { road: ROADS.day.close, service: DAY.minor_service, edge: '#a9bac7', white: '#fff', yellow: '#f5dc8c', arrows: 1 });
-  const hidden = (list: maplibre.LayerSpecification[]) => (aerial === 'on' ? list.map((l) => ({ ...l, layout: { ...l.layout, visibility: 'none' } }) as typeof l) : list);
+  const hidden = (list: maplibre.LayerSpecification[]) => list.map((l) => (marked(l.id) ? l : { ...l, layout: { ...l.layout, visibility: 'none' } }) as typeof l);
   const own = { below: hidden(paint.below), ground: hidden(paint.ground), bridges: hidden(paint.bridges), signs: hidden(paint.signs) };
-  const over = [...far, ...ordered(near.map(dress), own)];
+  const over = inOurFont([...far, ...ordered(near.map(dress), own)]);
   return {
     version: 8,
-    glyphs: `${here}basemap/fonts/{fontstack}/{range}.pbf`,
     sprite: `${here}basemap/sprites/v4/${look}`,
     sources: {
       protomaps: { type: 'vector', tiles: ['installed://{z}/{x}/{y}'], maxzoom: 14 },
@@ -333,10 +336,11 @@ function placeNames() {
   const beside = (drawn.get('chosen') ?? []).length > 0;
   for (const id in STREET_NAMES) if (map.getLayer(id)) map.setLayoutProperty(id, 'text-offset', beside ? [0, 1.05] : [0, 0]);
 }
-/** Makes the names of streets larger during a drive. */
+/** Makes the map simpler during a drive, and the names of streets larger. */
 export function forDriving(on: boolean) {
   driving = on;
   changeAerial();
+  for (const id of map.getLayersOrder()) if (id.startsWith('markings-')) map.setLayoutProperty(id, 'visibility', marked(id) ? 'visible' : 'none');
   for (const id in STREET_NAMES) if (map.getLayer(id)) map.setLayoutProperty(id, 'text-size', sizeOf(id, on));
 }
 
@@ -377,6 +381,7 @@ export function recolor() {
 }
 /** Draws everything, for the first time. */
 async function drawMap() {
+  await fontsReady();
   if (hasAerial()) aerial = 'on';
   map.setStyle(style(), { diff: false });
   await new Promise<void>((done) => { map.once('style.load', () => done()); });
@@ -435,7 +440,7 @@ async function drawMap() {
     map.addLayer({ id, type: 'circle', source: id, paint: { 'circle-radius': 7, 'circle-color': color, 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 } });
     map.addLayer({
       id: `${id}-names`, type: 'symbol', source: id,
-      layout: { 'text-field': ['get', 'title'], 'text-font': ['Noto Sans Medium'], 'text-size': 12, 'text-anchor': 'top', 'text-offset': [0, 0.8], 'text-optional': true, 'text-max-width': 9 },
+      layout: { 'text-field': ['get', 'title'], 'text-font': MEDIUM, 'text-size': 12, 'text-anchor': 'top', 'text-offset': [0, 0.8], 'text-optional': true, 'text-max-width': 9 },
       paint: { ...own[`${id}-names`], 'text-halo-width': 1.5 },
     });
   }

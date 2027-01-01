@@ -12,6 +12,7 @@ import { BELOW, STRIDE, appear, chase, drawAhead, drawNear, drawOthers, drawSlow
 import type { Place } from './places.ts';
 import type { Route, Step } from './router.ts';
 import type { Store, Voice } from './store.ts';
+import { endNotice, inShell, notice } from './shell.ts';
 import { canReport, openReport, recorder } from './usage.ts';
 import { announcer } from './voice.ts';
 
@@ -428,6 +429,13 @@ export function startDrive(first: Route, store: Store, trip: Trip, start: [lon: 
     if (found) follow(found.route); else { recorder.note('no route', {}); message('No route from here'); }
   }
 
+  /** The notification of the app around the page. */
+  const inform = (p: Progress, s: Step) => notice({
+    icon: stepIcon(s), done: Math.round((100 * p.along) / drive.length),
+    title: p.arrived ? 'Arrived' : p.lost ? 'Finding a new route' : `${distance(p.toNext)} · ${stepText(s)}`,
+    far: p.arrived || p.lost ? '' : distance(p.toNext),
+    text: p.arrived ? s.name : `${duration(p.seconds)} · ${distance(p.meters)} · arrive ${arrival(p.seconds)}`,
+  }, trip.leave);
   function show(p: Progress) {
     const before = latest;
     latest = p;
@@ -439,6 +447,7 @@ export function startDrive(first: Route, store: Store, trip: Trip, start: [lon: 
     if (p.say) say(p.say);
     showBar();
     showRoad();
+    if (!simulated) inform(p, s);
     const passed = others.length;
     others = others.filter((o) => o.until > p.along);
     if (others.length !== passed) showOthers();
@@ -487,7 +496,7 @@ export function startDrive(first: Route, store: Store, trip: Trip, start: [lon: 
       if (p) show(p);
       bar.classList.toggle('deaf', now - heardAt > 8000 && (fix?.speed ?? 0) > MOVING);
     }
-    if (now - lookedAt > LOOK * 1000 && document.visibilityState === 'visible') void lookAround();
+    if (now - lookedAt > LOOK * 1000 && (inShell || document.visibilityState === 'visible')) void lookAround();
   };
 
   const stayAwake = () => { if (document.visibilityState === 'visible') navigator.wakeLock?.request('screen').then((l) => { if (stopped) void l.release(); else awake = l; }).catch(() => {}); };
@@ -519,6 +528,7 @@ export function startDrive(first: Route, store: Store, trip: Trip, start: [lon: 
     map.off('zoomend', zoomEnds);
     document.removeEventListener('visibilitychange', stayAwake);
     void awake?.release();
+    endNotice();
     announcer.hush();
     announcer.plan([]);
     drawTurns([]);

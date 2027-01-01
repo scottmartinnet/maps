@@ -21,6 +21,7 @@ import type { Box, Place } from './places.ts';
 import { NEVER } from './preferences.ts';
 import type { Route, Step } from './router.ts';
 import { prepareSettings } from './settings.ts';
+import { darken } from './shell.ts';
 import { settle } from './sheet.ts';
 import { legsOf, size } from './steps.ts';
 import { type Saved, Store } from './store.ts';
@@ -224,10 +225,12 @@ function look() {
   const { lng, lat } = map.getCenter(), night = store.theme === 'dark' || (store.theme === 'auto' && (matchMedia('(prefers-color-scheme: dark)').matches || (guiding() && isNight(lng, lat))));
   if (night === dark()) return;
   document.documentElement.toggleAttribute('data-dark', night);
+  darken(night);
   recolor();
 }
 setUnits(store.units);
 setScale(store.units);
+darken(dark());
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', look);
 $('#menu').onclick = $('#tripMenu').onclick = () => openSettings();
 if (pack) engine.open(packs).catch(failed);
@@ -674,7 +677,7 @@ function render() {
     const b = el('button', { type: 'button', className: 'plain main', textContent: 'Choose a map' });
     b.onclick = () => openSettings('Maps');
     show(el('h1', { textContent: 'Add a map to begin' }),
-      el('p', { textContent: 'Maps are stored in this browser and work offline.' }), el('div', { className: 'row start' }, b));
+      el('p', { textContent: 'Maps are stored on this device and work offline.' }), el('div', { className: 'row start' }, b));
     return;
   }
   if (!trip) { showHome(); return; }

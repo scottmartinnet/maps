@@ -6,6 +6,7 @@ import type { MapsPanel } from './maps-panel.ts';
 import { add, remove } from './plugins.ts';
 import { KEYS } from './keys.ts';
 import { AVOIDABLE, type Avoid } from './preferences.ts';
+import { save } from './shell.ts';
 import type { Store, Theme, Units } from './store.ts';
 import { canReport, openReport, recorder } from './usage.ts';
 import { DOWNLOAD } from './voice-files.ts';
@@ -72,12 +73,14 @@ export function prepareSettings(store: Store, maps: MapsPanel, changed: () => vo
       el('div', { className: 'avoid' }, el('label', {}, box, el('span', {}, 'Record usage data',
         el('small', { textContent: 'Sends trip logs to the developers: GPS traces, routes, traffic, voice announcements' })))),
       el('div', { className: 'row' }, button('Report a problem', openReport)), usageNote,
-      el('p', { className: 'note', textContent: `This browser is known as ${store.device}.` })];
+      el('p', { className: 'note', textContent: `This device is known as ${store.device}.` })];
   }
 
   function backUp() {
+    const name = `maps-${new Date().toLocaleDateString('sv')}.json`;
+    if (save(name, store.backup())) return;
     const url = URL.createObjectURL(new Blob([store.backup()], { type: 'application/json' }));
-    el('a', { href: url, download: `maps-${new Date().toLocaleDateString('sv')}.json` }).click();
+    el('a', { href: url, download: name }).click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
   const status = el('p', { className: 'note', role: 'status' });
@@ -172,7 +175,7 @@ export function prepareSettings(store: Store, maps: MapsPanel, changed: () => vo
       el('div', { className: 'row' }, button('Save a backup', backUp), button('Restore', () => choose.click()),
         button('Clear recent places', () => { store.clearRecents(); status.textContent = 'Cleared.'; })), choose, status,
       el('h2', { textContent: 'Plugin' }), drawPlugin(), pluginFile, pluginNote,
-      el('p', { className: 'note', textContent: 'Kept in this browser.' }), ...drawUsage()],
+      el('p', { className: 'note', textContent: 'Kept on this device.' }), ...drawUsage()],
   };
   let tab = 'Routes';
   const box = el('dialog', { className: 'window settings', ariaLabel: 'Settings' }), body = el('div', { className: 'body', role: 'tabpanel', id: 'setting' });

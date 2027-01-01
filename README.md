@@ -75,6 +75,21 @@ of them by itself every three months (`.github/workflows/maps.yml`).
 `public/world.pmtiles` is the coarse map of the world that shows where no map is installed. `node tools/build-world.ts`
 makes it anew.
 
+### Android app
+
+`android` is a small app around the site, for what a page cannot do: directions that go on with the screen off or behind other apps,
+the next turn in a notification and on the lock screen, and a small map over other apps. The page is the same, and is kept on the
+device after it has been opened once. Maps have to be added in the app too, as it does not see those of the browser.
+
+It needs JDK 21 and the Android SDK. To try it with the page of `npm run dev`, on a phone or an emulator:
+
+    adb reverse tcp:5180 tcp:5180
+    cd android && ./gradlew installDebug
+
+`./gradlew assembleRelease` makes the app for the real site. It is signed with the key named in `android/signing.properties` (`file`,
+`password` and `alias`), which is not in the repository. Links to the site open the app if the key's fingerprint is in
+`public/.well-known/assetlinks.json`. `src/shell.ts` is the page's side of the app.
+
 ### Aerial pictures
 
 Sources are entries in `src/aerial-sources.json`: whose pictures they are, where, when they were taken, how sharp they are, the
@@ -97,7 +112,7 @@ are missing, slow or closed to other sites. `node tools/aerial.ts score` tells h
 - Opening hours: [opening_hours.js](https://github.com/opening-hours/opening_hours.js) (LGPL-3.0)
 - Voices: [Kokoro](https://github.com/hexgrad/kokoro), run by [Transformers.js](https://github.com/huggingface/transformers.js), with
   pronunciation by [misaki-js](https://github.com/CrealikaCom/misaki-js) (all Apache-2.0). Their [notices](public/voice-notices.txt)
-- Fonts: Noto Sans and Figtree (SIL Open Font License)
+- Font: Figtree (SIL Open Font License)
 
 ## License
 

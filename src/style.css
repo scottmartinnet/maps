@@ -1,4 +1,5 @@
 @import '@fontsource-variable/figtree';
+@import '@fontsource-variable/figtree/wght-italic.css';
 @import 'maplibre-gl/dist/maplibre-gl.css';
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -390,3 +391,10 @@ body.guiding #fold { display: none; }
 .report .row { display: flex; justify-content: flex-end; gap: 8px; }
 .report .main { background: var(--fill); color: #fff; }
 .report .main:disabled { opacity: .5; }
+
+/* In the small window that Android shows over other apps, there is only room for the next turn and the map. */
+body.small :is(.maplibregl-control-container, #shortcuts, #panel, #guide > :not(#banner)) { display: none !important; }
+body.small #banner { padding: 6px 10px; gap: 8px; border-radius: 0; }
+body.small #guide #banner > svg { width: 26px; height: 26px; }
+body.small #banner strong { font-size: 16px; }
+body.small #banner span { font-size: 12px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }

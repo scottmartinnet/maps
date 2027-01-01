@@ -1,0 +1,10 @@
+<!-- public/icon.svg, within the part of an icon that is always shown. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="512" android:viewportHeight="512">
+    <group android:pivotX="256" android:pivotY="256" android:scaleX="0.56" android:scaleY="0.56">
+        <path android:pathData="M124,400V330q0,-74 74,-74h116q74,0 74,-74V112" android:strokeColor="#FF7A2E" android:strokeWidth="88" />
+        <path android:fillColor="#FFF" android:pathData="M24,388a100,100 0,1 0,200 0a100,100 0,1 0,-200 0z" />
+        <path android:fillColor="#FFF" android:pathData="M288,124a100,100 0,1 0,200 0a100,100 0,1 0,-200 0z" />
+        <path android:fillColor="#1F9D6B" android:pathData="M70,388a54,54 0,1 0,108 0a54,54 0,1 0,-108 0z" />
+        <path android:fillColor="#EA5B0C" android:pathData="M334,124a54,54 0,1 0,108 0a54,54 0,1 0,-108 0z" />
+    </group>
+</vector>

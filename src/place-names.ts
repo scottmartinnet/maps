@@ -6,7 +6,17 @@ export const NAMES: Record<'day' | 'night', Colors> = {
   day: { place: '#2c3843', area: '#5b6975', state: '#7a8792', halo: '#ffffff', number: '#2c3843', shields: 1 },
   night: { place: '#e3eaf0', area: '#a3b1bd', state: '#8393a1', halo: '#0b141c', number: '#1b252e', shields: 0.8 },
 };
-const MEDIUM = ['Noto Sans Medium'], LENGTH = ['length', ['get', 'shield_text']];
+/**
+ * The map draws its letters from the font of the page, as its style names no files with letters. It tells the weight from the first
+ * name, which is no font, so that the next one is used. What that does not have, such as other scripts, comes from the device.
+ */
+const FONT = 'Figtree Variable';
+export const MEDIUM = ['Medium', FONT];
+/** The basemap's layers ask for other fonts, also deep in expressions. */
+export const inOurFont = (layers: LayerSpecification[]) => JSON.parse(JSON.stringify(layers).replace(/"Noto Sans (Regular|Medium|Italic)"/g, `"$1","${FONT}"`)) as LayerSpecification[];
+/** Loads the font before it is first drawn with: letters drawn without it would stay. Letters with accents are in a file of their own. */
+export const fontsReady = () => Promise.all(['400', '500', 'italic 400'].map((look) => document.fonts.load(`${look} 16px '${FONT}'`, 'aāˇ'))).catch(() => null);
+const LENGTH = ['length', ['get', 'shield_text']];
 const LAYOUTS: Record<string, object> = {
   places_locality: { 'text-font': MEDIUM },
   places_subplace: { 'text-font': MEDIUM, 'text-size': ['interpolate', ['linear'], ['zoom'], 11, 9.5, 14, 11.5, 18, 16] },

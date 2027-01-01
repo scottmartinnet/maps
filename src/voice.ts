@@ -4,6 +4,7 @@ import { Announcer } from './announcer.ts';
 import { type Clip, Clips, RATE } from './clips.ts';
 import { recorder } from './usage.ts';
 import { ENGINE_CACHE, MODEL_CACHE, SPEAKER_CACHE } from './voice-files.ts';
+import { hush, inShell, soften, speak } from './shell.ts';
 import type { Store } from './store.ts';
 
 // Sound -------------------------------------------------------------------------------------------
@@ -12,7 +13,7 @@ let audio: AudioContext | null = null;
 export function readySound() {
   audio ??= new AudioContext();
   if (audio.state !== 'running') void audio.resume().catch(() => {});
-  if (!speechSynthesis.speaking) speechSynthesis.speak(new SpeechSynthesisUtterance(''));
+  if (!inShell && !speechSynthesis.speaking) speechSynthesis.speak(new SpeechSynthesisUtterance(''));
 }
 export const sound = () => audio;
 
@@ -42,7 +43,7 @@ function utter(text: string): SpeechSynthesisUtterance {
   return u;
 }
 /** Browsers do not always tell when it is over. */
-const builtIn = (text: string) => new Promise<void>((done) => { begins(); const u = utter(text); u.onend = u.onerror = () => done(); setTimeout(done, 2000 + text.length * 120); });
+const builtIn = (text: string) => new Promise<void>((done) => { begins(); if (inShell) { void speak(text).then(done); setTimeout(done, 5000 + text.length * 150); return; } const u = utter(text); u.onend = u.onerror = () => done(); setTimeout(done, 2000 + text.length * 120); });
 
 // Making speech -----------------------------------------------------------------------------------
 /** The worker takes a few hundred megabytes of memory, so it goes when there is nothing to do for this long. */
@@ -61,7 +62,7 @@ function start(): Worker {
     if ('progress' in data) { progress(data.progress); return; }
     const asked = waiting.get(data.id);
     waiting.delete(data.id);
-    if ('error' in data) asked?.fail(new Error(data.error === 'missing' ? 'Some files of this voice are not in this browser. Choose it again in the settings to download them.' : data.error));
+    if ('error' in data) asked?.fail(new Error(data.error === 'missing' ? 'Some files of this voice are not on this device. Choose it again in the settings to download them.' : data.error));
     else asked?.done(data.clip);
     clearTimeout(leaving);
     if (waiting.size === 0) leaving = window.setTimeout(() => dismiss(''), IDLE);
@@ -79,14 +80,15 @@ function ask(text: string, speaker: string, install = false): Promise<Clip> {
 const shelf = createStore('maps-voice', 'clips');
 const clips = new Clips({ keys: () => keys<string>(shelf), get: (k) => get(k, shelf), set: (k, v) => set(k, v, shelf), del: (k) => delMany(k, shelf) });
 let speaker = () => '';
+const softly = <T>(act: (what: T) => Promise<void>) => async (what: T) => { soften(true); try { await act(what); } finally { soften(false); } };
 export const announcer = new Announcer({
-  clips, speaker: () => speaker(), play, builtIn,
+  clips, speaker: () => speaker(), play: softly(play), builtIn: softly(builtIn),
   make: async (text, by) => {
     const began = performance.now(), clip = await ask(text, by);
     recorder.note('made', { text, took: Math.round(performance.now() - began), lasts: Math.round((clip.length / RATE) * 1000) });
     return clip;
   },
-  stop: () => { playing?.stop(); playing = null; speechSynthesis.cancel(); },
+  stop: () => { playing?.stop(); playing = null; if (inShell) hush(); else speechSynthesis.cancel(); },
   late: (text) => recorder.note('late', { text }),
 });
 export function prepareVoice(store: Store) { speaker = () => store.speaker; }

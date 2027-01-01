@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ground">#EDF2F4</color>
+    <color name="brand">#16304A</color>
+    <string name="first">The first time, Maps needs a connection. After that it works offline.\n\nTap to try again.</string>
+    <style name="App" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/ground</item>
+    </style>
+</resources>

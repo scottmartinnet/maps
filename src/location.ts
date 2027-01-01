@@ -3,6 +3,7 @@ import * as maplibre from 'maplibre-gl';
 import { el, icon } from './dom.ts';
 import { focus, map, setData } from './map.ts';
 import type { Place } from './places.ts';
+import { geolocation, inShell, mayLocate } from './shell.ts';
 
 const dot = el('div', { className: 'me' }, el('i'));
 const marker = new maplibre.Marker({ element: dot, rotationAlignment: 'map' });
@@ -10,7 +11,7 @@ const button = el('button', { type: 'button', title: 'Your location', ariaLabel:
 let latest: GeolocationPosition | null = null, watch: number | null = null, following = false;
 
 const problem = (e: GeolocationPositionError) => new Error(
-  e.code === e.PERMISSION_DENIED ? 'This page is not allowed to see your location. You can change that in the browser’s site settings.' : 'Your location could not be found.');
+  e.code === e.PERMISSION_DENIED ? `This page is not allowed to see your location. You can change that in the ${inShell ? 'app’s' : 'browser’s site'} settings.` : 'Your location could not be found.');
 
 /** A circle on the map, drawn as a many-sided shape so that it keeps its size in meters. */
 function circle({ longitude, latitude, accuracy }: GeolocationCoordinates) {
@@ -61,10 +62,10 @@ export function follow(on: boolean) {
 /** Starts the blue dot. Asks for permission if that has not been given. */
 function startWatching(failed: (e: Error) => void = () => {}) {
   if (watch !== null) return;
-  watch = navigator.geolocation.watchPosition(moved, (e) => {
+  watch = geolocation.watchPosition(moved, (e) => {
     // Losing the signal for a moment is normal while driving. Being refused is final.
     if (e.code !== e.PERMISSION_DENIED && latest) return;
-    if (watch !== null) navigator.geolocation.clearWatch(watch);
+    if (watch !== null) geolocation.clearWatch(watch);
     watch = null;
     follow(false);
     failed(problem(e));
@@ -76,7 +77,7 @@ export async function currentPlace(): Promise<Place> {
   // While being watched, a device that has not moved is still where it was.
   if (!latest || (watch === null && Date.now() - latest.timestamp > 30000)) {
     moved(await new Promise<GeolocationPosition>((done, fail) => {
-      navigator.geolocation.getCurrentPosition(done, (e) => fail(problem(e)), { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 });
+      geolocation.getCurrentPosition(done, (e) => fail(problem(e)), { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 });
     }));
     startWatching();
   }
@@ -99,6 +100,5 @@ export async function prepareLocation(failed: (e: Error) => void) {
     startWatching(failed);
   };
   map.on('dragstart', () => follow(false));
-  const permission = await navigator.permissions?.query({ name: 'geolocation' }).catch(() => null);
-  if (permission?.state === 'granted') startWatching();
+  if (await mayLocate()) startWatching();
 }

@@ -1,0 +1,4 @@
+[{
+  "relation": ["delegate_permission/common.handle_all_urls"],
+  "target": { "namespace": "android_app", "package_name": "net.scottmartin.maps", "sha256_cert_fingerprints": ["A1:FB:52:6C:6A:4A:B7:CF:6E:85:C5:64:F6:EF:BF:79:AC:3E:67:B5:05:BF:0B:F8:36:AA:27:3D:C1:5A:FE:5C"] }
+}]

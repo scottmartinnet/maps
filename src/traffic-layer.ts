@@ -3,12 +3,13 @@ import { trafficIn } from './live.ts';
 import { roadTile, serveTraffic } from './map.ts';
 import { trafficTiles } from './traffic-tile.ts';
 import type { Message } from './traffic-worker.ts';
+import Painter from './traffic-worker.ts?worker&inline';
 
 let worker: Worker | null = null, last = 0;
 const painting = new Map<number, (made: Uint8Array) => void>();
 function send(m: Message, move: Transferable[]) {
   if (!worker) {
-    worker = new Worker(new URL('./traffic-worker.ts', import.meta.url), { type: 'module' });
+    worker = new Painter();
     worker.onmessage = ({ data }) => { painting.get(data.painted)?.(data.made); painting.delete(data.painted); };
     worker.onerror = (e) => { console.warn(e.message); for (const done of painting.values()) done(new Uint8Array()); painting.clear(); };
   }
