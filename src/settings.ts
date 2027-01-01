@@ -6,9 +6,12 @@ import type { MapsPanel } from './maps-panel.ts';
 import { add, remove } from './plugins.ts';
 import { KEYS } from './keys.ts';
 import { AVOIDABLE, type Avoid } from './preferences.ts';
-import { save } from './shell.ts';
+import { inShell, save } from './shell.ts';
 import type { Store, Theme, Units } from './store.ts';
 import { canReport, openReport, recorder } from './usage.ts';
+
+/** Where .github/workflows/android.yml puts the newest Android app. */
+const ANDROID_APP = 'https://github.com/scottmartinnet/maps/releases/download/android/maps.apk';
 
 const button = (text: string, act: () => unknown, className = 'plain') => {
   const b = el('button', { type: 'button', className, textContent: text });
@@ -40,6 +43,10 @@ export function prepareSettings(store: Store, maps: MapsPanel, changed: () => vo
       option('easy', el('span', {}, 'Easy driving', el('small', { textContent: 'Prefers ordinary streets with lights and avoids highways, frontage roads, and unprotected lefts.' }))));
     return list;
   }
+
+  /** Of use only in a browser on Android. */
+  const drawApp = (): Node[] => inShell || !/Android/.test(navigator.userAgent) ? [] : [el('h2', { textContent: 'Android app' }),
+    el('p', { className: 'note' }, el('a', { href: ANDROID_APP, textContent: 'Get the Android app' }), '. Its directions go on with the screen off or behind other apps.')];
 
   const pluginNote = el('p', { className: 'note', role: 'status' });
   const pluginFile = el('input', { type: 'file', accept: '.js,text/javascript', hidden: true });
@@ -92,7 +99,7 @@ export function prepareSettings(store: Store, maps: MapsPanel, changed: () => vo
   // The window
   const TABS: Record<string, () => Node[]> = {
     Routes: () => [drawAvoid()],
-    Display: () => [select<Units>('Distances', [['mi', 'Miles'], ['km', 'Kilometers']], store.units, (v) => { store.units = v; }), appearance(),
+    Display: () => [select<Units>('Distances', [['mi', 'Miles'], ['km', 'Kilometers']], store.units, (v) => { store.units = v; }), appearance(), ...drawApp(),
       el('div', { className: 'keys' }, el('h2', { textContent: 'Keyboard' }), el('dl', {}, ...KEYS.flatMap(([key, what]) => [el('dt', {}, el('kbd', { textContent: key })), el('dd', { textContent: what })])))],
     Maps: () => [maps.node],
     Data: () => [el('h2', { textContent: 'Places and settings' }),

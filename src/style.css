@@ -140,6 +140,7 @@ summary { cursor: pointer; color: var(--dim); font-size: 13px; }
 .window .map > span > span { font-size: 14px; }
 .window .map small, .window .note { color: var(--dim); font-size: 13px; }
 .window .note { margin: 0 0 8px; }
+.window .note a { color: inherit; }
 .window .note:empty, .window progress[hidden] { display: none; }
 .window .map:last-child { border: 0; }
 .window .newer { margin-bottom: 6px; padding: 12px 14px; border: 0; border-radius: 10px; background: var(--tint); }
