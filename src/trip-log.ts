@@ -97,9 +97,10 @@ export class TripLog {
     if (this.still < STANDS.seconds) return;
     if (before < STANDS.seconds) { this.times++; this.stood += this.still; } else this.stood += seconds;
   }
-  /** The times on the way have changed with the traffic. `left` is what is expected now. */
-  renew(left: number) {
+  /** The times on the way have changed with the traffic. They are compared at the last real position: without a signal, the car on the map goes on from there. */
+  renew(drive: Drive) {
     if (this.began === null || this.arrived) return;
+    const left = drive.left(this.along);
     this.traffic += left - this.left;
     this.left = left;
   }

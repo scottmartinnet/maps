@@ -66,7 +66,12 @@ test('new times from the traffic count as traffic, and there is a summary on the
   const c = car(route);
   assert.equal(c.log.summary(), null);
   c.to(100, 20);
-  c.log.renew(c.drive.left(100) + 60);
+  // Without a signal the car goes on along the route, which is no change in traffic.
+  c.drive.coast(5);
+  c.log.renew(c.drive);
+  assert.ok(Math.abs(c.log.summary()!.causes.traffic) < 1e-6);
+  c.drive.renew({ ...route, clock: [0, 10, 140, 190], seconds: 190 });
+  c.log.renew(c.drive);
   const s = c.log.summary()!;
   assert.deepEqual([s.arrived, Math.round(s.causes.traffic), Math.round(s.behind - s.causes.driving - s.causes.stops)], [false, 60, 60]);
 });

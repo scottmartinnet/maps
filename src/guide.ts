@@ -411,7 +411,7 @@ export function startDrive(first: Route, store: Store, trip: Trip, start: [lon: 
     // Slower than expected, and now a turn on the way will be banned.
     if (found.banned) { void change((at, n) => trip.reroute(at, n)); return; }
     drive.renew(found.same);
-    log.renew(drive.left(latest.along));
+    log.renew(drive);
     // Another way only counts until the place where it leaves this one.
     const own = new Map(drive.route.points.map((p, i) => [String(p), i]));
     others = found.others.flatMap((choice) => {
@@ -474,7 +474,7 @@ export function startDrive(first: Route, store: Store, trip: Trip, start: [lon: 
       openSummary(() => log.summary(), destination());
     } else recorder.note('arrive', {});
     const { steps } = drive.route, last = steps[steps.length - 1], keep = el('button', { type: 'button', className: 'plain' }, icon('parking'), 'Save parking spot');
-    keep.onclick = () => { trip.park(latest!.lon, latest!.lat); keep.textContent = 'Saved as “Parked car”'; keep.disabled = true; };
+    keep.onclick = () => { trip.park(fix!.lon, fix!.lat); keep.textContent = 'Saved as “Parked car”'; keep.disabled = true; };
     offer.replaceChildren(el('div', {}, el('strong', { textContent: last.name || 'You have arrived' }), el('span', { textContent: last.side ? `On the ${last.side}` : '' })), keep);
     // Nobody loses the car at home.
     offer.hidden = last.home === true;
