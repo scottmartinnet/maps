@@ -41,8 +41,9 @@ export function placeCard(p: Place, store: Store, on: CardActions, fits: boolean
       action('star', star ? 'Saved' : 'Save', !!star, toggle('star')),
       action('search', 'Nearby', false, () => on.nearby(p)),
       shareButton(() => linkTo(p), p.title));
-    // Seldom needed, so out of the way.
-    roles.replaceChildren(...(['home', 'work'] as const).map((kind) => action(kind, as.includes(kind) ? `This is ${kind}` : `Set as ${kind}`, as.includes(kind), toggle(kind))));
+    // Seldom needed, so out of the way. Another place can only be home once the one that is has been taken off.
+    roles.replaceChildren(...(['home', 'work'] as const).filter((kind) => as.includes(kind) || !store.named(kind))
+      .map((kind) => action(kind, as.includes(kind) ? `Remove as ${kind}` : `Set as ${kind}`, as.includes(kind), toggle(kind))));
     notes.replaceChildren(...(star ? [editor()] : []));
   }
   /** My own name, a note and the lists of a saved place. Kept as they are typed. */
