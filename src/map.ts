@@ -121,24 +121,12 @@ export function aboutAerial(at: maplibre.LngLat): Promise<About> | null {
   const seen = aerial === 'on' && seenAt(at);
   return seen ? aboutPicture(seen, at.lng, at.lat, async (url) => (await fetch(url, { signal: AbortSignal.timeout(8000) })).json()) : null;
 }
-let limit: number | null = null;
-/** The aerial view goes no closer than where a pixel of the picture in the middle is one of the screen. */
-async function limitZoom() {
-  const at = map.getCenter(), spot = onMap(at.lng, at.lat);
-  // From further out another one may be seen than from close up. Close up, one that has nothing there is not seen.
-  const there = aerial === 'off' ? undefined : (map.getZoom() >= 16 && seenAt(at)) || (await develop({ view: { z: 22, box: [...spot, ...spot] } })).sources?.find((s) => !hidden.has(s.id));
-  // Moving to where the pictures are coarser does not push the map away.
-  const most = aerial === 'off' ? null : there ? Math.max(map.getZoom(), zoomFor(there.pixel, map.getCenter().lat, devicePixelRatio)) : limit;
-  // Setting it draws the map again, after which it is at rest again and this is called once more.
-  if (most !== limit) map.setMaxZoom(limit = most);
-}
 /** The map stays until the pictures are there, so that nothing is empty for a moment. */
 function changeAerial() {
   if (!map.getSource('measure') || hasAerial() === (aerial !== 'off')) return;
   const seen = aerial === 'on';
   aerial = hasAerial() ? 'coming' : 'off';
   if (seen) melt(); else recolor();
-  void limitZoom();
   if (aerial === 'off') return;
   const began = performance.now(), look = () => {
     if (aerial !== 'coming') return;
@@ -316,10 +304,24 @@ function credit() {
 }
 credit();
 map.on('idle', credit);
-for (const change of ['moveend', 'idle'] as const) map.on(change, () => void limitZoom());
 map.addControl({ onAdd: () => credits, onRemove: () => credits.remove() }, 'bottom-right');
-const scale = new maplibre.ScaleControl({ unit: 'imperial' });
-map.addControl(scale, 'bottom-right');
+const scale = new maplibre.ScaleControl({ unit: 'imperial', maxWidth: 150 });
+/** How large the aerial picture in the middle is drawn. At 100% each of its pixels is one of the screen, which is as sharp as it gets. Pressing it goes there. */
+const size = el('button', { type: 'button', title: 'Show at 100%', hidden: true });
+map.addControl({ onAdd: (m) => el('div', { className: 'maplibregl-ctrl scale' }, scale.onAdd(m), size), onRemove: () => scale.onRemove() }, 'bottom-right');
+const sharpest = ({ pixel }: Offer) => zoomFor(pixel, map.getCenter().lat, devicePixelRatio);
+function showSize() {
+  const seen = aerial === 'on' && seenAt(map.getCenter()), percent = seen ? 100 * 2 ** (map.getZoom() - sharpest(seen)) : 0;
+  size.hidden = !seen;
+  if (seen) size.textContent = percent < 1 ? '<1%' : `${Math.round(percent)}%`;
+}
+for (const change of ['move', 'idle'] as const) map.on(change, showSize);
+size.onclick = async () => {
+  const at = map.getCenter(), spot = onMap(at.lng, at.lat);
+  // From further out another one may be seen than from close up. Close up, one that has nothing there is not seen.
+  const there = (map.getZoom() >= 16 && seenAt(at)) || (await develop({ view: { z: 22, box: [...spot, ...spot] } })).sources?.find((s) => !hidden.has(s.id));
+  if (there) map.easeTo({ center: at, zoom: sharpest(there) });
+};
 export const setScale = (units: Units) => scale.setUnit(units === 'km' ? 'metric' : 'imperial');
 map.addControl(new maplibre.NavigationControl(), 'bottom-right');
 // Its own icons look unlike those of the other buttons. The compass turns what is in it with the map.
