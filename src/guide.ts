@@ -2,7 +2,7 @@
 import type { Choice } from './engine.ts';
 import { opened } from './back.ts';
 import { alertPicture } from './alert-icons.ts';
-import { Lookout, ago } from './alerts.ts';
+import { Lookout, about } from './alerts.ts';
 import { alerts, lookForAlerts } from './alerts-layer.ts';
 import { chime } from './chime.ts';
 import { $, el, icon, type IconName } from './dom.ts';
@@ -479,10 +479,10 @@ export function startDrive(first: Route, store: Store, trip: Trip, start: [lon: 
     const a = p.lost || p.arrived ? null : lookout.next(drive, alerts.now, p.along, fast, !p.say && !announcer.speaking && p.toNext > fast * 10);
     alertSign.hidden = !a;
     if (!a) { signed = ''; return; }
-    const { alert: { id, kind, title, where, since }, meters, say: words } = a, text = `${title} · ${distance(meters)}`;
+    const { alert: { id, kind, title, where }, meters, say: words } = a, text = `${title} · ${distance(meters)}`;
     if (signed !== id + text) {
       signed = id + text;
-      alertSign.replaceChildren(alertPicture(kind), el('div', {}, el('strong', { textContent: text }), el('small', { textContent: `${where} · ${ago(since)}` })));
+      alertSign.replaceChildren(alertPicture(kind), el('div', {}, el('strong', { textContent: text }), el('small', { textContent: about(a.alert) })));
     }
     if (words) { recorder.note('alert', { kind, title, where, meters }); say(words, true); }
   }

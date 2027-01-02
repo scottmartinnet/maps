@@ -23,8 +23,11 @@ Once a map is installed, it works without a connection.
   in the current area, along a route, or near a place. Forgives misspellings and apartment numbers.
 - **Links**: the address tells which place, search or route is open, in a form that can be read and typed (see `src/link.ts`). It comes
   after the `#`, so the server never sees it. A trip from where you are only says `here`.
-- **Road alerts**: crashes, hazards, stalled vehicles and loose livestock that the authorities publish, on the map and called out on the
-  way. So far from Austin and Travis County, Texas; each source is an entry in `src/alert-sources.ts`.
+- **Road alerts**: crashes, hazards, stalled vehicles and closed roads that the authorities publish, on the map and called out on the
+  way. From the transportation departments of Arizona, Colorado, Delaware, Georgia, Illinois, Indiana, Iowa, Kansas, Kentucky,
+  Massachusetts, Minnesota, Nebraska, North Carolina, Ohio, Oregon, Tennessee and Washington, parts of California, and the cities of
+  Austin, Charlotte, Fort Worth, Las Vegas, San Francisco and Seattle. How much each of them reports differs. Each is an entry in
+  `src/alert-sources.ts`. Road work is left out, and a closed road is called out only if it is known that the route follows it.
 - **Aerial pictures**: over 300 government sources, described in one JSON file. The sharpest and newest are picked for each area and
   reprojected on the device.
 - **Privacy**: no account. Searches and routes stay on the device, unless you turn on usage recording or report a problem.
@@ -45,14 +48,14 @@ site's data deletes them and the maps, so keep a copy with **Settings → Data �
 The aerial view asks the servers of the USGS, the USDA, and the states, counties and cities in view for the pictures of the area on
 the screen, so they can tell which area that is.
 
-Where a city publishes road alerts, the app asks its server for all of them while the map or a drive is in that area. That tells it
+Where a state or city publishes road alerts, the app asks its server for all of them while the map or a drive is in that area. That tells it
 your IP address, but not where you are. **Settings → Display → Road alerts** turns this off.
 
 Two things send data, and only if you use them. **Record usage data** is off until you turn it on, and sends the trips you
 drive, including positions. **Report a problem** sends what you write, what is on the screen and what happened in the ten
 minutes before. Both are deleted after 90 days.
 
-A plugin that you add can see everything in the app, so only add one you trust.
+A plugin can add live traffic and more road alerts, and is asked about the area of the map or the trip. It can see everything in the app, so only add one you trust.
 
 ## Run it
 

@@ -1,12 +1,15 @@
 /** The alerts on the map. They are asked for where the map is, and around the car during a drive. */
-import { SOURCES } from './alert-sources.ts';
+import { type AlertSource, SOURCES } from './alert-sources.ts';
 import { alertPicture } from './alert-icons.ts';
 import { Alerts, ago } from './alerts.ts';
 import { el } from './dom.ts';
 import { ALERTS_ZOOM, drawAlerts, map, showMenu } from './map.ts';
+import { plugin } from './live.ts';
 import type { Box } from './places.ts';
 
-export const alerts = new Alerts(SOURCES, (now) => drawAlerts(now));
+/** Those of a plugin come last, so that what an agency knows of the same trouble is kept. */
+const added: AlertSource[] = plugin?.alerts ? [{ name: plugin.name, site: '', box: [-180, -90, 180, 90], local: true, read: (signal, area) => plugin!.alerts!(area, signal) }] : [];
+export const alerts = new Alerts([...SOURCES, ...added], (now) => drawAlerts(now));
 let on = false;
 /** How far around the car to ask, in degrees. */
 const AROUND = 0.1;
@@ -30,6 +33,6 @@ export function openAlert(id: string) {
   const a = alerts.now.find((x) => x.id === id);
   if (!a) return;
   const from = alerts.sourceOf(a);
-  showMenu([a.lon, a.lat], [], el('div', { className: 'alert' }, alertPicture(a.kind), el('div', {}, el('strong', { textContent: a.title }), el('span', { textContent: a.where }),
-    el('small', {}, `Reported ${ago(a.since)}`, ...(from ? [' · ', el('a', { href: from.site, target: '_blank', rel: 'noopener', textContent: from.name })] : [])))), 16);
+  showMenu([a.lon, a.lat], [], el('div', { className: 'alert' }, alertPicture(a.kind), el('div', {}, el('strong', { textContent: a.title }), ...(a.where ? [el('span', { textContent: a.where })] : []),
+    el('small', {}, ...(a.since === undefined ? [] : [`Reported ${ago(a.since)} · `]), from?.site ? el('a', { href: from.site, target: '_blank', rel: 'noopener', textContent: from.name }) : from?.name ?? ''))), 16);
 }

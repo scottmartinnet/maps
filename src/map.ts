@@ -306,9 +306,11 @@ const credits = el('div', { className: 'maplibregl-ctrl maplibregl-ctrl-attrib' 
 const link = (textContent: string, href: string) => el('a', { textContent, href, target: '_blank', rel: 'noopener' });
 function credit() {
   const from = new Map(aerialSeenNow().map((s) => [s.name, s.site])), b = map.getBounds();
+  const told = new Map<string, string>();
   if (drawn.get('alerts')?.length && map.getZoom() >= ALERTS_ZOOM) {
-    for (const { name, site, box: [w, s, e, n] } of SOURCES) if (w < b.getEast() && e > b.getWest() && s < b.getNorth() && n > b.getSouth()) from.set(`Alerts: ${name}`, site);
+    for (const { name, site, box: [w, s, e, n] } of SOURCES) if (w < b.getEast() && e > b.getWest() && s < b.getNorth() && n > b.getSouth()) told.set(name, site);
   }
+  for (const [name, site] of told) from.set(name === [...told.keys()][0] ? `Alerts: ${name}` : name, site);
   credits.replaceChildren(...[...from].flatMap(([name, site]) => [link(name, site), ' · ']), '© ', link('OpenStreetMap', 'https://www.openstreetmap.org/copyright'));
 }
 credit();

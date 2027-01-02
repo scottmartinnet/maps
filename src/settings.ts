@@ -36,7 +36,7 @@ export function prepareSettings(store: Store, maps: MapsPanel, changed: () => vo
   function drawAlerts() {
     const box = el('input', { type: 'checkbox', checked: store.alerts });
     box.onchange = () => { store.alerts = box.checked; changed(); };
-    return el('div', { className: 'avoid' }, el('label', {}, box, el('span', {}, 'Road alerts', el('small', { textContent: `Crashes and hazards, on the map and on the way. From: ${SOURCES.map((s) => s.name).join(', ')}.` }))));
+    return el('div', { className: 'avoid' }, el('label', {}, box, el('span', {}, 'Road alerts', el('small', { textContent: `Crashes, hazards and closed roads, on the map and on the way. From: ${[...new Set(SOURCES.map((s) => s.name)), ...(plugin?.alerts ? [plugin.name] : [])].join(', ')}.` }))));
   }
   function drawAvoid() {
     const list = el('div', { className: 'avoid' });
