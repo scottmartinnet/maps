@@ -76,7 +76,7 @@ export function prepareMaps(active: Pack[]): MapsPanel {
         ...(byHand ? [] : [button(newer.length === 1 ? 'Update' : 'Update all', () => download(changes), 'main')])));
     }
     maps.replaceChildren(...rows);
-    if (!busy) note.textContent = message || (!catalog ? 'Could not check for newer maps. Is there a connection?' : list.length === 0 ? 'No maps are on offer yet.' : active.length > 0 && newer.length === 0 ? 'Your maps are up to date.' : '');
+    if (!busy) note.textContent = message || (!catalog ? 'Could not check for newer maps. Is there a connection?' : catalog.packs.some((p) => p.format > FORMAT) ? 'The newest maps need the newest version of this app. Close it everywhere and open it again.' : list.length === 0 ? 'No maps are on offer yet.' : active.length > 0 && newer.length === 0 ? 'Your maps are up to date.' : '');
   }
   const mapFiles = el('input', { type: 'file', multiple: true, hidden: true }), bar = el('progress', { hidden: true, value: 0 });
   const addMaps = button('Add from files', () => mapFiles.click(), 'main');
