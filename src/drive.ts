@@ -311,6 +311,11 @@ export class Drive {
     this.starts.forEach((at, i) => { if (at > along) this.said.delete(`${this.route.steps[i].at} now`); });
   }
 
+  /** How far along the route comes closest to a spot. Null if that is further from it than `within` meters. */
+  goesBy(at: { lon: number; lat: number }, within: number): number | null {
+    const { off, along } = this.nearest({ ...at, accuracy: 0, speed: null, heading: null }, 0, Infinity);
+    return off > within ? null : along;
+  }
   /** The closest point of the route between a segment and a distance from the start. */
   private nearest(fix: Fix, from: number, until: number) {
     const { route: { points }, far } = this, best = { i: from, off: Infinity, aside: Infinity, along: far[from] };

@@ -54,6 +54,9 @@ export class Store {
   /** Only matters where there is a source of traffic. */
   get traffic(): boolean { return this.read('traffic', false); }
   set traffic(traffic: boolean) { this.write('traffic', traffic); }
+  /** Whether to ask for alerts about the roads and show them, where there is a source. */
+  get alerts(): boolean { return this.read('alerts', true); }
+  set alerts(alerts: boolean) { this.write('alerts', alerts); }
   /** Whether the map shows pictures from the air. */
   get aerial(): boolean { return this.read('aerial', false); }
   set aerial(aerial: boolean) { this.write('aerial', aerial); }

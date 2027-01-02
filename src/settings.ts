@@ -1,4 +1,5 @@
 /** The settings window, with a tab for each subject. */
+import { SOURCES } from './alert-sources.ts';
 import { el, icon } from './dom.ts';
 import { opened } from './back.ts';
 import { broken, plugin } from './live.ts';
@@ -31,6 +32,11 @@ export function prepareSettings(store: Store, maps: MapsPanel, changed: () => vo
     const box = el('input', { type: 'checkbox', checked: store.traffic });
     box.onchange = () => { store.traffic = box.checked; changed(); };
     return el('label', { title: 'Needs a connection. The area of a trip and of the map in view is sent to the traffic source.' }, box, 'Use live traffic');
+  }
+  function drawAlerts() {
+    const box = el('input', { type: 'checkbox', checked: store.alerts });
+    box.onchange = () => { store.alerts = box.checked; changed(); };
+    return el('div', { className: 'avoid' }, el('label', {}, box, el('span', {}, 'Road alerts', el('small', { textContent: `Crashes and hazards, on the map and on the way. From: ${SOURCES.map((s) => s.name).join(', ')}.` }))));
   }
   function drawAvoid() {
     const list = el('div', { className: 'avoid' });
@@ -99,7 +105,7 @@ export function prepareSettings(store: Store, maps: MapsPanel, changed: () => vo
   // The window
   const TABS: Record<string, () => Node[]> = {
     Routes: () => [drawAvoid()],
-    Display: () => [select<Units>('Distances', [['mi', 'Miles'], ['km', 'Kilometers']], store.units, (v) => { store.units = v; }), appearance(), ...drawApp(),
+    Display: () => [select<Units>('Distances', [['mi', 'Miles'], ['km', 'Kilometers']], store.units, (v) => { store.units = v; }), appearance(), drawAlerts(), ...drawApp(),
       el('div', { className: 'keys' }, el('h2', { textContent: 'Keyboard' }), el('dl', {}, ...KEYS.flatMap(([key, what]) => [el('dt', {}, el('kbd', { textContent: key })), el('dd', { textContent: what })])))],
     Maps: () => [maps.node],
     Data: () => [el('h2', { textContent: 'Places and settings' }),

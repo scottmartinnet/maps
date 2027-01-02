@@ -12,6 +12,8 @@ import type { Made, Wanted } from './aerial-worker.ts';
 import Darkroom from './aerial-worker.ts?worker&inline';
 import { $, el, icon } from './dom.ts';
 import { type Spot, smoothPlaces } from './curve.ts';
+import { alertImage } from './alert-icons.ts';
+import { SOURCES, type RoadAlert } from './alert-sources.ts';
 import { bearing } from './drive.ts';
 import { turnAngle } from './graph.ts';
 import type { Box, Place } from './places.ts';
@@ -23,7 +25,11 @@ import { APART, SHORT, STREET_NAMES, sizeOf } from './street-names.ts';
 import type { Served, TileId } from './traffic-tile.ts';
 
 type Point = [number, number];
+/** Alerts are shown from this zoom on. */
+export const ALERTS_ZOOM = 9;
 type Line = { points: Point[]; label: string };
+/** What is drawn on top of the background map, kept so that it can be drawn again on another one. */
+const drawn = new Map<string, Shape[]>();
 
 maplibre.setWorkerUrl(URL.createObjectURL(new Blob([mapWorker], { type: 'text/javascript' })));
 // By itself it often prepares the tiles one after another, and they show up like that too.
@@ -294,12 +300,15 @@ export const map = new maplibre.Map({
   zoomLevelsToOverscale: undefined, style: { version: 8, sources: {}, layers: [] },
 });
 map.on('move', showWorld);
-map.setMissingStyleImageResolver((id) => { const made = markingImage(id) ?? shieldImage(id) ?? placeImage(id); if (made && !map.hasImage(id)) map.addImage(id, made.data, made.options); });
+map.setMissingStyleImageResolver((id) => { const made = markingImage(id) ?? shieldImage(id) ?? placeImage(id) ?? alertImage(id); if (made && !map.hasImage(id)) map.addImage(id, made.data, made.options); });
 /** Names those whose pictures or map are on the screen. */
 const credits = el('div', { className: 'maplibregl-ctrl maplibregl-ctrl-attrib' });
 const link = (textContent: string, href: string) => el('a', { textContent, href, target: '_blank', rel: 'noopener' });
 function credit() {
-  const from = new Map(aerialSeenNow().map((s) => [s.name, s.site]));
+  const from = new Map(aerialSeenNow().map((s) => [s.name, s.site])), b = map.getBounds();
+  if (drawn.get('alerts')?.length && map.getZoom() >= ALERTS_ZOOM) {
+    for (const { name, site, box: [w, s, e, n] } of SOURCES) if (w < b.getEast() && e > b.getWest() && s < b.getNorth() && n > b.getSouth()) from.set(`Alerts: ${name}`, site);
+  }
   credits.replaceChildren(...[...from].flatMap(([name, site]) => [link(name, site), ' · ']), '© ', link('OpenStreetMap', 'https://www.openstreetmap.org/copyright'));
 }
 credit();
@@ -332,8 +341,6 @@ const lineFeature = (points: Point[], index: number) =>
 const placeFeature = (p: Place, index: number) =>
   ({ type: 'Feature' as const, properties: { index, title: p.title }, geometry: { type: 'Point' as const, coordinates: [p.lon, p.lat] } });
 type Shape = { type: 'Feature'; properties: Record<string, unknown>; geometry: { type: 'LineString'; coordinates: Point[] } | { type: 'Point'; coordinates: number[] } | { type: 'Polygon'; coordinates: Point[][] } };
-/** What is drawn on top of the background map, kept so that it can be drawn again on another one. */
-const drawn = new Map<string, Shape[]>();
 export function setData(id: string, features: Shape[]) {
   drawn.set(id, features);
   if (id === 'chosen') placeNames();
@@ -360,7 +367,7 @@ export function forDriving(on: boolean) {
 export async function prepareMap(files: File[]) {
   backgrounds = files.map((f) => new PMTiles(new FileSource(f)));
   worldShown = files.length === 0 || map.getZoom() < WORLD_ZOOM + 1;
-  for (const id of ['saved', 'results', 'others', 'pois', 'chosen']) {
+  for (const id of ['saved', 'results', 'others', 'pois', 'chosen', 'alerts']) {
     map.on('mouseenter', id, () => { if (!map.getCanvas().style.cursor) map.getCanvas().style.cursor = 'pointer'; });
     map.on('mouseleave', id, () => { if (map.getCanvas().style.cursor === 'pointer') map.getCanvas().style.cursor = ''; });
   }
@@ -447,6 +454,8 @@ async function drawMap() {
   }
   source('measure');
   map.addLayer({ id: 'measure', type: 'line', source: 'measure', paint: { ...own.measure, 'line-width': 3 } });
+  source('alerts');
+  map.addLayer({ id: 'alerts', type: 'symbol', source: 'alerts', minzoom: ALERTS_ZOOM, layout: { 'icon-image': ['concat', 'alert-', ['get', 'kind']], 'icon-size': ['interpolate', ['linear'], ['zoom'], 9, 0.6, 14, 1], 'icon-allow-overlap': true, 'icon-ignore-placement': true } });
   for (const [id, color] of [['saved', '#f9ab00'], ['results', '#ea5b0c']]) {
     source(id);
     map.addLayer({ id, type: 'circle', source: id, paint: { 'circle-radius': 7, 'circle-color': color, 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 } });
@@ -545,6 +554,8 @@ export async function roadTile([z, x, y]: TileId): Promise<Uint8Array | null> {
   return null;
 }
 export const drawPlaces = (id: 'saved' | 'results', places: Place[]) => setData(id, places.map(placeFeature));
+export const drawAlerts = (alerts: readonly RoadAlert[]) =>
+  setData('alerts', alerts.map(({ id, kind, lon, lat }) => ({ type: 'Feature', properties: { id, kind }, geometry: { type: 'Point', coordinates: [lon, lat] } })));
 export const drawOutline = (rings: Point[][]) =>
   setData('outline', rings.map((ring) => ({ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [ring] } })));
 const head = new maplibre.Marker({ element: el('div', { className: 'head' }), rotationAlignment: 'map' });
@@ -558,12 +569,12 @@ export function drawTurn(path: Point[]) {
 export const drawMeasure = (points: Point[]) => setData('measure', points.length > 1 ? [lineFeature(points, 0)] : []);
 
 /** What lies under a click: one of our own marks, a route, or a place named on the background map. */
-export function hit(point: maplibre.PointLike): { layer: string; index: number; title: string; lon: number; lat: number } | null {
+export function hit(point: maplibre.PointLike): { layer: string; index: number; id: string; title: string; lon: number; lat: number } | null {
   const { x, y } = maplibre.Point.convert(point);
-  const found = map.queryRenderedFeatures([[x - 5, y - 5], [x + 5, y + 5]], { layers: ['saved', 'results', 'pois', 'others'].filter((l) => map.getLayer(l)) })[0];
+  const found = map.queryRenderedFeatures([[x - 5, y - 5], [x + 5, y + 5]], { layers: ['saved', 'results', 'alerts', 'pois', 'others'].filter((l) => map.getLayer(l)) })[0];
   if (!found) return null;
   const [lon, lat] = found.geometry.type === 'Point' ? found.geometry.coordinates : [0, 0];
-  return { layer: found.layer.id, index: Number(found.properties.index), title: String(found.properties.name ?? found.properties.title ?? ''), lon, lat };
+  return { layer: found.layer.id, index: Number(found.properties.index), id: String(found.properties.id ?? ''), title: String(found.properties.name ?? found.properties.title ?? ''), lon, lat };
 }
 
 const narrow = () => innerWidth <= 700;
@@ -649,8 +660,8 @@ export type End = 'from' | 'stop' | 'to';
 export const marker = (end: End, draggable = false) => new maplibre.Marker({ element: el('div', { className: `pin ${end}` }), draggable });
 
 let menu: maplibre.Popup | null = null;
-/** An item with `done` stays for a moment, to say so. `note` goes below them. */
-export function showMenu(at: maplibre.LngLat, items: [text: string, act: () => unknown, done?: string][], note?: Node) {
+/** An item with `done` stays for a moment, to say so. `note` goes below them, and with an `offset`, in pixels, it all goes above or beside what is at the spot. */
+export function showMenu(at: maplibre.LngLatLike, items: [text: string, act: () => unknown, done?: string][], note?: Node, offset = 0) {
   menu?.remove();
   const box = el('div', { className: 'menu' }, ...items.map(([text, act, done]) => {
     const b = el('button', { type: 'button', textContent: text });
@@ -664,7 +675,8 @@ export function showMenu(at: maplibre.LngLat, items: [text: string, act: () => u
   }), ...(note ? [note] : []));
   // Towards the middle of the map, so that all of it can be seen.
   const { x, y } = map.project(at), { clientWidth, clientHeight } = map.getContainer();
-  menu = new maplibre.Popup({ closeButton: false, anchor: `${y > clientHeight * 0.6 ? 'bottom' : 'top'}-${x > clientWidth * 0.6 ? 'right' : 'left'}` }).setLngLat(at).setDOMContent(box).addTo(map);
+  const placed = offset ? { offset, maxWidth: '300px' } : { anchor: `${y > clientHeight * 0.6 ? 'bottom' : 'top'}-${x > clientWidth * 0.6 ? 'right' : 'left'}` as const };
+  menu = new maplibre.Popup({ closeButton: false, ...placed }).setLngLat(at).setDOMContent(box).addTo(map);
   const mine = menu, closed = opened(() => mine.remove());
   mine.on('close', closed);
 }

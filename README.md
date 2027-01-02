@@ -6,7 +6,7 @@ Maps, place search and spoken turn-by-turn directions for the United States, all
 Once a map is installed, it works without a connection.
 
 - **Fully offline**: once a map is installed, the map, search, routing, rerouting and spoken guidance all run on the device, with no
-  connection and no server behind them. Only the aerial pictures need a connection.
+  connection and no server behind them. Only the aerial pictures and road alerts need a connection.
 - **Storage**: eight regional map files, kept in the browser's private file system. The whole country is 19 GB, and one region is
   enough to start. Updates reuse the parts that haven't changed.
 - **Rendering**: MapLibre GL with Protomaps background tiles, read from the installed files. Lanes, turn arrows, crosswalks and bike
@@ -23,6 +23,8 @@ Once a map is installed, it works without a connection.
   in the current area, along a route, or near a place. Forgives misspellings and apartment numbers.
 - **Links**: the address tells which place, search or route is open, in a form that can be read and typed (see `src/link.ts`). It comes
   after the `#`, so the server never sees it. A trip from where you are only says `here`.
+- **Road alerts**: crashes, hazards, stalled vehicles and loose livestock that the authorities publish, on the map and called out on the
+  way. So far from Austin and Travis County, Texas; each source is an entry in `src/alert-sources.ts`.
 - **Aerial pictures**: over 300 government sources, described in one JSON file. The sharpest and newest are picked for each area and
   reprojected on the device.
 - **Privacy**: no account. Searches and routes stay on the device, unless you turn on usage recording or report a problem.
@@ -42,6 +44,9 @@ site's data deletes them and the maps, so keep a copy with **Settings → Data �
 
 The aerial view asks the servers of the USGS, the USDA, and the states, counties and cities in view for the pictures of the area on
 the screen, so they can tell which area that is.
+
+Where a city publishes road alerts, the app asks its server for all of them while the map or a drive is in that area. That tells it
+your IP address, but not where you are. **Settings → Display → Road alerts** turns this off.
 
 Two things send data, and only if you use them. **Record usage data** is off until you turn it on, and sends the trips you
 drive, including positions. **Report a problem** sends what you write, what is on the screen and what happened in the ten

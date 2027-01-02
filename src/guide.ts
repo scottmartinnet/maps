@@ -1,6 +1,9 @@
 /** Guidance on the road, and looking through the steps beforehand. Both show one step at a time over the map. */
 import type { Choice } from './engine.ts';
 import { opened } from './back.ts';
+import { alertPicture } from './alert-icons.ts';
+import { Lookout, ago } from './alerts.ts';
+import { alerts, lookForAlerts } from './alerts-layer.ts';
 import { chime } from './chime.ts';
 import { $, el, icon, type IconName } from './dom.ts';
 import { type Fix, type Progress, Drive, MOVING, around } from './drive.ts';
@@ -18,7 +21,7 @@ import { closeSummary, compared, exactly, openSummary } from './trip-summary.ts'
 import { canReport, openReport, recorder } from './usage.ts';
 import { announcer } from './voice.ts';
 
-const guide = $('#guide'), banner = $('#banner'), after = $('#after'), offer = $('#offer'), ahead = $('#ahead'), controls = $('#controls'), bar = $('#progress'), speedometer = $('#speed'), road = $('#road'), options = $('#options'), recenter = $('#recenter');
+const guide = $('#guide'), banner = $('#banner'), after = $('#after'), alertSign = $('#alert'), offer = $('#offer'), ahead = $('#ahead'), controls = $('#controls'), bar = $('#progress'), speedometer = $('#speed'), road = $('#road'), options = $('#options'), recenter = $('#recenter');
 /** How often to look for faster ways and new traffic, in seconds. */
 const LOOK = 60;
 /** A faster way is worth mentioning from this many seconds, and this share of what is left. */
@@ -50,7 +53,7 @@ function open(cleanUp: () => void) {
   guide.classList.remove('listing');
   document.body.classList.add('guiding');
   forDriving(true);
-  for (const part of [after, offer, controls, speedometer, road, recenter, options]) part.hidden = true;
+  for (const part of [after, alertSign, offer, controls, speedometer, road, recenter, options]) part.hidden = true;
   end = () => {
     end = null;
     guide.hidden = true;
@@ -169,7 +172,7 @@ export function startDrive(first: Route, store: Store, trip: Trip, start: [lon: 
     if (kept !== null) return kept;
     const p = latest!, now = performance.now(), box = map.getContainer().getBoundingClientRect(), middle = box.top + box.height * (0.5 + BELOW);
     // On a phone the next step covers the top of the map.
-    const covered = Math.max(box.top, ...[banner, after].map((part) => part.getBoundingClientRect()).filter((b) => b.height > 0 && b.left < box.right && b.right > box.left).map((b) => b.bottom));
+    const covered = Math.max(box.top, ...[banner, after, alertSign].map((part) => part.getBoundingClientRect()).filter((b) => b.height > 0 && b.left < box.right && b.right > box.left).map((b) => b.bottom));
     const best = framing(drive, p.along, pose(Infinity).bearing, { up: middle - covered - MARGIN, down: box.bottom - middle - MARGIN, side: box.width / 2 - MARGIN });
     zoomed = { level: near && zoomed ? easing(zoomed.level, best, Math.min(2, (now - zoomed.at) / 1000)) : best, at: now };
     return zoomed.level;
@@ -453,6 +456,7 @@ export function startDrive(first: Route, store: Store, trip: Trip, start: [lon: 
     const s = drive.route.steps[p.next];
     if (s !== listed) { listed = s; if (peeking !== null && peeking <= p.next) peeking = null; list(); }
     if (p.say) say(p.say);
+    showAlert(p);
     showBar();
     showRoad();
     if (!simulated) inform(p, s);
@@ -464,6 +468,23 @@ export function startDrive(first: Route, store: Store, trip: Trip, start: [lon: 
     showNext();
     if (p.arrived && !arrived) { trip.arrived(); if (store.voice !== 'off') chime(); finish(); }
     arrived = p.arrived;
+  }
+  const lookout = new Lookout();
+  let signed = '';
+  /** The sign for trouble ahead. */
+  function showAlert(p: Progress) {
+    lookForAlerts(p.lon, p.lat);
+    const fast = fix?.speed ?? 0;
+    // Not along with a turn.
+    const a = p.lost || p.arrived ? null : lookout.next(drive, alerts.now, p.along, fast, !p.say && !announcer.speaking && p.toNext > fast * 10);
+    alertSign.hidden = !a;
+    if (!a) { signed = ''; return; }
+    const { alert: { id, kind, title, where, since }, meters, say: words } = a, text = `${title} · ${distance(meters)}`;
+    if (signed !== id + text) {
+      signed = id + text;
+      alertSign.replaceChildren(alertPicture(kind), el('div', {}, el('strong', { textContent: text }), el('small', { textContent: `${where} · ${ago(since)}` })));
+    }
+    if (words) { recorder.note('alert', { kind, title, where, meters }); say(words, true); }
   }
   function finish() {
     const s = log.summary();

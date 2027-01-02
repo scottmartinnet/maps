@@ -32,6 +32,7 @@ import { type Saved, Store } from './store.ts';
 import { isNight } from './sun.ts';
 import type { Traffic } from './traffic.ts';
 import './traffic-layer.ts';
+import { openAlert, showAlerts } from './alerts-layer.ts';
 import { canReport, openReport, prepareUsage, recorder } from './usage.ts';
 import { prepareAerial } from './aerial.ts';
 import { forgetVoices, readySound } from './voice.ts';
@@ -249,6 +250,7 @@ const { show: openSettings, brief: briefSettings } = prepareSettings(store, maps
   look();
   drawSaved();
   drawTraffic();
+  showAlerts(store.alerts);
   // The trip under the guidance is shown again once that is over.
   if (guiding()) useSettings(); else refresh();
 });
@@ -995,6 +997,7 @@ map.on('zoomstart', (e) => { if (e.originalEvent) clearTimeout(press.timer); });
 async function pressed(e: MapMouseEvent, finger: boolean) {
   if (!pack) return;
   const { lng, lat } = e.lngLat, h = hit(e.point);
+  if (h?.layer === 'alerts' && !measuring()) { openAlert(h.id); return; }
   if (guiding()) { if (h?.layer === 'others') chooseOther(h.index); return; }
   if (measuring()) { addPoint(lng, lat); return; }
   if (h?.layer === 'results') { pickResult(h.index); return; }
@@ -1062,6 +1065,7 @@ drawSaved();
 addEventListener('storage', (e: StorageEvent) => {
   if (e.key === 'maps.saved') { drawSaved(); if (view.at === 'start') render(); }
   if (e.key === 'maps.traffic') drawTraffic();
+  if (e.key === 'maps.alerts') showAlerts(store.alerts);
   if (e.key === 'maps.avoid') avoidAsSet();
   if ((e.key === 'maps.avoid' || e.key === 'maps.traffic') && trip) void update();
   if (e.key === 'maps.units' || e.key === 'maps.theme') { look(); refresh(); }
@@ -1069,6 +1073,7 @@ addEventListener('storage', (e: StorageEvent) => {
   if (e.key === 'maps.map' && e.newValue !== JSON.stringify(packs.map(buildOf).join())) location.reload();
 });
 drawTraffic();
+showAlerts(store.alerts);
 prepareUsage(store, () => ({ app: __BUILD__, maps: store.map, device: navigator.userAgent, settings: { avoid: store.avoid, units: store.units, voice: store.voice, traffic: trafficOn() } }), () => {
   const { lng, lat } = map.getCenter();
   return { view, ends, chosen, live, guiding: guiding(), text: content.innerText.slice(0, 2000), map: { lon: lng, lat, zoom: map.getZoom() }, screen: [innerWidth, innerHeight] };
