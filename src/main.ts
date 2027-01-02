@@ -10,6 +10,7 @@ import { plugin, routesNow, underwayNow } from './live.ts';
 import { closing } from './hours.ts';
 import { onKeys } from './keys.ts';
 import type { MapMouseEvent } from 'maplibre-gl';
+import { Taps } from './tap.ts';
 import { currentPlace, follow, lastPosition, onPosition, prepareLocation, pressLocate } from './location.ts';
 import { metersBetween } from './graph.ts';
 import { type Camera, type End, aboutAerial, appear, camera, dark, drawOutline, drawPlaces, drawRoutes, drawSlow, chooseOther, fit, focus, goTo, hit, include, map, marker, onResult, onRouteDrag, pointOut, prepareMap, recolor, sees, serveMarkings, setScale, showMenu, showRegion, showTraffic, viaMarker, visibleBox } from './map.ts';
@@ -409,7 +410,7 @@ function showHome() {
   const known = new Set(store.saved.map((s) => s.place.title));
   const home = el('div', { className: 'home' }, ...group('Saved', store.saved.map((s) => row(s.place, s.as, savedTitle(s)))),
     ...group('Recent', store.recents.filter((p) => !known.has(p.title)).slice(0, 8).map((p) => row(p, 'clock', p.title))));
-  if (home.childElementCount === 0) home.append(el('p', { textContent: 'Search for a place, or click the map.' }));
+  if (home.childElementCount === 0) home.append(el('p', { textContent: `Search for a place, or ${matchMedia('(pointer: coarse)').matches ? 'press and hold' : 'click'} the map.` }));
   show(home);
 }
 function showSaved() {
@@ -874,14 +875,27 @@ async function placeUnder(point: { x: number; y: number }, lon: number, lat: num
 }
 /** A press counts once it is clear that it is not the first of two, which zoom. */
 let press = { timer: 0, at: 0, point: { x: 0, y: 0 } };
+const taps = new Taps();
+{
+  const spots = (touches: TouchList) => Array.from(touches, (t) => ({ x: t.clientX, y: t.clientY }));
+  // Before the map gets them: it stops gliding at a touch.
+  const on = (type: 'touchstart' | 'touchmove' | 'touchend', act: (e: TouchEvent) => void) => map.getContainer().addEventListener(type, act, { capture: true, passive: true });
+  on('touchstart', (e) => taps.down(spots(e.touches), e.timeStamp));
+  // A pan right after a tap takes the tap back.
+  on('touchmove', (e) => { taps.slide(spots(e.touches)); if (taps.slipped) clearTimeout(press.timer); });
+  on('touchend', (e) => taps.up(spots(e.changedTouches), e.timeStamp));
+  map.on('move', (e) => { if (e.originalEvent) taps.moved(performance.now()); });
+}
 map.on('click', (e) => {
+  const by = taps.click(e.originalEvent.timeStamp);
+  if (by === 'slip') return;
   const { point } = e, now = Date.now(), again = now - press.at < TWICE && Math.hypot(point.x - press.point.x, point.y - press.point.y) < 40;
   if (again) clearTimeout(press.timer);
-  press = { at: now, point, timer: again ? 0 : window.setTimeout(() => void pressed(e), TWICE) };
+  press = { at: now, point, timer: again ? 0 : window.setTimeout(() => void pressed(e, by === 'tap'), TWICE) };
 });
 // The second one may also be held and dragged.
 map.on('zoomstart', (e) => { if (e.originalEvent) clearTimeout(press.timer); });
-async function pressed(e: MapMouseEvent) {
+async function pressed(e: MapMouseEvent, finger: boolean) {
   if (!pack) return;
   const { lng, lat } = e.lngLat, h = hit(e.point);
   if (guiding()) { if (h?.layer === 'others') chooseOther(h.index); return; }
@@ -895,7 +909,8 @@ async function pressed(e: MapMouseEvent) {
   const p = await placeUnder(e.point, lng, lat);
   if (p) openPlace(p, false);
   else if (view.at === 'place') close();
-  else openPlace(await engine.pointAt(lng, lat), false);
+  // A finger on an empty spot most often was to move the map. A long press asks what is there.
+  else if (!finger) openPlace(await engine.pointAt(lng, lat), false);
 }
 map.on('contextmenu', (e) => {
   if (!pack || guiding()) return;

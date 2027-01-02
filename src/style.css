@@ -339,7 +339,11 @@ body.guiding #fold { display: none; }
   #panel:has(#sheet.dragged) { max-height: calc(var(--tall, 100vh) - 64px - env(safe-area-inset-top)); }
   #content { overscroll-behavior: contain; }
   #sheet:has(.home) { display: none; }
-  #shortcuts { right: 62px; }
+  #shortcuts { right: 70px; }
+  /* Large enough for a finger, and one that just misses them does not reach the map. */
+  .maplibregl-ctrl-group { position: relative; }
+  .maplibregl-ctrl-group > button { width: 44px; height: 44px; }
+  .maplibregl-ctrl-group::before { content: ''; position: absolute; inset: -12px; z-index: -1; }
   #suggestions { max-height: 50vh; }
   #explore { margin: 10px 12px 12px; }
   #trip { border: 0 !important; border-top: 1px solid var(--line) !important; }
