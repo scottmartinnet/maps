@@ -389,6 +389,18 @@ test('notes lights and stop signs on the way, and counts the exits of a roundabo
   assert.equal(r.steps.find((s) => s.kind === 'roundabout')?.nth, 3);
 });
 
+test('tells which way a roundabout is left', () => {
+  const g = town([['West', ['0,0', '2.8,0']], ['Ring', ['2.8,0', '2.86,-0.14', '3,-0.2', '3.14,-0.14', '3.2,0', '3.14,0.14', '3,0.2', '2.86,0.14', '2.8,0'], { junction: 'roundabout' }],
+    ['South', ['3,-0.2', '3,-2']], ['East', ['3.2,0', '6,0']], ['North', ['3,0.2', '3,2']], ['Back', ['2.86,0.14', '1,1.4']], ['Near', ['2.86,-0.14', '1,-1.4']]]);
+  const turn = (to: string) => drive(g, '1,0', to).route!.steps.find((s) => s.kind === 'roundabout')!.turn!;
+  const near = (to: string, angle: number) => assert.ok(Math.abs(turn(to) - angle) < 12, `${to}: ${turn(to)}`);
+  near('3,-1.5', 90);
+  near('5,0', 0);
+  near('3,1.5', -90);
+  near('1.5,1.06', -146);
+  near('1.5,-1.06', 146);
+});
+
 test('expects stop signs that nobody has mapped, but not on main roads, where one is known, or at a light', () => {
   const seconds = (mine: string, cross: string, signs = {}) =>
     drive(town([['Way', ['0,0', '2,0', '4,0'], { highway: mine, maxspeed: '30 mph' }], ['Cross', ['2,-2', '2,0', '2,2'], { highway: cross }]], signs), '1,0', '3,0').route!.seconds;

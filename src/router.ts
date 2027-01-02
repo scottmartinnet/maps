@@ -26,6 +26,8 @@ export interface Step {
   stop?: boolean;
   /** Which exit of a roundabout to take. */
   nth?: number;
+  /** Which way a roundabout is left, in degrees: 0 is straight on, and less is to the left. About 180 is almost at once, and about -180 all the way around. */
+  turn?: number;
   /** Exit number, and where the sign says it goes. */
   exit?: string; toward?: string;
   /** Which of two decks of a freeway to take. */
@@ -805,6 +807,14 @@ export class Router {
       const bend = bendAt(points, s.at);
       if (Math.abs(bend) > 30) s.kind = bend < 0 ? 'slight left' : 'slight right';
     }
+    for (const s of steps) {
+      if (s.kind !== 'roundabout') continue;
+      const ring = (e: Spot) => (e.l.flags[e.i] & Flag.roundabout) !== 0, first = begins.findIndex((b) => b.at === s.at), out = path.findIndex((e, i) => i > first && !ring(e));
+      if (out < 0) continue;
+      const before = path.findLastIndex((e, i) => i < first && ring(e)), after = path.findIndex((e, i) => i > out && ring(e));
+      const turn = wayThrough(points, s.at, begins[out].at, before < 0 ? 0 : begins[before + 1].at, after < 0 ? points.length - 1 : begins[after].at);
+      if (turn !== null) s.turn = turn;
+    }
     const enters = this.lots(path, begins, steps, meters);
     steps.push({ kind: 'arrive', name: '', at: points.length - 1, meters: 0, seconds: 0, light: false, lon: end.lon, lat: end.lat });
     return { edges, points, meters, seconds, delay, penaltySeconds, penalties, steps, stretches, halts, corners, clock, enters: [enters], legs: [{ edges, start, end }], explored };
@@ -1124,6 +1134,30 @@ function bendAt(points: [number, number][], at: number): number {
   const a = away(-1), b = away(1);
   if (a === at || b === at) return 0;
   return turnAngle(bearing(...points[a], ...points[Math.min(a + 1, at)]), bearing(...points[Math.max(b - 1, at)], ...points[b]));
+}
+/**
+ * Which way a roundabout is left that a route enters at one of its points and leaves at another, from the roads 40 m before and after it,
+ * as they bend close to it. Looks no further than `first` and `last`.
+ */
+function wayThrough(points: [number, number][], enters: number, leaves: number, first: number, last: number): number | null {
+  const away = (from: number, step: 1 | -1, end: number) => {
+    let i = from, meters = 0;
+    for (; i !== end && meters < 40; i += step) meters += metersBetween(...points[i], ...points[i + step]);
+    return meters > 3 ? points[i] : null;
+  };
+  const from = away(enters, -1, first), to = away(leaves, 1, last);
+  if (!from || !to) return null;
+  const turn = turnAngle(bearing(...from, ...points[enters]), bearing(...points[leaves], ...to));
+  if (Math.abs(turn) < 120) return turn;
+  // Turning back and leaving at once look the same from there. How far the circle was followed tells them apart.
+  let around = 0, came: number | null = null;
+  for (let i = enters; i < leaves; i++) {
+    if (metersBetween(...points[i], ...points[i + 1]) < 0.5) continue;
+    const goes = bearing(...points[i], ...points[i + 1]);
+    if (came !== null) around -= turnAngle(came, goes);
+    came = goes;
+  }
+  return around > 180 ? (turn > 0 ? turn - 360 : turn) : turn < 0 ? turn + 360 : turn;
 }
 const isLink = ({ l, i }: Spot) => (l.flags[i] & Flag.link) !== 0;
 const classOf = ({ l, i }: Spot) => l.roadClass[i];

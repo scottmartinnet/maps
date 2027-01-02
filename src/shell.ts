@@ -75,8 +75,13 @@ function picture(name: IconName): string {
     c.fillStyle = '#16304a';
     c.beginPath(); c.roundRect(0, 0, 144, 144, 32); c.fill();
     c.translate(18, 18); c.scale(4.5, 4.5);
-    c.strokeStyle = '#ff9f5a'; c.lineWidth = 2.2; c.lineCap = c.lineJoin = 'round';
-    for (const path of icon(name).querySelectorAll('path')) c.stroke(new Path2D(path.getAttribute('d')!));
+    c.strokeStyle = c.fillStyle = '#ff9f5a'; c.lineWidth = 2.2; c.lineCap = c.lineJoin = 'round';
+    for (const part of icon(name).children) {
+      const of = (key: string) => Number(part.getAttribute(key)), path = new Path2D(part.getAttribute('d') ?? undefined);
+      if (part.tagName === 'circle') path.arc(of('cx'), of('cy'), of('r'), 0, 2 * Math.PI);
+      c.globalAlpha = of('opacity') || 1;
+      if (part.hasAttribute('fill')) c.fill(path); else c.stroke(path);
+    }
     pictures.set(name, made = canvas.toDataURL('image/png').split(',')[1]);
   }
   return made;

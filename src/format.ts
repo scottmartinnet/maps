@@ -64,7 +64,7 @@ export const spoken = (text: string) => spokenNumber(text.replace(/\bI (\d)/g, '
   .replace(/\b(FM|RM|CR) (\d)/g, (_, k: string, n: string) => `${k[0]} ${k[1]} ${n}`).replace(/ [\/&] /g, ' and '));
 
 const TURN_ICONS: Record<Step['kind'], IconName> = {
-  start: 'start', arrive: 'pin', left: 'left', right: 'right', 'slight left': 'slightLeft', 'slight right': 'slightRight',
+  start: 'start', arrive: 'arrive', left: 'left', right: 'right', 'slight left': 'slightLeft', 'slight right': 'slightRight',
   'sharp left': 'sharpLeft', 'sharp right': 'sharpRight', straight: 'straight', 'keep left': 'slightLeft', 'keep right': 'slightRight', 'u-turn': 'turnaround', turnaround: 'turnaround',
   exit: 'slightRight', ramp: 'slightRight', merge: 'merge', roundabout: 'roundabout',
 };
@@ -76,7 +76,10 @@ export const laneIcon = (l: Lane, kind: Step['kind']): IconName => {
   const mine = l.use ? l.ways.find((w) => w.replace('_', ' ') === kind || LANE_ICONS[w] === TURN_ICONS[kind]) : undefined;
   return LANE_ICONS[mine ?? l.ways[0]] ?? 'straight';
 };
-export const stepIcon = (s: Step): IconName => (s.kind === 'arrive' && s.side ? (s.side === 'left' ? 'pinLeft' : 'pinRight') : TURN_ICONS[s.kind]);
+export const stepIcon = (s: Step): IconName => {
+  if (s.kind === 'arrive' && s.side) return s.side === 'left' ? 'arriveLeft' : 'arriveRight';
+  return s.kind === 'roundabout' && s.turn !== undefined ? `roundabout ${Math.round(s.turn / 15) * 15}` : TURN_ICONS[s.kind];
+};
 
 const ORDINALS = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth'];
 export const ordinal = (n: number) => ORDINALS[n - 1] ?? `${n}th`;
