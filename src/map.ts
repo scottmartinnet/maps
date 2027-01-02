@@ -9,7 +9,7 @@ import { colored, lineOffset, lineWidth, ordered, type RoadColors, widened } fro
 import { type About, type Offer, aboutPicture, onMap, zoomFor } from './aerial-tile.ts';
 import type { Made, Wanted } from './aerial-worker.ts';
 import Darkroom from './aerial-worker.ts?worker&inline';
-import { $, el } from './dom.ts';
+import { $, el, icon } from './dom.ts';
 import { type Spot, smoothPlaces } from './curve.ts';
 import { bearing } from './drive.ts';
 import { turnAngle } from './graph.ts';
@@ -322,6 +322,8 @@ const scale = new maplibre.ScaleControl({ unit: 'imperial' });
 map.addControl(scale, 'bottom-right');
 export const setScale = (units: Units) => scale.setUnit(units === 'km' ? 'metric' : 'imperial');
 map.addControl(new maplibre.NavigationControl(), 'bottom-right');
+// Its own icons look unlike those of the other buttons. The compass turns what is in it with the map.
+for (const [button, name] of [['zoom-in', 'add'], ['zoom-out', 'less'], ['compass', 'compass']] as const) $(`.maplibregl-ctrl-${button} .maplibregl-ctrl-icon`).append(icon(name));
 
 const lineFeature = (points: Point[], index: number) =>
   ({ type: 'Feature' as const, properties: { index }, geometry: { type: 'LineString' as const, coordinates: points } });

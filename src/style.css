@@ -103,8 +103,9 @@ summary { cursor: pointer; color: var(--dim); font-size: 13px; }
 .menu .about { display: block; text-decoration: none; min-height: calc(2lh + 14px); margin: 6px 0 -2px; padding: 8px 18px 6px; border-top: 1px solid var(--line); color: var(--dim); font-size: 13px; }
 .menu .about[href]:hover { background: var(--soft); }
 
-:is(.locate, .aerial) button { display: grid; place-items: center; color: var(--dim); }
-:is(.locate, .aerial) svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+:is(.locate, .aerial) button, #map .maplibregl-ctrl-icon { display: grid; place-items: center; color: var(--dim); }
+#map .maplibregl-ctrl-icon { background: none; }
+:is(.locate, .aerial, .maplibregl-ctrl-icon) svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 :is(.locate, .aerial) .on { color: var(--accent); }
 .aerial { position: relative; }
 /* The space to the button is a part of it, so that it stays while the mouse goes there. */
@@ -167,7 +168,6 @@ button:disabled { opacity: 0.5; }
 
 [data-dark] .maplibregl-ctrl-group { background: var(--card); }
 [data-dark] .maplibregl-ctrl-group button + button { border-color: var(--line); }
-[data-dark] .maplibregl-ctrl-group .maplibregl-ctrl-icon { filter: invert(.85); }
 [data-dark] .maplibregl-ctrl-attrib, [data-dark] .maplibregl-ctrl-scale { background: #14212db0; color: var(--text); border-color: var(--dim); }
 [data-dark] .maplibregl-ctrl-attrib a { color: inherit; }
 .maplibregl-popup-content { background: var(--card); }

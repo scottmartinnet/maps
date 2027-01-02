@@ -1,7 +1,7 @@
 import {
   type IconNode, ArrowLeft, ArrowUpDown, Briefcase, ChartLine, Check, ChevronLeft, ChevronRight, ChevronUp, Clock, Copy,
-  Flag, Globe, GripHorizontal, House, Layers, List, Locate, Maximize, NavigationVertical, Phone, Play, Plus, Route, Search,
-  Settings2, Share, Star, Volume, Volume2, VolumeX, X,
+  Flag, Globe, GripHorizontal, House, Layers, List, Locate, Maximize, Minus, NavigationVertical, Phone, Play, Plus, Route,
+  Search, Settings2, Share, Star, Volume, Volume2, VolumeX, X,
 } from 'lucide';
 
 export const $ = <T extends HTMLElement>(q: string) => document.querySelector<T>(q)!;
@@ -29,6 +29,7 @@ const ICONS = {
   done: Check,
   back: ArrowLeft,
   add: Plus,
+  less: Minus,
   grip: GripHorizontal,
   swap: ArrowUpDown,
   settings: Settings2,
