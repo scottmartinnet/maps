@@ -23,7 +23,7 @@ export interface Catalog { from: string; packs: Pack[] }
 export const STATE_FILES = ['roads', 'shortcuts', 'places'] as const;
 export const BACKGROUND = 'map.pmtiles';
 /** Raised when the files change in a way older versions of the app cannot read. */
-export const FORMAT = 6;
+export const FORMAT = 7;
 export const partBytes = (p: Part) => p.files.reduce((n, f) => n + f.bytes, 0);
 export const packBytes = (p: Pack) => p.parts.reduce((n, part) => n + partBytes(part), 0);
 /** Names one build of a map. */

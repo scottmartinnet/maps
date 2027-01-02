@@ -50,7 +50,7 @@ export class Engine {
   /** Everything that fits in this part of the map. If there is nothing, the closest elsewhere. */
   search(query: string, box: Box): Place[] {
     const near = { lon: (box[0] + box[2]) / 2, lat: (box[1] + box[3]) / 2 };
-    if (coordinates(query) || /^\d+\w?\s+\D/.test(query.trim())) return this.find(query, 10, near);
+    if (coordinates(query) || /\bnear\b/i.test(query) || this.places.isPoint(query, near)) return this.find(query, 10, near);
     const corners = this.cornersOf(query, 10, near);
     if (corners.length > 0) return corners;
     const here = this.places.within(query, box);

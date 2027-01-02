@@ -231,3 +231,34 @@ address|la|200 n spring st|spring|34.0537,-118.2427|0.4
 address|la|6925 hollywood blvd|hollywood|34.102,-118.341|0.4
 address|austin|411 elm st dallas|elm|32.7798,-96.8085|0.4
 address|cheyenne|200 w 24th st|24th|41.140,-104.820|0.6
+address|austin|500 w 2nd st suite 1900 austin|^500 west 2nd|30.2657,-97.7496|0.5
+address|austin|500 w 2nd st #1900|^500 west 2nd|30.2657,-97.7496|0.5
+address|nyc|350 5th ave fl 33 new york ny 10118|^350 5th ave|40.7484,-73.9857|0.4
+address|austin|1801 51st st|^1801 east 51st|30.302,-97.699|1
+address|austin|301 w second st|^301 west 2nd|30.2647,-97.7473|0.4
+address|nyc|350 fifth avenue|^350 5th ave|40.7484,-73.9857|0.4
+address|austin|9500 s ih 35|^9500 s.*35|30.163,-97.79|2
+address|austin|1607 san jacnto blvd|^1607 san jacinto|30.277,-97.736|0.5
+address|austin|3502 guadalupe st|^3502 guadalupe|30.302,-97.739|0.6
+address|austin|1100 congress ave austin tx 78701|^1100 congress|30.2747,-97.7404|0.6
+street|austin|south congress ave|^south congress ave|30.24,-97.755|6
+street|austin|rainey street|^rainey st|30.259,-97.739|1
+street|austin|6th street|6th street|30.267,-97.74|4
+street|austin|lamar blvd|lamar b|30.28,-97.75|12
+street|nyc|broadway|^broadway$|40.78,-73.97|10
+street|la|sunset blvd|sunset b|34.09,-118.3|15
+words|austin|university of texas|university of texas at austin|30.2849,-97.7341|1.5
+words|austin|kerville|^kerrville$|30.047,-99.14|6
+words|austin|homedepot|home depot|.|9
+words|austin|mc donalds|mcdonald|.|4
+words|austin|whole foods downtown|whole foods|30.2705,-97.753|1
+words|austin|target mueller|^target|30.308,-97.702|3
+words|austin|starbucks near barton springs|starbucks|30.262,-97.76|2
+words|austin|coffee near zilker park|coffee|cafe|30.267,-97.773|4
+words|austin|78704|^78704$|30.243,-97.765|4
+words|austin|78028|^78028$|30.05,-99.14|10
+kind|austin|pizza near me|pizza|.|2
+kind|austin|restaurants|restaurant|.|2
+kind|austin|pharmacies|pharmacy|.|3
+kind|austin|gas near me|gas station|.|3
+kind|austin|hardware store|doityourself|hardware$|hardware store|.|9

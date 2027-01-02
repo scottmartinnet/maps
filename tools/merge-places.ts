@@ -19,19 +19,9 @@ export const WORTH_LISTING = `confidence >= 0.7 AND coalesce(status, 'open') = '
   AND "group" IS NOT NULL AND "group" <> 'geographic_entities'
   AND ("group" <> 'services_and_business' OR coalesce(category, '') IN (${SERVICES.map((s) => `'${s}'`).join(', ')}))`;
 
-/** Kinds that people call something else. */
-const CALLED: Record<string, string> = { fuel: 'gas station', aerodrome: 'airport', books: 'bookstore', cinema: 'movie theater' };
-/** Other words to find a kind by. */
-const ALSO: Record<string, string> = {
-  'Gas station': 'fuel', Airport: 'aerodrome', Cafe: 'coffee shop', Supermarket: 'grocery store', Pharmacy: 'drugstore', 'Fast food': 'restaurant', Bank: 'atm',
-  'Movie theater': 'cinema', Hairdresser: 'salon barber', Hotel: 'motel lodging', Alcohol: 'liquor store', 'Car repair': 'mechanic auto shop', Convenience: 'store', Doityourself: 'hardware store',
-  'Charging station': 'ev charger', 'Post office': 'mail', 'Fitness centre': 'gym', Clothes: 'clothing store', Laundry: 'laundromat',
-};
-/** `cuisine` is what a restaurant serves, such as "pizza;italian". */
-export const kindWords = (kind: string, cuisine = '') => [ALSO[kind], cuisine.replaceAll(/[;_]/g, ' ')].filter(Boolean).join(' ');
 /** "fast_food" as "Fast food". */
 export function readable(tag: string): string {
-  const first = tag.split(';')[0], text = CALLED[first] ?? first.replaceAll('_', ' ');
+  const text = tag.split(';')[0].replaceAll('_', ' ');
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 /** "AUSTIN, TX" as "Austin". */
@@ -105,7 +95,7 @@ export function mergeOverture(
     }
     const p: NamedPlace = {
       name: o.name, address, area: areaOf(o.lon, o.lat), city, aliases: o.brand && o.brand !== o.name ? o.brand : '', operator: '',
-      fame: address ? -0.05 : -0.12, brand: brandFame(o.brand ?? o.name), kind: readable(o.category ?? ''), also: kindWords(readable(o.category ?? '')), phone, website, hours: '', lon: o.lon, lat: o.lat,
+      fame: address ? -0.05 : -0.12, brand: brandFame(o.brand ?? o.name), kind: readable(o.category ?? ''), also: '', phone, website, hours: '', lon: o.lon, lat: o.lat,
     };
     named.push(p);
     put(p, true);

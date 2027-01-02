@@ -15,3 +15,20 @@ export function words(text: string): string[] {
   const joined = plain.split(/[^a-z0-9-]+/).filter((w) => w.includes('-')).map((w) => w.replaceAll('-', ''));
   return [...plainStreet(plain.replace(/[^a-z0-9]+/g, ' ').replace(/\bsaint\b/g, 'st')).split(' '), ...joined].filter(Boolean);
 }
+
+/** Ways to say the same. */
+const SAME: Record<string, string> = {
+  centre: 'center', theatre: 'theater', mount: 'mt', fort: 'ft', brewing: 'brewery', colour: 'color', grey: 'gray', jewellery: 'jewelry', nite: 'night',
+  two: '2', three: '3', four: '4', five: '5', six: '6', seven: '7', eight: '8', nine: '9', ten: '10', eleven: '11', twelve: '12',
+  first: '1st', second: '2nd', third: '3rd', fourth: '4th', fifth: '5th', sixth: '6th', seventh: '7th', eighth: '8th', ninth: '9th', tenth: '10th',
+  __proto__: null as never,
+};
+/** A word without its plural, and with one spelling for those that have several. Not for showing. */
+function stem(w: string): string {
+  const same = SAME[w];
+  if (same || w.length < 4 || !w.endsWith('s') || /(?:ss|us|is|[^z]as)$/.test(w)) return same ?? w;
+  const one = w.length > 4 && w.endsWith('ies') ? `${w.slice(0, -3)}y` : w.replace(/(ch|sh|x)es$/, '$1').replace(/s$/, '');
+  return SAME[one] ?? one;
+}
+/** The words that places are listed by, and looked for. */
+export const indexWords = (text: string) => words(text).map(stem);

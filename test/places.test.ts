@@ -4,7 +4,9 @@ import { coordinates } from '../src/engine.ts';
 import { contains, joinRings, simplify } from '../tools/outlines.ts';
 import type { NamedPlace } from '../src/places-file.ts';
 import { cityName, mergeOverture, phoneNumber, webAddress } from '../tools/merge-places.ts';
-import { listed } from './town.ts';
+import { PlaceSearch } from '../src/places.ts';
+import { PlacesFile, encodePlaces } from '../src/places-file.ts';
+import { listed, whole } from './town.ts';
 import { isAbout, otherNames, popularity } from '../tools/fame.ts';
 import { isNamed } from '../tools/osm-select.ts';
 import { lettersOff } from '../src/source.ts';
@@ -114,7 +116,7 @@ test('searches one part of the map, and along a line', () => {
   assert.deepEqual(search.along('coffee', line), []);
 });
 test('prefers the city that was asked for', () => {
-  const s = listed([], [named('Depot', { city: 'Lake Dallas' }), named('Depot', { city: 'Dallas', lon: -97.9 })]);
+  const s = listed([], [named('Depot', { city: 'Lake Dallas' }), named('Depot', { city: 'Dallas', lon: -97.9 }), named('Dallas', { kind: 'City', lon: -97.9 })]);
   assert.equal(s.find('depot dallas', 1, { lon: -97.7, lat: 30.3 })[0].detail, 'Dallas');
 });
 test('takes the name of a city alone as the city', () => {
@@ -149,4 +151,61 @@ test('believes an entry only if it is about the place itself', () => {
 test('lists parks, but not other boundaries', () => {
   const kinds: Record<string, string>[] = [{ boundary: 'national_park' }, { boundary: 'protected_area', leisure: 'nature_reserve' }, { boundary: 'administrative' }, { boundary: 'administrative', place: 'town' }];
   assert.deepEqual(kinds.map((t) => !!isNamed({ name: 'X', ...t })), [true, true, false, true]);
+});
+
+const city = listed([
+  { name: 'Oak Trail', city: 'Kerr', list: [['2300', -97.7, 30.3]] },
+  { name: 'North Lamar Boulevard', city: 'Austin', list: [['100', -97.75, 30.3], ['110', -97.75, 30.301], ['120', -97.75, 30.302]] },
+  { name: 'East 2nd Street', city: 'Austin', list: [['8', -97.74, 30.26]] },
+  { name: 'Interstate Highway 35', city: 'Austin', list: [['900', -97.73, 30.28]] },
+], [
+  named('Kerr', { kind: 'City', fame: 0.5 }), named('Austin', { kind: 'City', fame: 0.8, lon: -97.74, lat: 30.27 }), named('Old Town', { kind: 'Neighbourhood', lon: -97.75, lat: 30.31 }),
+  named('Cafe Uno', { address: '77 Elm Ave Ste 4', city: 'Austin', kind: 'Cafe', lon: -97.751, lat: 30.311 }), named('Whole Foods', { kind: 'Supermarket', lon: -97.752, lat: 30.309 }),
+  named('McDonald\'s', { lon: -97.74, lat: 30.27 }), named('McDonald\'s', { lon: -97.73, lat: 30.27 }), named('University of Texas at Austin', { kind: 'University', lon: -97.735, lat: 30.285 }),
+]);
+const top = (q: string) => { const [p] = city.find(q, 1, { lon: -97.74, lat: 30.28 }); return p && [p.title, p.detail, p.kind].filter(Boolean).join('|'); };
+test('finds an address with the number of an apartment in it', () => {
+  for (const q of ['2300 Oak Trail N4 Kerr Texas', '2300 oak trl unit N4, Kerr, TX 78028', '2300 oak trail n 4 kerr']) assert.match(top(q), /^2300 Oak Trail\|Unit N4, Kerr$/i, q);
+  assert.equal(top('100 n lamar blvd suite 1900 austin'), '100 North Lamar Boulevard|Suite 1900, Austin');
+  assert.equal(top('100 lamar #12'), '100 North Lamar Boulevard|#12, Austin');
+});
+test('knows other ways to write a street', () => {
+  assert.equal(top('8 e second st'), '8 East 2nd Street|Austin');
+  for (const q of ['900 ih 35', '900 i-35', '900 interstate 35 austin']) assert.equal(top(q), '900 Interstate Highway 35|Austin', q);
+  assert.equal(top('100 n lamr blvd'), '100 North Lamar Boulevard|Austin');
+});
+test('says so when an address is worked out from the numbers next to it', () => {
+  assert.equal(top('114 n lamar blvd'), '114 North Lamar Boulevard|Austin|Approximate');
+  const [p] = city.find('114 n lamar blvd', 1);
+  assert.ok(Math.abs(p.lat - 30.3014) < 1e-5);
+  assert.equal(top('77 elm ave austin'), '77 Elm Ave|Austin');
+});
+test('finds a street without a number', () => {
+  assert.equal(top('lamar blvd'), 'North Lamar Boulevard|Austin|Street');
+  assert.ok(city.isPoint('lamar blvd') && city.isPoint('8 e second st') && !city.isPoint('cafe'));
+});
+test('understands "near", parts of town, plurals, and words written apart', () => {
+  assert.equal(top('cafe near old town'), 'Cafe Uno|77 Elm Ave Ste 4, Austin|Cafe');
+  assert.equal(top('cafes near me'), 'Cafe Uno|77 Elm Ave Ste 4, Austin|Cafe');
+  assert.equal(top('mc donalds'), "McDonald's");
+  assert.equal(top('university of texas'), 'University of Texas at Austin|University');
+});
+test('reads only what is close, and misses nothing by it', () => {
+  // Spread out without chance, so that it is the same each time.
+  const at = (i: number) => ({ lon: -100 + ((i * 0.754877) % 1) * 6, lat: 28 + ((i * 0.56984) % 1) * 5 });
+  const s = listed([], Array.from({ length: 6000 }, (_, i) => named(`Cafe ${i}`, { kind: i % 3 === 0 ? 'Cafe' : 'Florist', brand: i % 50 === 0 ? 0.5 : 0, ...at(i) })));
+  const off = (p: { lon: number; lat: number }, near: { lon: number; lat: number }) => Math.hypot((p.lon - near.lon) * Math.cos(near.lat * Math.PI / 180), p.lat - near.lat);
+  for (const near of [{ lon: -97.7, lat: 30.3 }, { lon: -99.9, lat: 28.1 }, { lon: -90, lat: 35 }]) {
+    const closest = Array.from({ length: 6000 }, (_, i) => i).filter((i) => i % 3 !== 0 && i % 50 !== 0).sort((a, b) => off(at(a), near) - off(at(b), near)).slice(0, 3).map((i) => `Cafe ${i}`);
+    assert.deepEqual(s.find('florist', 40, near).filter((p) => !/(?:50|00)$/.test(p.title)).slice(0, 3).map((p) => p.title), closest);
+  }
+  for (const i of [1234, 4321, 5999]) assert.equal(s.find(`cafe ${i}`, 1, { lon: -97.7, lat: 30.3 })[0].title, `Cafe ${i}`);
+});
+test('has one name for a kind, and more words to find it by', () => {
+  const s = listed([], [named('Big Box', { kind: 'Doityourself' }), named('Corner Shop', { kind: 'Hardware home and garden store' }), named('Hopworks', { kind: 'Brewery' })]), first = (q: string) => { const [p] = s.find(q, 1, { lon: -97.7, lat: 30.3 }); return p && `${p.title}, ${p.kind}`; };
+  assert.deepEqual(['hardware store', 'breweries', 'hopworks brewing'].map(first), ['Big Box, Hardware store', 'Hopworks, Brewery', 'Hopworks, Brewery']);
+});
+test('knows where a postal code is', () => {
+  const s = new PlaceSearch(new PlacesFile(whole(encodePlaces([], [named('Cafe')], 'TX', [['78701', [{ lon: -97.74, lat: 30.27, city: 'Austin' }, { lon: -97.741, lat: 30.271, city: 'Austin' }]]]))));
+  assert.deepEqual(s.find('78701', 1).map((p) => [p.title, p.detail]), [['78701', 'Austin, TX']]);
 });

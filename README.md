@@ -19,8 +19,8 @@ Once a map is installed, it works without a connection.
 - **Directions**: steps with lanes, exits and road names, and follow-up phrases such as "Then turn left". Position matching, rerouting
   and announcements are separate from the screen, so recorded drives can be replayed in tests.
 - **Voice**: the one the device is set to.
-- **Search**: places, addresses, street corners and categories, from an index inside the map files. Works in the current area or along
-  a route.
+- **Search**: places, addresses, streets, corners and categories, from an index inside the map files that is read nearest first. Works
+  in the current area, along a route, or near a place. Forgives misspellings and apartment numbers.
 - **Aerial pictures**: over 300 government sources, described in one JSON file. The sharpest and newest are picked for each area and
   reprojected on the device.
 - **Privacy**: no account. Searches and routes stay on the device, unless you turn on usage recording or report a problem.

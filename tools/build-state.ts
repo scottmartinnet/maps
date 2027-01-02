@@ -9,7 +9,7 @@ import { FORMAT } from '../src/pack.ts';
 import { type NamedPlace, type Street, encodePlaces } from '../src/places-file.ts';
 import { buildShortcuts, connectingRoads } from './build-shortcuts.ts';
 import { acrossRoads, buildGraph, classify, thingAt, type OsmRelation, type OsmWay, type Tags } from './graph-builder.ts';
-import { type OverturePlace, cityName, kindWords, mergeOverture, phoneNumber, readable, webAddress } from './merge-places.ts';
+import { type OverturePlace, cityName, mergeOverture, phoneNumber, readable, webAddress } from './merge-places.ts';
 import { Fame, factsAbout, fetchFame, isAbout, otherNames, townFame } from './fame.ts';
 import { type Ring, contains, joinRings, simplify } from './outlines.ts';
 import { Growing, NodeTable } from './node-table.ts';
@@ -43,7 +43,7 @@ function firstNode(way: number): number | undefined {
   while (lo < hi) { const mid = (lo + hi) >> 1; if (wayIds.data[mid] < way) lo = mid + 1; else hi = mid; }
   return wayIds.data[lo] === way ? wayNodes.data[lo] : undefined;
 }
-const addressTags = (t: Tags): Tags => ({ 'addr:housenumber': t['addr:housenumber'], 'addr:street': t['addr:street'], 'addr:city': t['addr:city'] });
+const addressTags = (t: Tags): Tags => ({ 'addr:housenumber': t['addr:housenumber'], 'addr:street': t['addr:street'], 'addr:city': t['addr:city'], 'addr:postcode': t['addr:postcode'] });
 /** Enough of an outline to find its middle. */
 const some = (refs: number[]) => refs.filter((_, i) => i % Math.ceil(refs.length / 24) === 0);
 let bbox: [number, number, number, number] = [0, 0, 0, 0], dataDate = '';
@@ -211,7 +211,7 @@ function belongs(CELL: number, reach: Record<string, number>) {
 const areaOf = belongs(0.002, { neighbourhood: 2500, suburb: 2500, quarter: 2500 });
 const cityOf = belongs(0.01, { city: 25000, town: 8000, village: 4000, hamlet: 2000 });
 
-const streets = new Map<string, Street>();
+const streets = new Map<string, Street>(), codes = new Map<string, { lon: number; lat: number; city: string }[]>();
 for (const p of addresses) {
   const at = p.ref === undefined ? p : nodes.get(p.ref);
   if (at?.lon === undefined || at.lat === undefined || !within(at.lon, at.lat)) continue;
@@ -219,6 +219,8 @@ for (const p of addresses) {
   let street = streets.get(key);
   if (!street) streets.set(key, street = { name, city, list: [] });
   street.list.push([p.tags['addr:housenumber'], at.lon, at.lat]);
+  const code = p.tags['addr:postcode']?.slice(0, 5) ?? '', list = codes.get(code);
+  if (list) list.push({ lon: at.lon, lat: at.lat, city }); else if (/^\d{5}$/.test(code)) codes.set(code, [{ lon: at.lon, lat: at.lat, city }]);
 }
 const places: NamedPlace[] = [], same = new Map<string, NamedPlace[]>();
 const settlements = new Map<string, NamedPlace[]>();
@@ -260,7 +262,7 @@ for (const { tags: t, lon: x, lat: y, outline, door, radius } of located) {
   const kind = /\bNational Park$/.test(t.name) && (t.boundary || t.leisure) ? 'National park' : readable(t[key] === 'yes' ? (key === 'building' || key === 'landuse' ? '' : key) : t[key]);
   const place: NamedPlace = {
     name: t.name, address, area: area === t.name ? '' : area, city: city === t.name ? '' : city, aliases, operator: t.operator ?? '', fame: known > 0 ? known : isMinor(t) ? -0.2 : 0, brand: fame.of(t['brand:wikidata']),
-    kind, also: kindWords(kind, t.cuisine), phone: phoneNumber(t.phone ?? t['contact:phone']), website: webAddress(t.website ?? t['contact:website']), hours: t.opening_hours ?? '', lon, lat, outline, door,
+    kind, also: (t.cuisine ?? '').replaceAll(/[;_]/g, ' '), phone: phoneNumber(t.phone ?? t['contact:phone']), website: webAddress(t.website ?? t['contact:website']), hours: t.opening_hours ?? '', lon, lat, outline, door,
   };
   const twin = about ? entries.get(t.wikidata) : undefined;
   if (twin) {
@@ -292,7 +294,7 @@ console.log(mergeOverture(places, state.half ? listed.filter((p) => within(p.lon
 progress('places built');
 
 // The files ----------------------------------------------------------------------------------------
-write('places', encodePlaces([...streets.values()], places, state.code));
+write('places', encodePlaces([...streets.values()], places, state.code, [...codes]));
 progress('places written');
 const counts = { addresses: addresses.length, streets: streets.size, named: places.length };
 for (const list of [addresses, named, boundaries, located, places, listed]) list.length = 0;
