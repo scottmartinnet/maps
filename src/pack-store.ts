@@ -1,4 +1,5 @@
 /** Maps kept in the browser's private file storage. Runs in the worker. */
+import { createSHA256 } from 'hash-wasm';
 import { FORMAT, type Pack, buildOf, partBytes, readLabel } from './pack.ts';
 import type { Source } from './source.ts';
 
@@ -86,13 +87,17 @@ export const add = (files: File[], progress: (bytes: number, of: number) => void
   let done = 0, told = 0;
   for (const { file, part, start } of wanted) {
     const folder = await dir.getDirectoryHandle(part.hash, { create: true });
+    // The same sum as in tools/build-pack.ts. A download that is not finished can have its full size already, with gaps in it.
+    const sum = (await createSHA256()).init().update(`${FORMAT}\n`);
     let from = start;
     for (const { name, bytes } of part.files) {
+      sum.update(`${name} ${bytes}\n`);
       const out = await (await folder.getFileHandle(name, { create: true })).createSyncAccessHandle();
       try {
         out.truncate(0);
         for (let at = 0; at < bytes; at += CHUNK) {
           const chunk = new Uint8Array(await file.slice(from + at, from + Math.min(at + CHUNK, bytes)).arrayBuffer());
+          sum.update(chunk);
           let wrote = 0;
           try { wrote = out.write(chunk, { at }); } catch (e) { throw (e as Error).name === 'QuotaExceededError' ? full() : e; }
           if (wrote !== chunk.length) throw full();
@@ -102,6 +107,10 @@ export const add = (files: File[], progress: (bytes: number, of: number) => void
         out.flush();
       } finally { out.close(); }
       from += bytes;
+    }
+    if (!sum.digest('hex').startsWith(part.hash)) {
+      await dir.removeEntry(part.hash, { recursive: true });
+      throw new Error(`${file.name} is not complete. Wait until its download is finished, or download it again.`);
     }
     await write(folder, WHOLE, '');
   }
