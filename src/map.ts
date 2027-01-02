@@ -4,6 +4,7 @@ import { layers, namedFlavor } from '@protomaps/basemaps';
 import { FileSource, PMTiles } from 'pmtiles';
 import { opened } from './back.ts';
 import { MARKINGS_ZOOM, markingImage, markingLayers } from './marking-layers.ts';
+import { placeImage, withIcons } from './place-icons.ts';
 import { MEDIUM, NAMES, fontsReady, inOurFont, readable, shieldImage } from './place-names.ts';
 import { colored, lineOffset, lineWidth, ordered, type RoadColors, widened } from './road-widths.ts';
 import { type About, type Offer, aboutPicture, onMap, zoomFor } from './aerial-tile.ts';
@@ -257,15 +258,15 @@ const marked = (id: string) => aerial !== 'on' && (!driving || id === 'markings-
 /** Buildings and built-up grounds, which are only blocks beside the road to a driver. Water and parks stay. */
 const BLOCKS = /^(buildings|address_label|landuse_(hospital|industrial|school|pedestrian|pier|zoo|aerodrome|runway))$/;
 function style(): maplibre.StyleSpecification {
-  const here = new URL('.', location.href).href, night = dark() && aerial !== 'on', look = night ? 'dark' : 'light', flavor = { ...namedFlavor(look), ...(night ? NIGHT : DAY) };
+  const night = dark() && aerial !== 'on', look = night ? 'dark' : 'light', flavor = { ...namedFlavor(look), ...(night ? NIGHT : DAY) };
   const [ground, ...plain] = layers('protomaps', flavor, { lang: 'en' });
   const time = night ? 'night' : 'day', drawn = (l: maplibre.LayerSpecification) => colored(widened(calmer(readable(l, NAMES[time]), NAMES[time].state)), ROADS[time]), dress = aerial === 'on' ? (l: maplibre.LayerSpecification) => overPictures(readable(l, NAMES[time])) : drawn;
-  const near = plain.map((l) => (l.id in STREET_NAMES && l.type === 'symbol' ? {
+  const near = plain.map((l) => withIcons(l, time)).map((l) => (l.id in STREET_NAMES && l.type === 'symbol' ? {
     ...l, minzoom: STREET_NAMES[l.id].from, paint: { ...l.paint, 'text-halo-width': 1.6 },
     layout: { ...l.layout, 'text-field': SHORT, 'text-font': MEDIUM, 'text-size': sizeOf(l.id, driving), 'symbol-spacing': APART },
   } : l) as typeof l);
   // Closer up, the world is only seen where nothing is drawn over it. Its names there give way to those of an installed map.
-  const far = layers('world', flavor, { lang: 'en' }).slice(1).filter((l) => (l.maxzoom ?? 24) > WORLD_ZOOM + 1).map(aerial === 'on' ? (l) => l : drawn)
+  const far = layers('world', flavor, { lang: 'en' }).slice(1).filter((l) => (l.maxzoom ?? 24) > WORLD_ZOOM + 1).map((l) => withIcons(l, time)).map(aerial === 'on' ? (l) => l : drawn)
     .map((l) => ({ ...l, id: `world_${l.id}`, minzoom: Math.max(l.minzoom ?? 0, WORLD_ZOOM + 1), layout: { ...l.layout, visibility: worldShown ? 'visible' : 'none' } }) as typeof l);
   const paint = markingLayers(night ? { road: ROADS.night.close, service: NIGHT.minor_service, edge: '#5a7389', white: '#8fa3b5', yellow: '#a08d4f', arrows: 0.6 } : { road: ROADS.day.close, service: DAY.minor_service, edge: '#a9bac7', white: '#fff', yellow: '#f5dc8c', arrows: 1 });
   const hidden = (list: maplibre.LayerSpecification[]) => list.map((l) => (marked(l.id) ? l : { ...l, layout: { ...l.layout, visibility: 'none' } }) as typeof l);
@@ -274,7 +275,6 @@ function style(): maplibre.StyleSpecification {
   const over = inOurFont([...far, ...ordered(near.map(dress), own)]).map(clear);
   return {
     version: 8,
-    sprite: `${here}basemap/sprites/v4/${look}`,
     sources: {
       protomaps: { type: 'vector', tiles: ['installed://{z}/{x}/{y}'], maxzoom: 14 },
       markings: { type: 'vector', tiles: ['markings://{z}/{x}/{y}'], minzoom: MARKINGS_ZOOM, maxzoom: MARKINGS_ZOOM },
@@ -306,7 +306,7 @@ export const map = new maplibre.Map({
   zoomLevelsToOverscale: undefined, style: { version: 8, sources: {}, layers: [] },
 });
 map.on('move', showWorld);
-map.setMissingStyleImageResolver((id) => { const made = markingImage(id) ?? shieldImage(id); if (made && !map.hasImage(id)) map.addImage(id, made.data, made.options); });
+map.setMissingStyleImageResolver((id) => { const made = markingImage(id) ?? shieldImage(id) ?? placeImage(id); if (made && !map.hasImage(id)) map.addImage(id, made.data, made.options); });
 /** Names those whose pictures or map are on the screen. */
 const credits = el('div', { className: 'maplibregl-ctrl maplibregl-ctrl-attrib' });
 const link = (textContent: string, href: string) => el('a', { textContent, href, target: '_blank', rel: 'noopener' });

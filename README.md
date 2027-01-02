@@ -106,6 +106,7 @@ are missing, slow or closed to other sites. `node tools/aerial.ts score` tells h
   about use, placed with [Proj4js](https://github.com/proj4js/proj4js) (MIT)
 - Opening hours: [opening_hours.js](https://github.com/opening-hours/opening_hours.js) (LGPL-3.0)
 - Button icons: [Lucide](https://lucide.dev) (ISC)
+- Icons of places: [Maki](https://github.com/mapbox/maki) and [Temaki](https://github.com/rapideditor/temaki) (CC0)
 - Font: Figtree (SIL Open Font License)
 
 ## License

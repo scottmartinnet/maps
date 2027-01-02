@@ -24,8 +24,8 @@ const LAYOUTS: Record<string, object> = {
     'icon-image': ['concat', 'shield-', ['match', ['get', 'network'], 'US:I', 'interstate', 'US:US', 'us', 'other'], '-', LENGTH],
     // The interstates first, then the other highways through more than one state.
     'symbol-sort-key': ['match', ['get', 'network'], 'US:I', 0, 'US:US', 1, 2],
-    // The map centers letters with their tails, which numbers do not have, so these would be too low.
-    'icon-size': 1, 'text-size': 11, 'text-font': MEDIUM, 'text-offset': [0, -0.07],
+    // The map centers letters with their tails, which numbers do not have, so these would be too low. On an interstate they belong in the middle of the blue.
+    'icon-size': 1, 'text-size': 11, 'text-font': MEDIUM, 'text-offset': ['match', ['get', 'network'], 'US:I', ['literal', [0, 0.02]], ['literal', [0, -0.07]]],
   },
 };
 /** A layer of the map with its names as they should look. Others stay as they are. */
