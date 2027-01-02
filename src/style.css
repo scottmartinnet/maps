@@ -144,7 +144,9 @@ summary { cursor: pointer; color: var(--dim); font-size: 13px; }
 .window .note:empty, .window progress[hidden] { display: none; }
 .window .map:last-child { border: 0; }
 .window .newer { margin-bottom: 6px; padding: 12px 14px; border: 0; border-radius: 10px; background: var(--tint); }
-.window progress { width: 100%; margin: 8px 0; accent-color: var(--fill); }
+.window .installing { display: flex; align-items: center; gap: 10px; }
+.window .installing [hidden] { display: none; }
+.window progress { flex: 1; margin: 8px 0; accent-color: var(--fill); }
 .window .row { margin: 10px 0; }
 .settings { height: min(600px, 100dvh - 48px); }
 .settings h2 { font-size: 15px; margin: 22px 0 6px; }

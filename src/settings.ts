@@ -136,16 +136,15 @@ export function prepareSettings(store: Store, maps: MapsPanel, changed: () => vo
     body.replaceChildren(...TABS[tab]());
   }
   /** Not while maps are being added: that goes on until it is done. */
-  const leave = () => { if (!maps.busy()) box.close(); };
+  const leave = () => box.close();
   const close = button('', leave, 'icon');
   close.ariaLabel = 'Close settings';
   close.append(icon('close'));
   box.append(el('header', {}, el('h2', { textContent: 'Settings' }), close), tabs, body);
   let closed = () => {};
   // Going back meanwhile leaves it open.
-  const open = () => { closed = opened(() => { if (maps.busy()) open(); else box.close(); }); };
+  const open = () => { closed = opened(() => box.close()); };
   box.onclose = () => closed();
-  box.oncancel = (e) => { if (maps.busy()) e.preventDefault(); };
   box.onclick = (e) => { if (e.target === box) leave(); };
   // Not to the map behind it.
   box.onkeydown = (e) => e.stopPropagation();

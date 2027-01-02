@@ -1,18 +1,17 @@
 /** Maps kept in the browser's private file storage. Runs in the worker. */
-import { createSHA256 } from 'hash-wasm';
-import { FORMAT, type Pack, buildOf, partBytes, readLabel } from './pack.ts';
+import { FORMAT, type Pack, type Part, buildOf, downloadBytes, places } from './pack.ts';
 import type { Source } from './source.ts';
 
 /**
  * Each build of a map is described by a file such as "texas@20261227.json". Each part has a folder named by its hash, so that
- * builds share the parts that are the same. A folder without WHOLE is unfinished.
+ * builds share the parts that are the same. A folder without WHOLE is unfinished, and has in DONE how many pieces are there.
  */
-const WHOLE = 'whole', CHUNK = 8e6;
+const WHOLE = 'whole', DONE = 'done';
 const root = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('packs', { create: true });
 /** Only one tab at a time changes what is stored. */
 const LOCK = 'maps';
 
-export interface Stored { pack: Pack; /** The hashes of the parts still to be added. */ missing: string[] }
+export interface Stored { pack: Pack; /** The hashes of the parts still to be added. */ missing: string[]; /** Bytes of their downloads that are there already. */ arrived: number }
 
 const names = async (dir: FileSystemDirectoryHandle) => { const list: string[] = []; for await (const n of dir.keys()) list.push(n); return list; };
 async function write(dir: FileSystemDirectoryHandle, name: string, text: string) {
@@ -22,6 +21,10 @@ async function write(dir: FileSystemDirectoryHandle, name: string, text: string)
 async function isWhole(dir: FileSystemDirectoryHandle, hash: string): Promise<boolean> {
   try { await (await dir.getDirectoryHandle(hash)).getFileHandle(WHOLE); return true; } catch { return false; }
 }
+/** How many pieces of an unfinished part are there. */
+const piecesIn = async (folder: FileSystemDirectoryHandle | null) => Number(await folder?.getFileHandle(DONE).then(async (f) => (await f.getFile()).text()).catch(() => 0) ?? 0);
+/** Bytes of the first `k` pieces of a download. */
+const sizeOf = (p: Part, k: number) => (k === 0 ? [] : p.chunks).slice(0, k).reduce((n, c) => n + c, 0);
 /** All builds of which something is stored. */
 export async function stored(): Promise<Stored[]> {
   const dir = await root();
@@ -30,7 +33,9 @@ export async function stored(): Promise<Stored[]> {
   }));
   const list = await Promise.all(packs.filter((p) => p?.format === FORMAT).map(async (pack) => {
     const whole = await Promise.all(pack!.parts.map((part) => isWhole(dir, part.hash)));
-    return { pack: pack!, missing: pack!.parts.filter((_, i) => !whole[i]).map((p) => p.hash) };
+    const lacking = pack!.parts.filter((_, i) => !whole[i]);
+    const arrived = await Promise.all(lacking.map(async (p) => sizeOf(p, await piecesIn(await dir.getDirectoryHandle(p.hash).catch(() => null)))));
+    return { pack: pack!, missing: lacking.map((p) => p.hash), arrived: arrived.reduce((n, b) => n + b, 0) };
   }));
   return list.sort((a, b) => a.pack.name.localeCompare(b.pack.name));
 }
@@ -73,45 +78,89 @@ async function sweep(unwanted = '') {
 export const tidy = () => navigator.locks.request(LOCK, { ifAvailable: true }, async (lock) => { if (lock) await sweep(); });
 export const remove = (id: string) => navigator.locks.request(LOCK, () => sweep(id));
 
-const full = () => new Error('There is no room for more. The files added so far are kept.');
-/**
- * Copies downloaded files into the browser. All are looked at before the first is copied. Whether they fit shows only while writing:
- * browsers do not tell how much room there really is.
- */
-export const add = (files: File[], progress: (bytes: number, of: number) => void) => navigator.locks.request(LOCK, { ifAvailable: true }, async (lock) => {
-  if (!lock) throw new Error('Maps are already being added in another tab.');
-  const dir = await root(), read = await Promise.all(files.map(async (file) => ({ file, ...await readLabel(file) })));
-  const found = [...new Map(read.map((r) => [r.part.hash, r])).values()], there = await Promise.all(found.map((f) => isWhole(dir, f.part.hash)));
-  const wanted = found.filter((_, i) => !there[i]), total = wanted.reduce((n, w) => n + partBytes(w.part), 0);
-  for (const { pack } of found) await write(dir, `${buildOf(pack)}.json`, JSON.stringify(pack));
-  let done = 0, told = 0;
-  for (const { file, part, start } of wanted) {
-    const folder = await dir.getDirectoryHandle(part.hash, { create: true });
-    // The same sum as in tools/build-pack.ts. A download that is not finished can have its full size already, with gaps in it.
-    const sum = (await createSHA256()).init().update(`${FORMAT}\n`);
-    let from = start;
-    for (const { name, bytes } of part.files) {
-      sum.update(`${name} ${bytes}\n`);
-      const out = await (await folder.getFileHandle(name, { create: true })).createSyncAccessHandle();
+/** For what has no use in being tried again. */
+class Final extends Error {}
+const full = () => new Final('There is no room for more. What has arrived is kept.');
+/** Milliseconds to wait before trying again, each time nothing arrives. */
+const WAITS = [1000, 2000, 4000, 8000, 15000, 30000];
+/** A connection that brings nothing for this long is dead. */
+const SILENCE = 30000;
+let stopper = new AbortController();
+/** Ends the install. What has arrived is kept. */
+export const stop = () => stopper.abort();
+
+async function unzip(piece: Uint8Array<ArrayBuffer>): Promise<Uint8Array> {
+  return new Uint8Array(await new Response(new Blob([piece]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+}
+/** The pieces of a download from number `k` on, still compressed. */
+async function* fetchPieces(url: string, chunks: number[], k: number): AsyncGenerator<Uint8Array<ArrayBuffer>> {
+  const from = chunks.slice(0, k).reduce((n, c) => n + c, 0), dead = new AbortController();
+  let timer = setTimeout(() => dead.abort(), SILENCE);
+  try {
+    const answer = await fetch(url, { headers: { Range: `bytes=${from}-` }, cache: 'no-store', signal: AbortSignal.any([dead.signal, stopper.signal]) });
+    if (answer.status === 404) throw new Final('This map is no longer on offer. Open the app again to see the newest ones.');
+    if (answer.status !== 206 && !(answer.ok && from === 0)) throw new Error(`The server answered ${answer.status}`);
+    let piece = new Uint8Array(chunks[k]), filled = 0;
+    const reader = answer.body!.getReader();
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) return;
+      clearTimeout(timer);
+      for (let at = 0; at < value.length;) {
+        const take = Math.min(value.length - at, piece.length - filled);
+        piece.set(value.subarray(at, at + take), filled);
+        at += take; filled += take;
+        if (filled < piece.length) continue;
+        yield piece;
+        if (++k === chunks.length) return;
+        piece = new Uint8Array(chunks[k]); filled = 0;
+      }
+      timer = setTimeout(() => dead.abort(), SILENCE);
+    }
+  } finally { clearTimeout(timer); dead.abort(); }
+}
+async function installPart(folder: FileSystemDirectoryHandle, part: Part, url: string, arrived: (bytes: number) => void) {
+  let k = await piecesIn(folder);
+  arrived(sizeOf(part, k));
+  const files = new Map<string, FileSystemSyncAccessHandle>();
+  try {
+    for (const { name } of part.files) files.set(name, await (await folder.getFileHandle(name, { create: true })).createSyncAccessHandle());
+    for (let tries = 0; k < part.chunks.length;) {
       try {
-        out.truncate(0);
-        for (let at = 0; at < bytes; at += CHUNK) {
-          const chunk = new Uint8Array(await file.slice(from + at, from + Math.min(at + CHUNK, bytes)).arrayBuffer());
-          sum.update(chunk);
-          let wrote = 0;
-          try { wrote = out.write(chunk, { at }); } catch (e) { throw (e as Error).name === 'QuotaExceededError' ? full() : e; }
-          if (wrote !== chunk.length) throw full();
-          done += chunk.length;
-          if (performance.now() - told > 200) { told = performance.now(); progress(done, total); }
+        for await (const piece of fetchPieces(url, part.chunks, k)) {
+          const bytes = await unzip(piece);
+          for (const { name, at, from, to } of places(part, k)) {
+            const file = files.get(name)!;
+            let wrote = 0;
+            try { wrote = file.write(bytes.subarray(from, to), { at }); } catch (e) { throw (e as Error).name === 'QuotaExceededError' ? full() : e; }
+            if (wrote !== to - from) throw full();
+            file.flush();
+          }
+          await write(folder, DONE, String(++k));
+          tries = 0;
+          arrived(piece.length);
         }
-        out.flush();
-      } finally { out.close(); }
-      from += bytes;
+      } catch (e) {
+        if (stopper.signal.aborted) throw new Error('Stopped. What has arrived is kept.');
+        if (e instanceof Final) throw e;
+      }
+      if (k === part.chunks.length) break;
+      if (tries === WAITS.length) throw new Error('The connection was lost. What has arrived is kept.');
+      await new Promise((go) => { setTimeout(go, WAITS[tries++]); });
     }
-    if (!sum.digest('hex').startsWith(part.hash)) {
-      await dir.removeEntry(part.hash, { recursive: true });
-      throw new Error(`${file.name} is not complete. Wait until its download is finished, or download it again.`);
-    }
-    await write(folder, WHOLE, '');
+  } finally { for (const f of files.values()) f.close(); }
+  await write(folder, WHOLE, '');
+}
+/** Downloads maps from the address `from` and installs them, from where it stopped the last time. Whether they fit shows only while writing: browsers do not tell how much room there really is. */
+export const install = (packs: Pack[], from: string, progress: (bytes: number, of: number) => void) => navigator.locks.request(LOCK, { ifAvailable: true }, async (lock) => {
+  if (!lock) throw new Error('Maps are already being installed in another tab.');
+  stopper = new AbortController();
+  const dir = await root(), wanted: Part[] = [];
+  for (const pack of packs) {
+    await write(dir, `${buildOf(pack)}.json`, JSON.stringify(pack));
+    for (const part of pack.parts) if (!await isWhole(dir, part.hash)) wanted.push(part);
   }
+  const total = wanted.reduce((n, p) => n + downloadBytes(p), 0);
+  let done = 0;
+  for (const part of wanted) await installPart(await dir.getDirectoryHandle(part.hash, { create: true }), part, from + part.file, (bytes) => progress(done += bytes, total));
 });

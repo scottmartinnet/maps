@@ -1,7 +1,7 @@
 /// <reference lib="webworker" />
 import { Engine } from './engine.ts';
 import { BACKGROUND, type Pack, STATE_FILES } from './pack.ts';
-import { add, packFile, packSource, remove, stored, tidy } from './pack-store.ts';
+import { install, packFile, packSource, remove, stop, stored, tidy } from './pack-store.ts';
 import { type Box, type Place, PlaceSearch } from './places.ts';
 import { PlacesFile } from './places-file.ts';
 import type { Avoid } from './preferences.ts';
@@ -23,12 +23,12 @@ async function load(packs: Pack[]): Promise<Engine> {
 }
 
 const api = {
-  stored, tidy, remove,
+  stored, tidy, remove, stop,
   /** The background maps, which can be drawn at once. */
   background: (packs: Pack[]): Promise<File[]> => Promise.all(packs.map((p) => packFile(p, BACKGROUND))),
   /** Opens the rest of the maps. Questions asked in the meantime wait for it. */
   async open(packs: Pack[]) { ready = load(packs); await ready; },
-  add: (files: File[]) => add(files, (progress, of) => postMessage({ progress, of })),
+  install: (packs: Pack[], from: string) => install(packs, from, (progress, of) => postMessage({ progress, of })),
   markings: async (tile: TileId) => (await open()).markings(tile),
   find: async (query: string, limit: number, near: { lon: number; lat: number }) => (await open()).find(query, limit, near),
   namedAt: async (name: string, lon: number, lat: number) => (await open()).namedAt(name, lon, lat),

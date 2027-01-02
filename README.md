@@ -27,17 +27,11 @@ Once a map is installed, it works without a connection.
 
 ## Install a map
 
-The country comes in eight regions, from about 1 to 3.7 GB each. Everything together is 19 GB.
+The country comes in eight regions. Open **Settings → Maps** and press **Install** on the one you need. Keep the app open until it is
+done. If the connection is lost or you stop it, **Continue** goes on from there.
 
-1. Open **Settings → Maps** and download a region. On a computer, **Everything** downloads them all; allow the browser to
-   download multiple files if it asks.
-2. When the downloads are finished, choose **Add from files** and select them all.
-3. The maps are now copied into the browser, so the downloaded files can be deleted.
-
-The files are also on the [releases page](https://github.com/scottmartinnet/maps/releases/tag/maps). To get them all with
-[GitHub's command line tool](https://cli.github.com):
-
-    gh release download maps --repo scottmartinnet/maps
+The files come from a [dataset on Hugging Face](https://huggingface.co/datasets/scottmartinnet1/maps), which sees your IP address and
+which maps you install.
 
 ## Privacy
 
@@ -65,7 +59,7 @@ a copy of this app needs [a store of its own](tools/usage-store): change or empt
 and so are finished states, so running it again only does what is left. States are built as many at once as there are cores
 and memory for: the largest takes about 8 GB. `npm run pack south-central` builds one region; they are listed in
 `tools/regions.ts`. `npm run publish-maps` uploads the maps that
-are built to a GitHub release, and writes the list of them that the site offers to `public/maps.json`. GitHub builds and publishes all
+are built to Hugging Face, and writes the list of them that the site offers to `public/maps.json`. GitHub builds and publishes all
 of them by itself every three months (`.github/workflows/maps.yml`).
 
 `public/world.pmtiles` is the coarse map of the world that shows where no map is installed. `node tools/build-world.ts`
@@ -75,7 +69,7 @@ makes it anew.
 
 `android` is a small app around the site, for what a page cannot do: directions that go on with the screen off or behind other apps,
 the next turn in a notification and on the lock screen, and a small map over other apps. The page is the same, and is kept on the
-device after it has been opened once. Maps have to be added in the app too, as it does not see those of the browser.
+device after it has been opened once. Maps have to be installed in the app too, as it does not see those of the browser.
 
 To install or update it, open [maps.apk](https://github.com/scottmartinnet/maps/releases/download/android/maps.apk) on the phone. It is
 built by `.github/workflows/android.yml` whenever `android` changes on the main branch.

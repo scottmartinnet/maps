@@ -1,7 +1,8 @@
 /**
  * Puts the maps built on this computer on offer to everyone: npm run publish-maps
- * The files go to the release "maps" of this repository on GitHub, and the list of them to public/maps.json. Commit and push that
- * afterwards: only then does the site offer them. A map that has lost much since the last time is refused, unless with --anyway.
+ * The files go to the dataset STORE on Hugging Face, which lets web pages read them, and the list of them to public/maps.json. Commit
+ * and push that afterwards: only then does the site offer them. A map that has lost much since the last time is refused, unless with
+ * --anyway. It needs the `hf` program (pip install huggingface_hub), signed in to an account that may write there.
  *
  * GitHub does the same every three months (.github/workflows/maps.yml), in two steps: --upload for the files of a region, where it was
  * built, and --list <catalog.json ...> for the list, once all are there.
@@ -11,11 +12,20 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { type Catalog, FORMAT, type Pack } from '../src/pack.ts';
 import { regionIds } from './regions.ts';
 
-const RELEASE = 'maps', LIST = 'public/maps.json', BUILT = 'data/packs/catalog.json';
-const gh = (...args: string[]) => execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim();
+const STORE = 'scottmartinnet1/maps', LIST = 'public/maps.json', BUILT = 'data/packs/catalog.json';
+const SITE = `https://huggingface.co/datasets/${STORE}/resolve/main/`;
+const hf = (...args: string[]) => execFileSync('hf', args, { stdio: 'inherit' });
+/** Several regions are uploaded at once, and now and then one is turned away. */
+async function patiently(act: () => void) {
+  for (let left = 5; ; left--) try { act(); return; } catch (e) { if (left === 0) throw e; await new Promise((go) => { setTimeout(go, 20_000 + Math.random() * 40_000); }); }
+}
 const read = (path: string): Pack[] => (existsSync(path) ? (JSON.parse(readFileSync(path, 'utf8')) as Catalog).packs : []);
 const filesOf = (packs: Pack[]) => packs.flatMap((p) => p.parts.map((part) => part.file));
-const uploaded = () => new Set(gh('release', 'view', RELEASE, '--json', 'assets', '--jq', '.assets[] | select(.state == "uploaded") | .name').split('\n').filter(Boolean));
+async function uploaded(): Promise<Set<string>> {
+  const answer = await fetch(`https://huggingface.co/api/datasets/${STORE}/tree/main`);
+  if (!answer.ok) throw new Error(`${STORE} cannot be read: ${answer.status}`);
+  return new Set((await answer.json() as { path: string }[]).map((f) => f.path));
+}
 
 /** The newest map of each region that this version of the app can use. */
 export function newest(packs: Pack[]): Pack[] {
@@ -29,32 +39,35 @@ export function losses(before: Pack | undefined, now: Pack): string[] {
     .map(([name, bytes]) => `${name} was ${(bytes / 1e6).toFixed(1)} MB and is ${((have.get(name) ?? 0) / 1e6).toFixed(1)} MB`);
 }
 
-function upload(packs: Pack[], anyway: boolean) {
+/** Maps whose files are as listed before keep that entry: the same files, compressed again, could come in pieces of other sizes. */
+export function asBefore(before: Pack[], built: Pack[]): Pack[] {
+  const had = new Map(before.flatMap((p) => p.parts.map((part) => [part.file, part])));
+  return built.map((p) => ({ ...p, parts: p.parts.map((part) => had.get(part.file) ?? part) }));
+}
+
+async function upload(packs: Pack[], anyway: boolean) {
   if (packs.length === 0) throw new Error('No maps are built yet. Use npm run pack <region> first.');
   const before = read(LIST), lost = packs.flatMap((p) => losses(before.find((b) => b.id === p.id), p));
   if (lost.length > 0 && !anyway) throw new Error(`Not published, as something seems to be missing: ${lost.join('; ')}`);
-  const releases = gh('release', 'list', '--json', 'tagName', '--jq', '.[].tagName').split('\n');
-  if (!releases.includes(RELEASE)) gh('release', 'create', RELEASE, '--title', 'Maps', '--notes', 'Map files for the app. Get them from its settings. Map data © OpenStreetMap contributors (ODbL) and Overture Maps Foundation.');
-  const there = uploaded();
-  for (const f of filesOf(packs)) {
-    if (there.has(f)) continue;
-    console.log(`Uploading ${f}`);
-    gh('release', 'upload', RELEASE, `data/packs/${f}`, '--clobber');
-  }
+  const there = await uploaded(), listed = new Set(filesOf(before));
+  for (const f of filesOf(packs)) if (!there.has(f) || !listed.has(f)) await patiently(() => hf('upload', STORE, `data/packs/${f}`, f, '--type', 'dataset', '--commit-message', f));
 }
-function list(built: Pack[]) {
-  const before = read(LIST), packs = newest([...before, ...built]), there = uploaded(), missing = filesOf(packs).filter((f) => !there.has(f));
+async function list(built: Pack[]) {
+  const there = await uploaded(), whole = (p: Pack) => filesOf([p]).every((f) => there.has(f)), missing = filesOf(built).filter((f) => !there.has(f));
   if (missing.length > 0) throw new Error(`Not uploaded: ${missing.join(', ')}`);
-  const from = `https://github.com/${gh('repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner')}/releases/download/${RELEASE}/`;
-  writeFileSync(LIST, JSON.stringify({ from, packs } satisfies Catalog));
-  // The site offers the files of the list before until the new list is pushed. Those from earlier ones can go. One that GitHub fails to remove goes the next time.
-  const keep = new Set(filesOf([...packs, ...before]));
-  for (const f of there) if (!keep.has(f)) try { gh('release', 'delete-asset', RELEASE, f, '--yes'); } catch { console.log(`Could not remove ${f}`); }
+  const before = read(LIST).filter(whole), packs = newest([...before, ...asBefore(before, built)]);
+  writeFileSync(LIST, JSON.stringify({ from: SITE, packs } satisfies Catalog));
+  // The site offers the files of the list before until the new list is pushed. Those from earlier ones can go. What cannot be removed now goes the next time.
+  const keep = new Set(filesOf([...packs, ...before])), old = [...there].filter((f) => f.endsWith('.maps') && !keep.has(f));
+  try {
+    if (old.length > 0) hf('repos', 'delete-files', STORE, ...old, '--type', 'dataset');
+    hf('upload', STORE, 'tools/maps-card.md', 'README.md', '--type', 'dataset', '--commit-message', 'About these files');
+  } catch (e) { console.log(`Could not tidy up: ${(e as Error).message}`); }
   console.log(`${LIST} is ready. Commit and push it to offer these maps.`);
 }
 
 if (import.meta.main) {
   const args = process.argv.slice(2), named = args.filter((a) => !a.startsWith('--'));
-  if (!args.includes('--list')) upload(read(BUILT), args.includes('--anyway'));
-  if (!args.includes('--upload')) list((named.length > 0 ? named : [BUILT]).flatMap(read));
+  if (!args.includes('--list')) await upload(read(BUILT), args.includes('--anyway'));
+  if (!args.includes('--upload')) await list((named.length > 0 ? named : [BUILT]).flatMap(read));
 }

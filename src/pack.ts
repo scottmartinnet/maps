@@ -17,6 +17,8 @@ export interface Part {
   /** What to call it, and what its download is called. */
   name: string; file: string;
   files: { name: string; bytes: number }[];
+  /** How many bytes each piece of the download has. */
+  chunks: number[];
 }
 /** The maps on offer. `from` is where the downloads are: their addresses start with it. */
 export interface Catalog { from: string; packs: Pack[] }
@@ -29,27 +31,19 @@ export const packBytes = (p: Pack) => p.parts.reduce((n, part) => n + partBytes(
 /** Names one build of a map. */
 export const buildOf = (p: Pack) => `${p.id}@${p.version}`;
 
-/** A download starts with these letters, the length of the label, and the label. The part's files follow, one after the other. */
-const MARK = 'MAPS';
-export interface PartLabel { pack: Pack; hash: string }
-export function encodeLabel(label: PartLabel): Uint8Array {
-  const text = new TextEncoder().encode(JSON.stringify(label)), out = new Uint8Array(8 + text.length);
-  out.set(new TextEncoder().encode(MARK));
-  new DataView(out.buffer).setUint32(4, text.length, true);
-  out.set(text, 8);
-  return out;
-}
-/** Reads the label of a downloaded file. Throws, in words for the user, if it is not a whole map file for this version of the app. */
-export async function readLabel(file: File): Promise<{ pack: Pack; part: Part; start: number }> {
-  const head = new Uint8Array(await file.slice(0, 8).arrayBuffer()), stranger = () => new Error(`${file.name} is not a map for this app.`);
-  if (head.length < 8 || new TextDecoder().decode(head.subarray(0, 4)) !== MARK) throw stranger();
-  const start = 8 + new DataView(head.buffer).getUint32(4, true), whole = () => new Error(`${file.name} is not complete. Download it again.`);
-  if (file.size < start) throw whole();
-  let label: PartLabel;
-  try { label = JSON.parse(await file.slice(8, start).text()) as PartLabel; } catch { throw stranger(); }
-  if (label.pack?.format !== FORMAT) throw new Error(`${file.name} was made for another version of this app.`);
-  const part = label.pack.parts.find((p) => p.hash === label.hash);
-  if (!part) throw stranger();
-  if (file.size !== start + partBytes(part)) throw whole();
-  return { pack: label.pack, part, start };
+/**
+ * A download holds a part's files one after the other, in pieces of CHUNK bytes (the last one may be shorter). Each piece is
+ * compressed by itself with gzip, so that an install can go on where it stopped, and a damaged piece is noticed.
+ */
+export const CHUNK = 8e6;
+export const downloadBytes = (p: Part) => p.chunks.reduce((n, c) => n + c, 0);
+/** Where piece `k` of a part goes: into which files, from which byte on, and which bytes of the piece. */
+export function places(p: Part, k: number): { name: string; at: number; from: number; to: number }[] {
+  const start = k * CHUNK, end = Math.min(start + CHUNK, partBytes(p));
+  let first = 0;
+  return p.files.flatMap(({ name, bytes }) => {
+    const a = Math.max(start, first), b = Math.min(end, first + bytes), at = a - first;
+    first += bytes;
+    return a < b ? [{ name, at, from: a - start, to: b - start }] : [];
+  });
 }

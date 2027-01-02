@@ -49,7 +49,8 @@ jobs:
   build:
     needs: shared
     permissions:
-      contents: write
+      contents: read
+      id-token: write # with which Hugging Face knows this workflow
     strategy:
       # One that fails does not stop the others.
       fail-fast: false
@@ -94,8 +95,10 @@ jobs:
       - name: Upload
         if: ${{ github.event_name == 'schedule' || inputs.publish }}
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: npm run publish-maps -- --upload
+          HF_OIDC_RESOURCE: datasets/scottmartinnet1/maps
+        run: |
+          pipx install huggingface_hub
+          npm run publish-maps -- --upload
       - uses: actions/upload-artifact@v4
         with:
           name: list-${{ matrix.region }}
@@ -111,6 +114,7 @@ jobs:
     permissions:
       contents: write
       actions: write
+      id-token: write
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -126,7 +130,11 @@ jobs:
         with:
           pattern: list-*
           path: data/lists
-      - run: npm run publish-maps -- --list data/lists/*/catalog.json
+      - env:
+          HF_OIDC_RESOURCE: datasets/scottmartinnet1/maps
+        run: |
+          pipx install huggingface_hub
+          npm run publish-maps -- --list data/lists/*/catalog.json
       - run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
