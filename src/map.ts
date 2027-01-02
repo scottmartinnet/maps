@@ -120,14 +120,16 @@ export function aboutAerial(at: maplibre.LngLat): Promise<About> | null {
   const seen = aerial === 'on' && seenAt(at);
   return seen ? aboutPicture(seen, at.lng, at.lat, async (url) => (await fetch(url, { signal: AbortSignal.timeout(8000) })).json()) : null;
 }
+let limit: number | null = null;
 /** The aerial view goes no closer than where a pixel of the picture in the middle is one of the screen. */
 async function limitZoom() {
   const at = map.getCenter(), spot = onMap(at.lng, at.lat);
   // From further out another one may be seen than from close up. Close up, one that has nothing there is not seen.
   const there = aerial === 'off' ? undefined : (map.getZoom() >= 16 && seenAt(at)) || (await develop({ view: { z: 22, box: [...spot, ...spot] } })).sources?.find((s) => !hidden.has(s.id));
-  if (aerial === 'off') map.setMaxZoom(null);
   // Moving to where the pictures are coarser does not push the map away.
-  else if (there) map.setMaxZoom(Math.max(map.getZoom(), zoomFor(there.pixel, map.getCenter().lat, devicePixelRatio)));
+  const most = aerial === 'off' ? null : there ? Math.max(map.getZoom(), zoomFor(there.pixel, map.getCenter().lat, devicePixelRatio)) : limit;
+  // Setting it draws the map again, after which it is at rest again and this is called once more.
+  if (most !== limit) map.setMaxZoom(limit = most);
 }
 /** The map stays until the pictures are there, so that nothing is empty for a moment. */
 function changeAerial() {
