@@ -42,9 +42,20 @@ export const markingLayers = (c: MarkingColors): { below: LayerSpecification[]; 
   ] as unknown as LayerSpecification[],
 });
 
+/**
+ * What is painted on the roads of the country, in feet, from "Standard Highway Signs" of the Federal Highway Administration, chapter 10.
+ * It has no arrows for turning around, or to both sides: those are put together from the others.
+ */
+const THROUGH = 'M-1.59-4.44L0-9.5 1.59-4.44 .48-5.39V0H-.48V-5.39Z', HEAD = 'M-1.59 5.06L0 0 1.59 5.06 .48 4.11H-.48Z',
+  TURN = 'M-5.57-5.44L-2.69-8-3.34-5.76-2.69-5.75C-.79-5.61 .22-4.6 .48-2.88V0H-.48V-1.93C-.67-3.27-1.34-4.1-2.69-4.17H-3.34L-3.01-1.93Z',
+  BRANCH = 'M-5.58-5.42L-2.71-7.97-3.35-5.74C-2.11-5.8-1.18-5.56-.48-4.94L0-4.9V-1.59H-.48C-.52-3.1-1.17-4.03-2.71-4.14H-3.35L-3.03-1.91Z',
+  RIDER = 'M.17-5.23L-.33-4.62-.72-3.72-.51-3.4-.13-4.26 .09-3.48-.48-3.09-.36-1.94-.02-2.19-.08-2.76 .22-2.97-.27-.96 .03-.72 .72-3.36ZM-.34-5.59V-5.56C-.34-5.42-.36-5.2-.17-5.2 .02-5.2 .01-5.42 0-5.56V-5.59H.1C.1-5.82-.04-6-.17-6-.3-6-.43-5.82-.43-5.59Z',
+  WHEEL = 'M0-2.56C-.47-2.56-.58-1.9-.58-1.27S-.41 0 0 0 .6-.68 .6-1.26 .43-2.56 0-2.56ZM0-2.04C-.21-2.04-.33-1.65-.33-1.27S-.2-.55-.02-.55 .33-.85 .33-1.27 .2-2.04 0-2.04Z';
+/** How wide a shaft is, and the pixels of a foot: a quarter larger than on the road, to be seen from above. */
+const SHAFT = 0.96, FOOT = (48 / 5) * 0.3048 * 1.25;
 /** Draws the pictures of these layers when they are first needed. Arrows are as high as 48 px, about 5 meters. */
 export function markingImage(id: string): { data: ImageData; options: { sdf?: boolean; pixelRatio: number } } | null {
-  const bike = id === 'lane-bike', ratio = bike ? 10 : 4, canvas = document.createElement('canvas'), c = canvas.getContext('2d', { willReadFrequently: true })!;
+  const bike = id === 'lane-bike', ratio = bike ? 8 : 4, canvas = document.createElement('canvas'), c = canvas.getContext('2d', { willReadFrequently: true })!;
   const size = (w: number, h: number) => { canvas.width = w * ratio; canvas.height = h * ratio; c.scale(ratio, ratio); };
   const done = () => ({ data: c.getImageData(0, 0, canvas.width, canvas.height), options: { pixelRatio: ratio } });
   if (id === 'lights') {
@@ -61,27 +72,30 @@ export function markingImage(id: string): { data: ImageData; options: { sdf?: bo
     return done();
   }
   if (!id.startsWith('lane-')) return null;
-  const ways = id.slice(5).split('-');
+  size(bike ? 12 : 36, 48);
+  c.fillStyle = c.strokeStyle = '#fff'; c.lineWidth = SHAFT;
+  // From here on in feet, up from the middle of the lower edge.
+  c.translate(bike ? 6 : 18, 47.5); c.scale(FOOT, FOOT);
+  /** `squeeze` is how wide it gets, and mirrored if that is negative. */
+  const put = (shape: string, x = 0, y = 0, squeeze = 1, high = 1) => { c.save(); c.translate(x, y); c.scale(squeeze, high); c.fill(new Path2D(shape), 'evenodd'); c.restore(); };
   if (bike) {
-    // About 1.2 meters wide, so that it stays inside its lane.
-    size(12, 16); c.scale(0.4, 0.4);
-    c.strokeStyle = '#fff'; c.lineWidth = 2.6; c.lineJoin = c.lineCap = 'round';
-    // The bike from its side, and below it, as on the road, the way to go.
-    for (const x of [7, 23]) { c.beginPath(); c.arc(x, 31, 5, 0, 7); c.stroke(); }
-    c.beginPath(); c.moveTo(7, 31); c.lineTo(12, 23); c.lineTo(20, 23); c.lineTo(23, 31); c.moveTo(12, 23); c.lineTo(15, 31); c.lineTo(20, 23); c.lineTo(19, 20); c.moveTo(7, 31); c.lineTo(15, 31); c.stroke();
-    for (const y of [4, 10]) { c.beginPath(); c.moveTo(8, y + 5); c.lineTo(15, y); c.lineTo(22, y + 5); c.stroke(); }
+    c.scale(0.92, 0.92);
+    put(RIDER); put(WHEEL, 1.06); put(WHEEL, -1.07);
+    // The arrow for a bike is as high as the symbol, and narrow.
+    put(THROUGH, 0, -7.4, 0.6, 6 / 9.5);
     return done();
   }
-  size(36, 48);
-  c.fillStyle = c.strokeStyle = '#fff'; c.lineWidth = 3.4; c.lineJoin = 'round';
-  const head = (x: number, y: number, angle: number) => { c.save(); c.translate(x, y); c.rotate(angle); c.beginPath(); c.moveTo(0, -9); c.lineTo(5.5, 1); c.lineTo(-5.5, 1); c.fill(); c.restore(); };
-  c.beginPath(); c.moveTo(18, 47); c.lineTo(18, ways.includes('through') ? 12 : 26);
-  c.stroke();
-  if (ways.includes('through')) head(18, 11, 0);
-  for (const [way, side] of [['left', -1], ['right', 1]] as const) if (ways.includes(way)) {
-    c.beginPath(); c.moveTo(18, 32); c.quadraticCurveTo(18, 20, 18 + side * 8, 20); c.stroke();
-    head(18 + side * 7, 20, (side * Math.PI) / 2);
-  }
-  if (ways.includes('reverse')) { c.beginPath(); c.moveTo(18, 27); c.arc(12.5, 26, 5.5, 0, Math.PI, true); c.lineTo(7, 30); c.stroke(); head(7, 30, Math.PI); }
+  const ways = id.slice(5).split('-'), has = (way: string) => ways.includes(way), both = has('left') && has('right');
+  /** A hook to the left that ends in the head of an arrow. */
+  const hook = (x: number, wide: number, y: number, head: number) => {
+    c.beginPath(); c.moveTo(x, 0); c.lineTo(x, y); c.arc(x - wide / 2, y, wide / 2, 0, Math.PI, true); c.lineTo(x - wide, y + 1.6); c.stroke();
+    put(HEAD, x - wide, y + 0.5 + 5 * head, 0.9, -head);
+  };
+  if (has('reverse') && ways.length === 1) { hook(1.5, 3, -7, 1); return done(); }
+  // In the middle of the lane, whichever way it points.
+  const x = both || !(has('left') || has('right')) ? 0 : (has('left') ? 1 : -1) * (has('through') ? 2 : 2.5);
+  if (has('reverse')) { c.scale(0.73, 0.73); hook(x, 2.6, -5, 0.75); c.fillRect(x - SHAFT / 2, -6, SHAFT, 6); c.translate(0, -5.2); }
+  for (const [way, side] of [['left', 1], ['right', -1]] as const) if (has(way)) put(has('through') ? BRANCH : TURN, x, 0, side * (both ? 0.72 : 1));
+  if (has('through')) put(THROUGH, x, 0, 1, has('left') || has('right') ? 12.75 / 9.5 : 1); else if (both) c.fillRect(-SHAFT / 2, -3, SHAFT, 3);
   return done();
 }
