@@ -109,7 +109,7 @@ are missing, slow or closed to other sites. `node tools/aerial.ts score` tells h
 - Roads, places and background map: © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, under the
   [Open Database License](https://opendatacommons.org/licenses/odbl/)
 - More places: [Overture Maps Foundation](https://overturemaps.org), see its [sources and licences](https://docs.overturemaps.org/attribution/)
-- Background tiles and style: [Protomaps](https://protomaps.com), drawn by [MapLibre](https://maplibre.org)
+- Background tiles: [Protomaps](https://protomaps.com), whose style ours began as (BSD 3-Clause), drawn by [MapLibre](https://maplibre.org)
 - Aerial pictures: the governments listed in [aerial-sources.json](src/aerial-sources.json), each with its license or what it says
   about use, placed with [Proj4js](https://github.com/proj4js/proj4js) (MIT)
 - Opening hours: [opening_hours.js](https://github.com/opening-hours/opening_hours.js) (LGPL-3.0)

@@ -1,5 +1,4 @@
 /** The pictures of places on the map: a white symbol on a round badge, whose color tells what kind of place it is. The symbols are those of Maki and Temaki. */
-import type { LayerSpecification } from 'maplibre-gl';
 import airport from '@mapbox/maki/icons/airport.svg?raw';
 import animal from '@mapbox/maki/icons/dog-park.svg?raw';
 import attraction from '@mapbox/maki/icons/attraction.svg?raw';
@@ -47,15 +46,9 @@ const GROUPS: { day: string; night: string; name: string; kinds: Record<string, 
   { day: '#c75f0a', night: '#ad5a1c', name: '#f0a877', kinds: { restaurant, fast_food: fastFood, cafe, bar } },
   { day: '#b8408f', night: '#9c4080', name: '#e593c8', kinds: { attraction, museum, theatre, artwork: sculpture } },
 ];
-/** A layer of the map with these pictures, and the names of places in the colors of their badges. Others stay as they are. */
-export function withIcons(l: LayerSpecification, time: Time): LayerSpecification {
-  if (l.type !== 'symbol') return l;
-  // Far away, towns have a dot, and capitals another one in it.
-  if (l.id === 'places_locality') return { ...l, layout: { ...l.layout, 'icon-size': 1, 'icon-image': ['step', ['zoom'], ['case', ['==', ['get', 'capital'], 'yes'], `town-capital-${time}`, `town-plain-${time}`], 8, ''] } } as LayerSpecification;
-  if (l.id !== 'pois') return l;
-  const color = ['match', ['get', 'kind'], ...GROUPS.flatMap((g) => [Object.keys(g.kinds), time === 'day' ? g.day : g.name]), '#808a93'];
-  return { ...l, layout: { ...l.layout, 'icon-image': ['concat', 'place-', ['get', 'kind'], `-${time}`] }, paint: { ...l.paint, 'text-color': color, 'text-halo-color': time === 'day' ? '#ffffff' : '#0b141c', 'text-halo-width': 1.4 } } as unknown as LayerSpecification;
-}
+export const PLACE_KINDS = GROUPS.flatMap((g) => Object.keys(g.kinds));
+/** The names of places have the colors of their badges. */
+export const placeColors = (time: Time) => ['match', ['get', 'kind'], ...GROUPS.flatMap((g) => [Object.keys(g.kinds), time === 'day' ? g.day : g.name]), '#808a93'];
 
 /** Draws these when they are first needed. */
 export function placeImage(id: string): { data: ImageData; options: { pixelRatio: number } } | null {

@@ -1,12 +1,12 @@
 import * as maplibre from 'maplibre-gl';
 import mapWorker from 'virtual:map-worker';
-import { layers, namedFlavor } from '@protomaps/basemaps';
 import { FileSource, PMTiles } from 'pmtiles';
 import { opened } from './back.ts';
+import { BLOCKS, type Look, background, leftOut, mapLayers, roadClose } from './base-map.ts';
 import { MARKINGS_ZOOM, markingImage, markingLayers } from './marking-layers.ts';
-import { placeImage, withIcons } from './place-icons.ts';
-import { MEDIUM, NAMES, fontsReady, inOurFont, readable, shieldImage } from './place-names.ts';
-import { colored, lineOffset, lineWidth, ordered, type RoadColors, widened } from './road-widths.ts';
+import { placeImage } from './place-icons.ts';
+import { MEDIUM, fontsReady, shieldImage } from './place-names.ts';
+import { lineOffset, lineWidth } from './road-widths.ts';
 import { type About, type Offer, aboutPicture, onMap, zoomFor } from './aerial-tile.ts';
 import type { Made, Wanted } from './aerial-worker.ts';
 import Darkroom from './aerial-worker.ts?worker&inline';
@@ -21,7 +21,7 @@ import { SMOOTH_FROM } from './smooth-tile.ts';
 import type { Rough } from './smooth-worker.ts';
 import Bender from './smooth-worker.ts?worker&inline';
 import type { Units } from './store.ts';
-import { APART, SHORT, STREET_NAMES, sizeOf } from './street-names.ts';
+import { STREET_NAMES, sizeOf } from './street-names.ts';
 import type { Served, TileId } from './traffic-tile.ts';
 
 type Point = [number, number];
@@ -181,7 +181,7 @@ function showWorld() {
   for (let x = Math.floor(a.x * n); x <= c.x * n && !wanted; x++) for (let y = Math.floor(a.y * n); y <= c.y * n && !wanted; y++) wanted = missing.has(`${z}/${((x % n) + n) % n}/${y}`);
   if (wanted === worldShown) return;
   worldShown = wanted;
-  for (const id of map.getLayersOrder()) if (id.startsWith('world_')) map.setLayoutProperty(id, 'visibility', wanted && (aerial !== 'on' || staysOver(map.getLayer(id)!)) ? 'visible' : 'none');
+  for (const id of map.getLayersOrder()) if (id.startsWith('world_')) map.setLayoutProperty(id, 'visibility', wanted && !leftOut(id.slice('world_'.length), look()) ? 'visible' : 'none');
 }
 /** A coarse map of the whole world that comes with the app (see tools/build-world.ts), for wherever no map is installed. */
 const WORLD_ZOOM = 5, world = fetch('world.pmtiles').then(async (r) => (r.ok ? new PMTiles(new FileSource(new File([await r.blob()], 'world'))) : null)).catch(() => null);
@@ -189,84 +189,18 @@ maplibre.addProtocol('world', async ({ url }) => {
   const [z, x, y] = url.split('/').slice(-3).map(Number), tile = await (await world)?.getZxy(z, x, y);
   return { data: tile ? new Uint8Array(tile.data) : new Uint8Array() };
 });
-/** Our own colors for the background map: pale and cool by day, deep blue by night. */
-const DAY = {
-  background: '#dfe6e8', earth: '#f1f4f3', buildings: '#dde4e6', park_a: '#d5e6d6', park_b: '#bddcc3', wood_a: '#d2e4d4', wood_b: '#b9d9c0', scrub_a: '#d9e7dc', scrub_b: '#c5dfcb',
-  school: '#e8ebe6', hospital: '#f0e6e6', industrial: '#e6eaec', pedestrian: '#eceff0', water: '#a5cbe0', aerodrome: '#dbe3ee', runway: '#eef2f5', zoo: '#cfe3d3', highway: '#c3d0da', highway_casing_late: '#a4b6c4', highway_casing_early: '#a4b6c4', bridges_highway: '#c3d0da',
-  major: '#ccd7df', bridges_major: '#ccd7df', link: '#ccd7df', bridges_link: '#ccd7df', major_casing_early: '#b9c6d0', major_casing_late: '#b9c6d0', link_casing: '#b9c6d0',
-  minor_a: '#d6dfe5', minor_b: '#d6dfe5', bridges_minor: '#d6dfe5', minor_casing: '#c6d1d9', minor_service: '#e1e7ea', other: '#e1e7ea',
-  roads_label_minor: '#3d4852', roads_label_major: '#3d4852',
-};
-const NIGHT = {
-  background: '#0b141c', earth: '#111d28', buildings: '#0d1720', park_a: '#13272a', park_b: '#16302f', wood_a: '#12262a', wood_b: '#142b2c', scrub_a: '#12242a', scrub_b: '#13282b', zoo: '#142a2c',
-  school: '#15222e', hospital: '#1c222f', industrial: '#14202b', pedestrian: '#15222d', aerodrome: '#172634', runway: '#24384a', military: '#15222d', beach: '#1b2a30', sand: '#1b2a30', water: '#1f3f5c', highway: '#3f566a', bridges_highway: '#3f566a',
-  major: '#34495b', bridges_major: '#34495b', link: '#34495b', bridges_link: '#34495b', minor_a: '#2a3d4d', minor_b: '#2a3d4d', bridges_minor: '#2a3d4d', minor_service: '#1f2f3c', other: '#1f2f3c',
-  roads_label_minor: '#dbe3ea', roads_label_major: '#dbe3ea', roads_label_minor_halo: '#0b141c', roads_label_major_halo: '#0b141c',
-};
-/** Roads by how important they are, and all of them close up. */
-const ROADS: Record<'day' | 'night', RoadColors> = {
-  day: { highway: '#8ba2b8', main: '#aebdca', second: '#bfccd6', third: '#ccd6de', minor: '#d9e1e6', close: '#c3d0da' },
-  night: { highway: '#6f8ba5', main: '#4e677d', second: '#40566a', third: '#33475a', minor: '#223442', close: '#3a5063' },
-};
 export const dark = () => document.documentElement.hasAttribute('data-dark');
-/**
- * What is left of the map over the pictures: borders, names, and roads as long as they are too small to be seen in the pictures themselves.
- * Each kind of road has its color, and how much it covers at which zoom.
- */
-const OVER_ROADS: Record<string, { color: string; covers: number[]; wide?: number[] }> = {
-  highway: { color: '#f7cf7d', covers: [5, 0.75, 12, 0.8, 14, 0.5, 17, 0.2, 18, 0] },
-  major: { color: '#f3dba6', covers: [7, 0.55, 12, 0.6, 14, 0.35, 16, 0.12, 17, 0], wide: [7, 0.7, 10, 1.1, 12, 1.6, 15, 3, 18, 13] },
-  link: { color: '#f3dba6', covers: [13, 0.5, 16, 0.15, 17, 0] },
-  minor: { color: '#fff', covers: [12, 0, 13, 0.16, 15, 0.16, 16, 0] },
-};
-const OVER_NAMES: [RegExp, string][] = [[/water/, '#b5dcf5'], [/region/, '#dfe3e8']];
-const STATES = ['==', ['get', 'kind_detail'], 4];
-const PARKS = ['match', ['get', 'kind'], ['beach', 'forest', 'park', 'peak', 'zoo', 'garden'], '#a9e2ac', '#fff'];
-const roadOver = (id: string) => OVER_ROADS[/roads_(?:bridges_)?(highway|major|link|minor)$/.exec(id)?.[1] ?? ''], isBorder = (id: string) => /boundaries(_country)?$/.test(id);
-const staysOver = ({ id, type }: { id: string; type: string }) => type === 'symbol' || isBorder(id) || !!roadOver(id);
-function overPictures(l: maplibre.LayerSpecification): maplibre.LayerSpecification {
-  const byZoom = (stops: number[]) => ['interpolate', ['linear'], ['zoom'], ...stops];
-  if (l.type === 'symbol') {
-    if (!l.paint?.['text-color'] || l.id.endsWith('roads_shields')) return l;
-    const color = l.id.endsWith('pois') ? PARKS : OVER_NAMES.find(([id]) => id.test(l.id))?.[1] ?? '#fff';
-    return { ...l, paint: { ...l.paint, 'text-color': color, 'text-halo-color': '#0b141c', 'text-halo-width': 1.6 } } as typeof l;
-  }
-  if (!staysOver(l)) return { ...l, layout: { ...l.layout, visibility: 'none' } } as typeof l;
-  // The map of the world is too coarse to lie on the pictures closer up.
-  const covers = (stops: number[]) => byZoom(l.id.startsWith('world_') ? [8, 0.6, 11, 0] : stops), road = roadOver(l.id), country = l.id.endsWith('country');
-  const only = !road && !country ? { filter: STATES } : {};
-  return { ...l, ...only, paint: road ? { ...(l.paint as object), 'line-color': road.color, 'line-opacity': covers(road.covers), ...(road.wide ? { 'line-width': byZoom(road.wide) } : {}) }
-    : { 'line-color': '#fff', 'line-opacity': covers([0, country ? 0.8 : 0.5]), 'line-width': byZoom(country ? [3, 1, 8, 2] : [3, 0.7, 8, 1.5]) } } as typeof l;
-}
-/** Leaves out the borders of counties and cities, makes those of states and countries clearer, and draws rivers and creeks finer from far away. */
-function calmer(l: maplibre.LayerSpecification, border: string): maplibre.LayerSpecification {
-  if (isBorder(l.id)) return { ...l, ...(l.id === 'boundaries' && { filter: STATES }), paint: { ...l.paint, 'line-color': border, 'line-width': l.id === 'boundaries' ? 0.8 : 1.5 } } as typeof l;
-  // Bigger roads have their lanes painted close up, and mostly another road beside them that goes the other way.
-  if (l.id === 'roads_oneway') return { ...l, filter: ['all', ['==', ['get', 'oneway'], 'yes'], ['!=', ['get', 'kind'], 'highway'], ['!', ['has', 'is_link']]], layout: { ...l.layout, 'icon-image': dark() ? 'oneway-night' : 'oneway-day', 'icon-rotate': 0, 'symbol-spacing': 200, 'icon-size': 0.8 } } as typeof l;
-  if (l.id === 'water_river') return { ...l, paint: { ...l.paint, 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 9, 0, 10, 0.4, 13, 1.2, 18, 12] } } as typeof l;
-  return l;
-}
 let driving = false;
 /** The street close up, with its lanes, is for looking around. A driver only gets the traffic lights. */
 const marked = (id: string) => aerial !== 'on' && (!driving || id === 'markings-lights');
-/** Buildings and built-up grounds, which are only blocks beside the road to a driver. Water and parks stay. */
-const BLOCKS = /^(buildings|address_label|landuse_(hospital|industrial|school|pedestrian|pier|zoo|aerodrome|runway))$/;
+const look = (): Look => ({ time: dark() && aerial !== 'on' ? 'night' : 'day', aerial: aerial === 'on', driving });
 function style(): maplibre.StyleSpecification {
-  const night = dark() && aerial !== 'on', look = night ? 'dark' : 'light', flavor = { ...namedFlavor(look), ...(night ? NIGHT : DAY) };
-  const [ground, ...plain] = layers('protomaps', flavor, { lang: 'en' });
-  const time = night ? 'night' : 'day', drawn = (l: maplibre.LayerSpecification) => colored(widened(calmer(readable(l, NAMES[time]), NAMES[time].state)), ROADS[time]), dress = aerial === 'on' ? (l: maplibre.LayerSpecification) => overPictures(readable(l, NAMES[time])) : drawn;
-  const near = plain.map((l) => withIcons(l, time)).map((l) => (l.id in STREET_NAMES && l.type === 'symbol' ? {
-    ...l, minzoom: STREET_NAMES[l.id].from, paint: { ...l.paint, 'text-halo-width': 1.6 },
-    layout: { ...l.layout, 'text-field': SHORT, 'text-font': MEDIUM, 'text-size': sizeOf(l.id, driving), 'symbol-spacing': APART },
-  } : l) as typeof l);
+  const now = look(), night = now.time === 'night';
+  const paint = markingLayers({ ...roadClose(now.time), ...(night ? { edge: '#5a7389', white: '#8fa3b5', yellow: '#a08d4f', arrows: 0.6 } : { edge: '#a9bac7', white: '#fff', yellow: '#f5dc8c', arrows: 1 }) });
+  const shown = (list: maplibre.LayerSpecification[]) => list.map((l) => (marked(l.id) ? l : { ...l, layout: { ...l.layout, visibility: 'none' } }) as typeof l);
+  const painted = { below: shown(paint.below), ground: shown(paint.ground), bridges: shown(paint.bridges), signs: shown(paint.signs) };
   // Closer up, the world is only seen where nothing is drawn over it. Its names there give way to those of an installed map.
-  const far = layers('world', flavor, { lang: 'en' }).slice(1).filter((l) => (l.maxzoom ?? 24) > WORLD_ZOOM + 1).map((l) => withIcons(l, time)).map(aerial === 'on' ? (l) => l : drawn)
-    .map((l) => ({ ...l, id: `world_${l.id}`, minzoom: Math.max(l.minzoom ?? 0, WORLD_ZOOM + 1), layout: { ...l.layout, visibility: worldShown ? 'visible' : 'none' } }) as typeof l);
-  const paint = markingLayers(night ? { road: ROADS.night.close, service: NIGHT.minor_service, edge: '#5a7389', white: '#8fa3b5', yellow: '#a08d4f', arrows: 0.6 } : { road: ROADS.day.close, service: DAY.minor_service, edge: '#a9bac7', white: '#fff', yellow: '#f5dc8c', arrows: 1 });
-  const hidden = (list: maplibre.LayerSpecification[]) => list.map((l) => (marked(l.id) ? l : { ...l, layout: { ...l.layout, visibility: 'none' } }) as typeof l);
-  const own = { below: hidden(paint.below), ground: hidden(paint.ground), bridges: hidden(paint.bridges), signs: hidden(paint.signs) };
-  const clear = (l: maplibre.LayerSpecification) => (driving && BLOCKS.test(l.id) ? { ...l, layout: { ...l.layout, visibility: 'none' } } as typeof l : l);
-  const over = inOurFont([...far, ...ordered(near.map(dress), own)]).map(clear);
+  const far = mapLayers('world', now).map((l) => ({ ...l, id: `world_${l.id}`, minzoom: Math.max(l.minzoom ?? 0, WORLD_ZOOM + 1), layout: { ...l.layout, ...(!worldShown && { visibility: 'none' }) } }) as typeof l);
   return {
     version: 8,
     // Round from far away. Closer up, by zoom 12, it has become the flat map.
@@ -279,7 +213,7 @@ function style(): maplibre.StyleSpecification {
       // Few and coarse, so there right away while the others are on their way.
       'aerial-coarse': { type: 'raster', tiles: ['https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}'], tileSize: 256, maxzoom: 13 },
     },
-    layers: [ground, ...['aerial-coarse', 'aerial'].map((id) => ({ id, type: 'raster' as const, source: id, layout: { visibility: aerial === 'off' ? 'none' as const : 'visible' as const } })), ...over],
+    layers: [{ id: 'background', type: 'background', paint: { 'background-color': background(now.time) } }, ...['aerial-coarse', 'aerial'].map((id) => ({ id, type: 'raster' as const, source: id, layout: { visibility: aerial === 'off' ? 'none' as const : 'visible' as const } })), ...far, ...mapLayers('protomaps', now, painted)],
   };
 }
 // The keyboard of a phone makes the page shorter. The map keeps its height behind it, as it would otherwise move to a new middle.

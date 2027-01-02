@@ -1,44 +1,20 @@
-/** How the names of places and the numbers of highways look on the map: dark enough to read, and the larger ones first. */
-import type { LayerSpecification } from 'maplibre-gl';
-
-type Colors = { place: string; area: string; state: string; halo: string; number: string; shields: number };
-export const NAMES: Record<'day' | 'night', Colors> = {
-  day: { place: '#2c3843', area: '#5b6975', state: '#7a8792', halo: '#ffffff', number: '#2c3843', shields: 1 },
-  night: { place: '#e3eaf0', area: '#a3b1bd', state: '#8393a1', halo: '#0b141c', number: '#1b252e', shields: 0.8 },
-};
+/** The font of the names on the map, and the signs of highways. */
 /**
  * The map draws its letters from the font of the page, as its style names no files with letters. It tells the weight from the first
  * name, which is no font, so that the next one is used. What that does not have, such as other scripts, comes from the device.
  */
 const FONT = 'Figtree Variable';
-export const MEDIUM = ['Medium', FONT];
-/** The basemap's layers ask for other fonts, also deep in expressions. */
-export const inOurFont = (layers: LayerSpecification[]) => JSON.parse(JSON.stringify(layers).replace(/"Noto Sans (Regular|Medium|Italic)"/g, `"$1","${FONT}"`)) as LayerSpecification[];
+export const REGULAR = ['Regular', FONT], MEDIUM = ['Medium', FONT], ITALIC = ['Italic', FONT];
 /** Loads the font before it is first drawn with: letters drawn without it would stay. Letters with accents are in a file of their own. */
 export const fontsReady = () => Promise.all(['400', '500', 'italic 400'].map((look) => document.fonts.load(`${look} 16px '${FONT}'`, 'aāˇ'))).catch(() => null);
 const LENGTH = ['length', ['get', 'shield_text']];
-const LAYOUTS: Record<string, object> = {
-  places_locality: { 'text-font': MEDIUM },
-  places_subplace: { 'text-font': MEDIUM, 'text-size': ['interpolate', ['linear'], ['zoom'], 11, 9.5, 14, 11.5, 18, 16] },
-  roads_shields: {
-    'icon-image': ['concat', 'shield-', ['match', ['get', 'network'], 'US:I', 'interstate', 'US:US', 'us', 'other'], '-', LENGTH],
-    // The interstates first, then the other highways through more than one state.
-    'symbol-sort-key': ['match', ['get', 'network'], 'US:I', 0, 'US:US', 1, 2],
-    // The map centers letters with their tails, which numbers do not have, so these would be too low. On an interstate they belong in the middle of the blue.
-    'icon-size': 1, 'text-size': 11, 'text-font': MEDIUM, 'text-offset': ['match', ['get', 'network'], 'US:I', ['literal', [0, 0.02]], ['literal', [0, -0.07]]],
-  },
+export const SHIELDS = {
+  'icon-image': ['concat', 'shield-', ['match', ['get', 'network'], 'US:I', 'interstate', 'US:US', 'us', 'other'], '-', LENGTH],
+  // The interstates first, then the other highways through more than one state.
+  'symbol-sort-key': ['match', ['get', 'network'], 'US:I', 0, 'US:US', 1, 2],
+  // The map centers letters with their tails, which numbers do not have, so these would be too low. On an interstate they belong in the middle of the blue.
+  'text-field': ['get', 'shield_text'], 'icon-size': 1, 'text-size': 11, 'text-font': MEDIUM, 'text-offset': ['match', ['get', 'network'], 'US:I', ['literal', [0, 0.02]], ['literal', [0, -0.07]]],
 };
-/** A layer of the map with its names as they should look. Others stay as they are. */
-export function readable(l: LayerSpecification, colors: Colors): LayerSpecification {
-  if (l.type !== 'symbol') return l;
-  // Nobody calls an interstate by its other name, and its sign is there.
-  if (l.id === 'roads_labels_major') return { ...l, filter: ['all', l.filter, ['!=', 'network', 'US:I']] } as LayerSpecification;
-  const color = { places_locality: colors.place, places_subplace: colors.area, places_region: colors.state, places_country: colors.state }[l.id];
-  if (l.id === 'roads_shields') return { ...l, layout: { ...l.layout, ...LAYOUTS[l.id] }, paint: { 'text-color': ['match', ['get', 'network'], 'US:I', '#ffffff', colors.number], 'icon-opacity': colors.shields } } as LayerSpecification;
-  // States by their whole names, already from further out.
-  const field = (l.layout as { 'text-field'?: unknown })['text-field'], whole = l.id === 'places_region' && Array.isArray(field) && field[0] === 'step' ? { 'text-field': field.with(3, 4), 'text-font': MEDIUM } : {};
-  return color ? { ...l, layout: { ...l.layout, ...LAYOUTS[l.id], ...whole }, paint: { ...l.paint, 'text-color': color, 'text-halo-color': colors.halo, 'text-halo-width': 1.4 } } as LayerSpecification : l;
-}
 
 /**
  * Draws the sign of a highway, as wide as its number needs. The shapes are those of Standard Highway Signs by the Federal Highway
