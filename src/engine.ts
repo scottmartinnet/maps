@@ -45,7 +45,13 @@ export class Engine {
     return [...corners, ...this.places.find(query, limit - corners.length, near)];
   }
   private cornersOf(query: string, limit: number, near: Point): Place[] {
-    return this.corners.find(query, near, limit).map((c) => ({ ...c, detail: this.places.cityAt(c.lon, c.lat), kind: 'Corner' }));
+    let found = this.corners.find(query, near, limit);
+    if (found.length === 0 && this.corners.isAsked(query)) {
+      // "5th & lamar austin"
+      const town = this.places.townLast(query, near), { lon, lat } = town?.place ?? near;
+      if (town) found = this.corners.find(town.rest, town.place, limit).filter((c) => metersBetween(c.lon, c.lat, lon, lat) < town.reach);
+    }
+    return found.map((c) => ({ ...c, detail: this.places.cityAt(c.lon, c.lat), kind: 'Corner' }));
   }
   /** Everything that fits in this part of the map. If there is nothing, the closest elsewhere. */
   search(query: string, box: Box): Place[] {
@@ -53,6 +59,8 @@ export class Engine {
     if (coordinates(query) || /\bnear\b/i.test(query) || this.places.isPoint(query, near)) return this.find(query, 10, near);
     const corners = this.cornersOf(query, 10, near);
     if (corners.length > 0) return corners;
+    const town = this.places.townAsked(query, near);
+    if (town) return [town];
     const here = this.places.within(query, box);
     return here.length > 0 ? here : this.places.find(query, 10, near);
   }

@@ -51,6 +51,8 @@ const RANK = {
   later: 0.5, otherTown: 4.5,
   /** What it takes off to be as famous as can be, or to be part of such a chain. Less when only asked for by kind. */
   fame: 4, brand: 2, fameOfKind: 1.5, brandOfKind: 0.5,
+  /** The same for a chain while its first word is being typed: that is what most people are after. */
+  brandBegun: 0.8,
   /** It is in the town asked for along with it. */
   inTown: 0.5,
   /** For each word that had to be corrected. */
@@ -85,6 +87,9 @@ const MARK = {
   [WORD.address]: HAS, [WORD.kind]: HAS | KIND, [WORD.alias]: HAS | ALIAS, [WORD.wholeAlias]: HAS | ALIAS | WHOLE,
   [WORD.name]: HAS | NAME, [WORD.nameAndKind]: HAS | NAME | KIND, [WORD.first]: HAS | NAME | FIRST, [WORD.joined]: HAS | NAME | FIRST | WHOLE,
 } as Record<number, number>;
+
+/** One word, and it is the beginning of the name and not all of its first word. */
+const isBegun = (marks: number[]) => marks.length === 1 && (marks[0] & (NAME | FIRST | EXACT)) === (NAME | FIRST);
 
 /** The better a word fits, the higher. */
 const worth = (m: number) => (m & NAME ? 6 : m & ALIAS ? (m & WHOLE && m & EXACT ? 5.5 : 4) : m & KIND ? 2 : 0) + (m & EXACT ? 1 : 0);
@@ -367,7 +372,7 @@ class StatePlaces {
       if (general && marks.every((m) => (m & KIND) === 0) && !(first && marks.every((m) => m & EXACT))) score += RANK.notOfKind;
     } else if (general && !whole) score += RANK.notOfKind;
     else if (inAlias > 0) score += whole ? RANK.wholeAlias : inAlias > 1 ? RANK.alias : RANK.partOfAlias;
-    if (!ofKind && (inName > 0 || whole)) score -= RANK.brand * brand;
+    if (!ofKind && (inName > 0 || whole)) score -= RANK.brand * brand + (isBegun(marks) ? RANK.brandBegun * brand : 0);
     // Any airport will do for "airport", so then a famous one far away is not what is meant.
     const anyWillDo = fame > 0 && (ofKind || !named || (inName === 0 && !whole && inAlias === 1));
     score -= (anyWillDo ? RANK.fameOfKind : RANK.fame) * fame;
@@ -387,11 +392,11 @@ class StatePlaces {
   }
   private add(asked: string[], best: Best, near: Point | undefined, famous: boolean, short: boolean) {
     /** No place does better than this with its name, and then there is how well known it is. */
-    const top = -RANK.whole, least = (meters: number, fame: number, brand: number) => top - RANK.brand * brand - RANK.fame * fame + farness(meters / 1000, fame);
+    const top = -RANK.whole, ofBrand = RANK.brand + (asked.length === 1 ? RANK.brandBegun : 0), least = (meters: number, fame: number, brand: number) => top - ofBrand * brand - RANK.fame * fame + farness(meters / 1000, fame);
     const limit = () => best.limit;
     if (!famous && near && least(this.metersFrom(near), FAMOUS, 1) >= limit()) return;
     // The famous ones in a chunk are in the other list.
-    const bound = (c: Chunk) => (near ? least(metersTo(near, c.box!), famous ? c.fame : Math.min(c.fame, FAMOUS), c.brand) : top - RANK.brand * c.brand - RANK.fame * c.fame);
+    const bound = (c: Chunk) => (near ? least(metersTo(near, c.box!), famous ? c.fame : Math.min(c.fame, FAMOUS), c.brand) : top - ofBrand * c.brand - RANK.fame * c.fame);
     for (const { i, score, named, first, ofKind, reach } of this.matching(asked, famous, bound, limit, short)) {
       best.add({ state: this, i, named, first, ofKind, score: near ? score + farness(metersBetween(near.lon, near.lat, this.lon(i), this.lat(i)) / 1000, reach) : score });
     }
@@ -545,16 +550,30 @@ export class PlaceSearch {
     const off = (p: Place) => metersBetween(p.lon, p.lat, there.lon, there.lat);
     return distinct(inOrder(this.named(m[1], limit, there).filter((x) => off(x.place) < 10000).map((x) => ({ ...x, score: x.score + off(x.place) / 2000 }))).map((x) => x.place)).slice(0, limit);
   }
+  /** The town with this name that is most likely meant, or the part of one around here. `reach` is how far it goes, in meters. */
+  private townNamed(name: string, states: StatePlaces[], near?: Point): { place: Place; reach: number } | null {
+    const all = states.flatMap((s) => s.settlements(name)), off = ({ place }: { place: Place }) => (near ? metersBetween(near.lon, near.lat, place.lon, place.lat) : Infinity);
+    const [there] = [...all.filter((x) => off(x) < AROUND).sort((a, b) => off(a) - off(b)), ...all.filter((x) => x.isTown).sort((a, b) => b.size - a.size)];
+    return there ? { place: there.place, reach: there.isTown ? 20000 : 4000 } : null;
+  }
+  /** Splits "5th & lamar austin tx" into what is asked for and the town it is in, if it ends with one. */
+  townLast(text: string, near?: Point): { rest: string; place: Place; reach: number } | null {
+    const { rest, state } = stateIn(text), asked = rest.split(' '), states = state ? this.states.filter((s) => s.code === state) : this.states;
+    for (let k = 1; k < asked.length; k++) { const there = this.townNamed(asked.slice(k).join(' '), states, near); if (there) return { rest: asked.slice(0, k).join(' '), ...there }; }
+    return null;
+  }
+  /** The town or part of one that a search is the whole name of, if that is what is most likely meant by it. */
+  townAsked(text: string, near?: Point): Place | null {
+    const [first] = this.find(text, 1, near), name = (t: string) => `${indexWords(t).join(' ')}${/s\W*$/i.test(t) ? ' -s' : ''}`; // springs are not the town of Spring
+    return first && SETTLED.has(first.kind!) && [text, stateIn(text).rest].some((t) => name(t) === name(first.title)) ? first : null;
+  }
   /** For "pizza chicago" or "whole foods downtown": what is asked for in a town, the largest with that name, or in a part of one around here. */
   private inTown(query: string, limit: number, states: StatePlaces[], near?: Point): Match[] {
     const asked = query.split(/\s+/);
     for (let k = 1; k < asked.length; k++) {
-      const what = asked.slice(0, k).join(' ').replace(/ (?:in|at)$/i, ''), all = states.flatMap((s) => s.settlements(asked.slice(k).join(' ')));
-      const off = ({ place }: { place: Place }) => (near ? metersBetween(near.lon, near.lat, place.lon, place.lat) : Infinity);
-      const [there] = [...all.filter((x) => off(x) < AROUND).sort((a, b) => off(a) - off(b)), ...all.filter((x) => x.isTown).sort((a, b) => b.size - a.size)];
+      const what = asked.slice(0, k).join(' ').replace(/ (?:in|at)$/i, ''), there = this.townNamed(asked.slice(k).join(' '), states, near);
       if (!there) continue;
-      const reach = there.isTown ? 20000 : 4000;
-      return this.named(what, limit, there.place).filter((m) => metersBetween(m.place.lon, m.place.lat, there.place.lon, there.place.lat) < reach).map((m) => ({ ...m, score: m.score + RANK.inTown }));
+      return this.named(what, limit, there.place).filter((m) => metersBetween(m.place.lon, m.place.lat, there.place.lon, there.place.lat) < there.reach).map((m) => ({ ...m, score: m.score + RANK.inTown }));
     }
     return [];
   }

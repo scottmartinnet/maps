@@ -12,9 +12,11 @@ export class Corners {
   private readonly roads: Roads;
   constructor(roads: Roads) { this.roads = roads; }
 
+  /** Whether a search has two names as for a corner. */
+  isAsked(query: string): boolean { const asked = namesIn(query); return asked.length === 2 && asked.every((w) => w.length > 0); }
   find(query: string, near: Point, limit: number): Corner[] {
-    const asked = query.split(/\s+(?:and|at|near)\s+|\s*[&@\/]\s*/i).map((q) => roadWords(q));
-    if (asked.length !== 2 || asked.some((w) => w.length === 0)) return [];
+    const asked = namesIn(query);
+    if (!this.isAsked(query)) return [];
     // Only tiles with both streets matter, the closest first.
     const tiles = this.roads.files.flatMap((f) => {
       const [first, second] = asked.map((w) => this.tilesWith(f, w));
@@ -94,6 +96,7 @@ export class Corners {
     return found;
   }
 }
+const namesIn = (query: string) => query.split(/\s+(?:and|at|near)\s+|\s*[&@\/]\s*/i).map((q) => roadWords(q));
 /** The least distance from a point to a tile. */
 function metersFromTile({ lon, lat }: Point, key: number): number {
   const west = (key % 3600) / 10 - 180, south = Math.floor(key / 3600) / 10 - 90, between = (v: number, lo: number) => Math.max(lo, Math.min(lo + 0.1, v));

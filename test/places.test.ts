@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { coordinates } from '../src/engine.ts';
+import { Engine, coordinates } from '../src/engine.ts';
 import { contains, joinRings, simplify } from '../tools/outlines.ts';
 import type { NamedPlace } from '../src/places-file.ts';
 import { cityName, mergeOverture, phoneNumber, webAddress } from '../tools/merge-places.ts';
 import { PlaceSearch } from '../src/places.ts';
 import { PlacesFile, encodePlaces } from '../src/places-file.ts';
-import { listed, whole } from './town.ts';
+import { listed, town, whole } from './town.ts';
 import { isAbout, otherNames, popularity } from '../tools/fame.ts';
 import { isNamed } from '../tools/osm-select.ts';
 import { lettersOff } from '../src/source.ts';
@@ -208,4 +208,22 @@ test('has one name for a kind, and more words to find it by', () => {
 test('knows where a postal code is', () => {
   const s = new PlaceSearch(new PlacesFile(whole(encodePlaces([], [named('Cafe')], 'TX', [['78701', [{ lon: -97.74, lat: 30.27, city: 'Austin' }, { lon: -97.741, lat: 30.271, city: 'Austin' }]]]))));
   assert.deepEqual(s.find('78701', 1).map((p) => [p.title, p.detail]), [['78701', 'Austin, TX']]);
+});
+test('a search for a town by its name goes to the town', () => {
+  const s = listed([], [named('Austin', { kind: 'City', fame: 0.8, lon: -96.7 }), named('Austin Pizza', { kind: 'Restaurant' }), named('Spring', { kind: 'Town', fame: 0.6, lon: -96.7 }), named('Barton Springs', { kind: 'Spring' })]);
+  const engine = new Engine(town([['Main Street', ['0,0', '1,0']]]), s), ask = (q: string) => engine.search(q, [-97.8, 30.2, -97.6, 30.4]).map((p) => p.title);
+  assert.deepEqual(ask('austin'), ['Austin']);
+  assert.deepEqual(ask('austin pizza'), ['Austin Pizza']);
+  assert.ok(ask('springs').includes('Barton Springs'));
+});
+test('finds a corner in the town named after it', () => {
+  const roads = town([['Main Street', ['0,0', '1,0', '2,0']], ['Oak Street', ['1,0', '1,1']]]);
+  const engine = new Engine(roads, listed([], [named('Austin', { kind: 'City', fame: 0.8 }), named('Waco', { kind: 'City', fame: 0.5, lon: -97.1, lat: 31.5 })]));
+  const ask = (q: string) => engine.find(q, 5, { lon: -97.1, lat: 31.5 }).filter((p) => p.kind === 'Corner').map((p) => p.title);
+  for (const q of ['main & oak', 'main & oak austin', 'main st and oak st, austin']) assert.deepEqual(ask(q), ['Main Street & Oak Street'], q);
+  assert.deepEqual(ask('main & oak waco'), []);
+});
+test('a chain comes before a far town that begins the same, while it is being typed', () => {
+  const s = listed([], [named('Starbase', { kind: 'Village', fame: 0.73, lon: -97.2, lat: 26 }), named('Starbucks', { kind: 'Cafe', brand: 1 })]), first = (q: string) => s.find(q, 1, { lon: -97.7, lat: 30.3 })[0].title;
+  assert.deepEqual(['starb', 'starba', 'starbase'].map(first), ['Starbucks', 'Starbase', 'Starbase']);
 });
