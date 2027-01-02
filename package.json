@@ -19,6 +19,7 @@
     "@photostructure/tz-lookup": "^11.8.0",
     "@protomaps/basemaps": "^5.7.2",
     "idb-keyval": "^6.3.0",
+    "lucide": "^1.98.0",
     "maplibre-gl": "^6.23.1",
     "opening_hours": "^3.16.0",
     "pbf": "^5.2.1",

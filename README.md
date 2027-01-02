@@ -105,6 +105,7 @@ are missing, slow or closed to other sites. `node tools/aerial.ts score` tells h
 - Aerial pictures: the governments listed in [aerial-sources.json](src/aerial-sources.json), each with its license or what it says
   about use, placed with [Proj4js](https://github.com/proj4js/proj4js) (MIT)
 - Opening hours: [opening_hours.js](https://github.com/opening-hours/opening_hours.js) (LGPL-3.0)
+- Button icons: [Lucide](https://lucide.dev) (ISC)
 - Font: Figtree (SIL Open Font License)
 
 ## License
