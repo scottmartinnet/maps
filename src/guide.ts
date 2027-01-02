@@ -471,13 +471,17 @@ export function startDrive(first: Route, store: Store, trip: Trip, start: [lon: 
       const { samples: _, marks, ...most } = s, { seconds, expected, stood, waits, causes } = s;
       recorder.note('arrive', { ...most, marks, pace: log.pace });
       if (!simulated) store.addTrip({ at: Math.round(s.began), seconds, expected, stood, waits, causes, pace: log.pace });
-      openSummary(() => log.summary(), destination());
     } else recorder.note('arrive', {});
     const { steps } = drive.route, last = steps[steps.length - 1], keep = el('button', { type: 'button', className: 'plain' }, icon('parking'), 'Save parking spot');
     keep.onclick = () => { trip.park(fix!.lon, fix!.lat); keep.textContent = 'Saved as “Parked car”'; keep.disabled = true; };
-    offer.replaceChildren(el('div', {}, el('strong', { textContent: last.name || 'You have arrived' }), el('span', { textContent: last.side ? `On the ${last.side}` : '' })), keep);
+    offer.hidden = true;
     // Nobody loses the car at home.
-    offer.hidden = last.home === true;
+    const told = [...(last.side ? [el('span', { textContent: `On the ${last.side}` })] : []), ...(last.home || simulated ? [] : [keep])];
+    openSummary(() => log.summary(), destination(), {
+      title: last.home ? 'Welcome home' : `Arrived${destination() && ` at ${destination()}`}`, told,
+      // What closed it may have ended the drive as well.
+      done: () => queueMicrotask(() => { if (!stopped) trip.leave(); }),
+    });
     others = [];
     showOthers();
   }

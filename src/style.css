@@ -407,6 +407,9 @@ body.small #banner span { font-size: 12px; display: -webkit-box; -webkit-box-ori
 .trip header { padding-top: calc(10px + env(safe-area-inset-top)); }
 .trip header h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .trip .body { width: min(820px, 100vw); box-sizing: border-box; margin: 0 auto; padding: 12px 18px calc(18px + env(safe-area-inset-bottom)); }
+.trip header .main { margin-right: 8px; }
+.trip .there { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; font-size: 16px; }
+.trip .there .plain { display: flex; align-items: center; gap: 8px; margin-left: auto; white-space: nowrap; }
 .trip .result { margin: 2px 0 0; }
 .trip .result strong { margin-right: 10px; font-size: 38px; font-weight: 600; line-height: 1.1; }
 .trip .result span { font-size: 17px; font-weight: 500; }
@@ -418,7 +421,7 @@ body.small #banner span { font-size: 12px; display: -webkit-box; -webkit-box-ori
 .trip .key.still::before { background: var(--line); }
 .trip .key.ahead::before, .causes i.ahead { background: var(--ahead); }
 .trip .key.behind::before, .causes i.behind { background: var(--behind); }
-.trip .body svg { display: block; width: 100%; height: auto; stroke: none; touch-action: pan-y; }
+.trip .body > svg { display: block; width: 100%; height: auto; stroke: none; touch-action: pan-y; }
 .trip svg text { fill: var(--dim); font-size: 11px; font-variant-numeric: tabular-nums; }
 .trip svg .event { fill: var(--text); }
 .trip svg line { stroke: var(--line); stroke-width: 1; }

@@ -119,25 +119,28 @@ function causes(s: Summary): Node {
 
 let close: (() => void) | null = null;
 export function closeSummary() { close?.(); }
+/** At the end of a trip, the summary is what says so, and closing it ends the drive. `told` is more to say or do there. */
+export interface Arrival { title: string; told: Node[]; done: () => void }
 /** `now` gives the trip as it is at the moment, or null if it has not begun. `name` is where it goes. */
-export function openSummary(now: () => Summary | null, name: string) {
+export function openSummary(now: () => Summary | null, name: string, end: Arrival | null = null) {
   closeSummary();
-  const title = el('h2'), body = el('div', { className: 'body' }), leave = el('button', { type: 'button', className: 'icon', ariaLabel: 'Close the summary' }, icon('close'));
+  const title = el('h2'), body = el('div', { className: 'body' }), leave = end ? el('button', { type: 'button', className: 'plain main', textContent: 'Done' }) : el('button', { type: 'button', className: 'icon', ariaLabel: 'Close the summary' }, icon('close'));
   const box = el('dialog', { className: 'window trip', ariaLabel: 'Trip summary' }, el('header', {}, title, leave), body);
+  const told = end && end.told.length > 0 ? [el('div', { className: 'there' }, ...end.told)] : [];
   let held = false;
   const draw = () => {
     const s = now();
-    title.textContent = s?.arrived ? (name ? `Arrived at ${name}` : 'Arrived') : 'Trip so far';
-    if (!s || s.samples.length === 0) { body.replaceChildren(el('p', { className: 'note', textContent: 'The trip has not begun yet.' })); return; }
+    title.textContent = end?.title ?? (s?.arrived ? (name ? `Arrived at ${name}` : 'Arrived') : 'Trip so far');
+    if (!s || s.samples.length === 0) { body.replaceChildren(...told, ...(end ? [] : [el('p', { className: 'note', textContent: 'The trip has not begun yet.' })])); return; }
     const clock = (t: number) => arrival(0, new Date((s.began + t) * 1000)), at = body.scrollTop;
-    body.replaceChildren(
+    body.replaceChildren(...told,
       el('p', { className: 'result' }, el('strong', { textContent: exactly(s.seconds) }), el('span', { textContent: s.arrived ? compared(s.behind) : Math.abs(s.behind) < SAME ? 'on time so far' : `${exactly(s.behind)} ${s.behind > 0 ? 'behind' : 'ahead'} so far` }),
         el('small', { textContent: s.arrived ? `${exactly(s.expected)} expected · ${clock(0)} to ${clock(s.seconds)}` : `Set off ${clock(0)} · arrive ${clock(s.seconds + s.left)}, ${clock(s.expected)} expected` })),
       ...charts(s, Math.max(260, body.clientWidth - 2 * parseFloat(getComputedStyle(body).paddingLeft)), clock), el('h3', {}, 'What made the difference'), causes(s));
     body.scrollTop = at;
   };
   // It goes on with the trip, but not under a finger.
-  const timer = setInterval(() => { if (!held && !now()?.arrived) draw(); }, 1000);
+  const timer = setInterval(() => { if (!held && !end && !now()?.arrived) draw(); }, 1000);
   body.onpointerdown = () => { held = true; };
   body.onpointerup = body.onpointercancel = () => { held = false; };
   const resized = () => draw();
@@ -151,6 +154,7 @@ export function openSummary(now: () => Summary | null, name: string) {
     box.close();
     box.remove();
     closed();
+    end?.done();
   };
   const closed = opened(shut);
   close = leave.onclick = box.onclose = shut;
