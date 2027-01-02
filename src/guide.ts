@@ -145,7 +145,7 @@ export interface Trip {
 /** Guides along a route. With `simulated`, a made-up car drives it instead of following the device. */
 export function startDrive(first: Route, store: Store, trip: Trip, start: [lon: number, lat: number], simulated = false) {
   let drive = new Drive(first), latest: Progress | null = null, fix: Fix | null = null, listed: Step | null = null;
-  let others: { choice: Choice; /** Where it leaves this route, in meters from the start, and in its own points. */ until: number; leaves: number; from: Place; passed: number }[] = [];
+  let others: { choice: Choice; /** Where it leaves this route, in meters from the start, and in its own points. */ until: number; leaves: number }[] = [];
   /** The step being looked at instead of the next one. */
   let peeking: number | null = null;
   let view: 'follow' | 'overview' | 'free' = 'follow', looking = false, lookedAt = 0, heardAt = performance.now(), arrived = false, turned = '';
@@ -416,7 +416,7 @@ export function startDrive(first: Route, store: Store, trip: Trip, start: [lon: 
     const own = new Map(drive.route.points.map((p, i) => [String(p), i]));
     others = found.others.flatMap((choice) => {
       const shared = choice.route.points.findIndex((p, i) => i > 0 && !own.has(String(p))), i = shared > 1 ? own.get(String(choice.route.points[shared - 1]))! : 0;
-      return [{ choice, until: i > 0 ? drive.at(i) : mine.at(drive.spot(latest!.along).i) + 60, leaves: i > 0 ? shared - 1 : 0, from, passed }];
+      return [{ choice, until: i > 0 ? drive.at(i) : mine.at(drive.spot(latest!.along).i) + 60, leaves: i > 0 ? shared - 1 : 0 }];
     });
     showOthers();
     // Only the traffic along it is different.

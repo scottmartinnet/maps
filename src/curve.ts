@@ -80,7 +80,6 @@ export function bend(points: Spot[], meter: number, before?: Spot, after?: Spot,
 }
 /** The whole line. */
 export const joined = ({ points, added }: Bent): Spot[] => points.flatMap((p, i) => (i === 0 ? [p] : [...added[i - 1], p]));
-export const smooth = (points: Spot[], meter: number, before?: Spot, after?: Spot, fine?: number): Spot[] => joined(bend(points, meter, before, after, fine));
 /**
  * The line in whole numbers, with as few points as it can do with. Rounding alone would make a curve wobble again, as its points are close
  * together. So of those that would do, it takes the one with the least to round.

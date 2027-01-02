@@ -1,5 +1,5 @@
 import {
-  type IconNode, ArrowLeft, ArrowUpDown, Briefcase, ChartLine, Check, ChevronLeft, ChevronRight, ChevronUp, Clock, Copy,
+  type IconNode, ArrowLeft, ArrowUpDown, Briefcase, ChartLine, Check, ChevronLeft, ChevronRight, Clock, Copy,
   Flag, Globe, GripHorizontal, House, Layers, List, Locate, MapPin, Maximize, Minus, NavigationVertical, Phone, Play, Plus,
   Route, Search, Settings2, Share, Star, Volume, Volume2, VolumeX, X,
 } from 'lucide';
@@ -50,7 +50,6 @@ const ICONS = {
   compass: NavigationVertical,
   play: Play,
   chart: ChartLine,
-  up: ChevronUp,
   report: Flag,
   share: Share,
   next: ChevronRight,

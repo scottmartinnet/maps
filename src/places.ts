@@ -432,7 +432,7 @@ class StatePlaces {
   }
 
   /** What fits within `reach` meters of a line, in the order it is passed. `at` is the closest point of the line. */
-  along(query: string, line: [number, number][], reach = 2500): (Match & { at: number; off: number })[] {
+  along(query: string, line: [number, number][], reach = 2500): (Match & { at: number })[] {
     const CELL = 0.03, cells = new Map<string, number[]>();
     line.forEach(([lon, lat], k) => {
       // Points can be far apart, so the stretch in between counts for its ends.
@@ -442,7 +442,7 @@ class StatePlaces {
         if (list) list.push(k); else cells.set(key, [k]);
       }
     });
-    const found: { i: number; score: number; at: number; off: number }[] = [];
+    const found: { i: number; score: number; at: number }[] = [];
     const isBy = ([w, s, e, n]: Box) => { for (const key of cells.keys()) { const [x, y] = key.split(',').map(Number); if ((x + 2) * CELL > w && (x - 1) * CELL < e && (y + 2) * CELL > s && (y - 1) * CELL < n) return true; } return false; };
     for (const { i, score } of this.all(query, (c) => (isBy(c.box!) ? 0 : Infinity))) {
       const lon = this.lon(i), lat = this.lat(i), x = Math.floor(lon / CELL), y = Math.floor(lat / CELL);
@@ -451,9 +451,9 @@ class StatePlaces {
         const d = metersToStretch(lon, lat, line[k], line[k + 1] ?? line[k]);
         if (d < off) { off = d; at = k; }
       }
-      if (at >= 0) found.push({ i, at, off, score: score + off / 500 });
+      if (at >= 0) found.push({ i, at, score: score + off / 500 });
     }
-    return found.sort((a, b) => a.score - b.score).slice(0, MOST).map(({ i, at, off, score }) => ({ place: this.placeOf(i), at, off, score, named: true }));
+    return found.sort((a, b) => a.score - b.score).slice(0, MOST).map(({ i, at, score }) => ({ place: this.placeOf(i), at, score, named: true }));
   }
 }
 /** The most places to list for an area. */
@@ -612,10 +612,10 @@ export class PlaceSearch {
     return distinct(inOrder(this.states.flatMap((s) => (s.touches(box) ? s.within(query, box) : []))).map((m) => m.place)).slice(0, limit);
   }
   /** What fits within `reach` meters of a line, in the order it is passed. `at` is the closest point of the line. */
-  along(query: string, line: [number, number][], limit = 25): { place: Place; at: number; off: number }[] {
+  along(query: string, line: [number, number][], limit = 25): { place: Place; at: number }[] {
     const some = line.filter((_, i) => i % 50 === 0 || i === line.length - 1);
     return this.states.filter((s) => some.some(([lon, lat]) => s.metersFrom({ lon, lat }) < 5000)).flatMap((s) => s.along(query, line))
-      .sort((a, b) => a.score - b.score).slice(0, limit).sort((a, b) => a.at - b.at).map(({ place, at, off }) => ({ place, at, off }));
+      .sort((a, b) => a.score - b.score).slice(0, limit).sort((a, b) => a.at - b.at).map(({ place, at }) => ({ place, at }));
   }
 }
 /** Without the same place twice: some are listed again a few steps away, or with the street written another way. */

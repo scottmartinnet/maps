@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { type Spot, bendPlaces, settle, smooth } from '../src/curve.ts';
+import { type Spot, bend, bendPlaces, joined, settle } from '../src/curve.ts';
 import { Drive } from '../src/drive.ts';
 import { turnAngle } from '../src/graph.ts';
 import type { Route } from '../src/router.ts';
 
+const smooth = (points: Spot[], meter: number, before?: Spot, after?: Spot) => joined(bend(points, meter, before, after));
 const RAD = Math.PI / 180, N = 1 / 111195, LAT = 30, E = N / Math.cos(LAT * RAD);
 /** A quarter of a circle in pieces of 15 degrees, in meters. */
 const arc = (radius: number): Spot[] => Array.from({ length: 7 }, (_, i) => [radius - radius * Math.cos(i * 15 * RAD), radius * Math.sin(i * 15 * RAD)]);
