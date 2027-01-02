@@ -166,7 +166,7 @@ const mainScreen = () => stack.filter((v) => v.at === 'start');
 function checkAway() {
   const here = lastPosition();
   if (view.at !== 'start' || !here || guiding()) return;
-  const [w, s, e, n] = visibleBox(), away = here.lon < w || here.lon > e || here.lat < s || here.lat > n;
+  const away = !sees(here);
   if (away === (view.away ?? false)) return;
   setStack(away ? [stack[0], { at: 'start', away }] : [stack[0]]);
   view = stack[stack.length - 1];
@@ -367,8 +367,7 @@ function apply(next: View, move: boolean, still = false) {
     store.addRecent(p);
     pin.setLngLat([p.lon, p.lat]).addTo(map);
     show(...placeCard(p, store, { directions: directionsTo, nearby: searchNear, saved: drawSaved, back: found ? back : undefined }, move));
-    const [w, s, e, n] = visibleBox();
-    if (move) focus(p.lon, p.lat); else if (found && !still && (p.lon < w || p.lon > e || p.lat < s || p.lat > n)) focus(p.lon, p.lat, map.getZoom());
+    if (move) focus(p.lon, p.lat); else if (found && !still && !sees(p)) focus(p.lon, p.lat, map.getZoom());
   }
 }
 /** Shows the same again, after a setting changed. */
@@ -751,7 +750,7 @@ async function update(move = false) {
   if (setOff && working === false && choices.length > 0) { setOff = false; guide(drive(choices[chosen].route, false), false); return; }
   if (!move || !trip) return;
   // With the position still to come, the routes follow in a moment, and the map moves once, for them.
-  if (choices.length > 0) showAll(); else if (stops[0] && !locating && !sees(camera(), stops[0])) focus(stops[0].lon, stops[0].lat, 14);
+  if (choices.length > 0) showAll(); else if (stops[0] && !locating && !sees(stops[0])) focus(stops[0].lon, stops[0].lat, 14);
 }
 
 function render() {

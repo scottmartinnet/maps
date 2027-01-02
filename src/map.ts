@@ -269,6 +269,8 @@ function style(): maplibre.StyleSpecification {
   const over = inOurFont([...far, ...ordered(near.map(dress), own)]).map(clear);
   return {
     version: 8,
+    // Round from far away. Closer up, by zoom 12, it has become the flat map.
+    projection: { type: 'globe' },
     sources: {
       protomaps: { type: 'vector', tiles: ['installed://{z}/{x}/{y}'], maxzoom: 14 },
       markings: { type: 'vector', tiles: ['markings://{z}/{x}/{y}'], minzoom: MARKINGS_ZOOM, maxzoom: MARKINGS_ZOOM },
@@ -597,7 +599,7 @@ export function include(points: Point[]) {
   const box = new maplibre.LngLatBounds();
   for (const p of points) box.extend(p);
   const best = map.cameraForBounds(box, { padding: padding(), maxZoom: 16 }), now = camera();
-  if (best?.zoom !== undefined && best.zoom - now.zoom < 1.5 && points.every(([lon, lat]) => sees(now, { lon, lat }))) return;
+  if (best?.zoom !== undefined && best.zoom - now.zoom < 1.5 && points.every(([lon, lat]) => sees({ lon, lat }))) return;
   // From elsewhere, the map first zooms out to show the way there.
   const seen = map.getBounds(), apart = box.getWest() > seen.getEast() || box.getEast() < seen.getWest() || box.getSouth() > seen.getNorth() || box.getNorth() < seen.getSouth();
   map.fitBounds(box, { padding: padding(), maxZoom: 16, bearing: map.getBearing(), linear: !apart });
@@ -605,8 +607,10 @@ export function include(points: Point[]) {
 /** The part of the map in view that the panel does not cover. */
 export function visibleBox(): Box {
   const p = padding(), { clientWidth: w, clientHeight: h } = map.getContainer();
-  const a = map.unproject([p.left ?? 0, h - (p.bottom ?? 0)]), b = map.unproject([w - (p.right ?? 0), p.top ?? 0]);
-  return [Math.min(a.lng, b.lng), Math.min(a.lat, b.lat), Math.max(a.lng, b.lng), Math.max(a.lat, b.lat)];
+  const left = p.left ?? 0, right = w - (p.right ?? 0), top = p.top ?? 0, bottom = h - (p.bottom ?? 0), xs = [left, (left + right) / 2, right], ys = [top, (top + bottom) / 2, bottom];
+  // On the globe, and on a turned map, what reaches furthest is not always in a corner.
+  const spots = xs.flatMap((x) => ys.map((y) => map.unproject([x, y]))), lons = spots.map((s) => s.lng), lats = spots.map((s) => s.lat);
+  return [Math.min(...lons), Math.min(...lats), Math.max(...lons), Math.max(...lats)];
 }
 /** How far below the middle of the map a moving car is, as a share of its height. */
 export const BELOW = 0.2;
@@ -650,13 +654,32 @@ export async function appear(go: () => void, patience = 600) {
   do await new Promise((next) => { setTimeout(next, 40); }); while (!['protomaps', 'world', ...(aerial === 'on' ? ['aerial'] : [])].every((id) => map.isSourceLoaded(id)) && performance.now() - began < patience);
   classList.remove('away');
 }
-/** Whether a spot would be in view, and not under the panel. */
-export function sees({ lon, lat, zoom, bearing }: Camera, at: { lon: number; lat: number }): boolean {
-  const p = padding(), { clientWidth: w, clientHeight: h } = map.getContainer(), size = 512 * 2 ** zoom, turn = (bearing * Math.PI) / 180;
-  const a = maplibre.MercatorCoordinate.fromLngLat([lon, lat]), b = maplibre.MercatorCoordinate.fromLngLat([at.lon, at.lat]), dx = (b.x - a.x) * size, dy = (b.y - a.y) * size;
-  const x = w / 2 + dx * Math.cos(turn) + dy * Math.sin(turn), y = h / 2 - dx * Math.sin(turn) + dy * Math.cos(turn);
-  return x > (p.left ?? 0) && x < w - (p.right ?? 0) && y > (p.top ?? 0) && y < h - (p.bottom ?? 0);
+/** Whether a spot is in view: not under the panel, and not on the far side of the globe. */
+export function sees({ lon, lat }: { lon: number; lat: number }): boolean {
+  const p = padding(), { clientWidth: w, clientHeight: h } = map.getContainer(), { x, y } = map.project([lon, lat]);
+  return x > (p.left ?? 0) && x < w - (p.right ?? 0) && y > (p.top ?? 0) && y < h - (p.bottom ?? 0) && !beyond(lon, lat);
 }
+/** The globe as it is now, in pixels: its radius, and how far the eye is from its middle. */
+function globe() {
+  const distance = map.getContainer().clientHeight / 2 / Math.tan((map.getVerticalFieldOfView() * Math.PI) / 360);
+  const radius = (256 * 2 ** map.getZoom()) / Math.PI / Math.cos((map.getCenter().lat * Math.PI) / 180);
+  return { radius, distance, eye: distance + radius };
+}
+function beyond(lon: number, lat: number): boolean {
+  // Closer up, the edge of the globe is never in view.
+  if (map.getZoom() >= 10) return false;
+  const c = map.getCenter(), rad = Math.PI / 180, { radius, eye } = globe();
+  return Math.sin(c.lat * rad) * Math.sin(lat * rad) + Math.cos(c.lat * rad) * Math.cos(lat * rad) * Math.cos((lon - c.lng) * rad) < radius / eye;
+}
+/** Around the globe is space, and next to it a glow. The style sheet has its colors, and needs to know how large the globe is. */
+function showSpace() {
+  const box = map.getContainer(), { radius, distance, eye } = globe(), seen = (distance * radius) / Math.sqrt(eye ** 2 - radius ** 2);
+  const space = seen < Math.hypot(box.clientWidth, box.clientHeight) / 2;
+  box.classList.toggle('space', space);
+  box.classList.toggle('pictures', aerial === 'on');
+  if (space) box.style.setProperty('--globe', `${seen.toFixed(1)}px`);
+}
+for (const change of ['move', 'resize', 'styledata'] as const) map.on(change, showSpace);
 /** The first place of a trip, the last, or one in between. They look like the ends of the route in the app's icon. */
 export type End = 'from' | 'stop' | 'to';
 export const marker = (end: End, draggable = false) => new maplibre.Marker({ element: el('div', { className: `pin ${end}` }), draggable });

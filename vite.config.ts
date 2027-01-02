@@ -4,11 +4,15 @@ import sirv from 'sirv';
 import { VitePWA } from 'vite-plugin-pwa';
 import { rolldown } from 'rolldown';
 import { type Connect, type Plugin, defineConfig } from 'vite';
+import { type Catalog, FORMAT } from './src/pack.ts';
 
-/** Offers the maps built on this computer for download. The public site has its own public/maps.json (see tools/publish.ts). */
+/** Offers the maps built on this computer for download, if this version of the app can read them. Otherwise those of the public site, in public/maps.json (see tools/publish.ts). */
 const packs: Plugin = { name: 'packs', configureServer: (server) => offer(server.middlewares), configurePreviewServer: (server) => offer(server.middlewares) };
 function offer(site: Connect.Server) {
-  site.use('/maps.json', (_, res) => { res.end(existsSync(CATALOG) ? readFileSync(CATALOG) : '{"from":"","packs":[]}'); });
+  site.use('/maps.json', (_, res, next) => {
+    const built = existsSync(CATALOG) ? readFileSync(CATALOG, 'utf8') : '';
+    if (built && (JSON.parse(built) as Catalog).packs.some((p) => p.format === FORMAT)) res.end(built); else next();
+  });
   site.use('/packs', sirv('data/packs', { dev: true, onNoMatch: (_, res) => { res.statusCode = 404; res.end(); } }));
 }
 const CATALOG = 'data/packs/catalog.json';
