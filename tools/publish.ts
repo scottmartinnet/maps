@@ -45,11 +45,11 @@ function upload(packs: Pack[], anyway: boolean) {
 function list(built: Pack[]) {
   const before = read(LIST), packs = newest([...before, ...built]), there = uploaded(), missing = filesOf(packs).filter((f) => !there.has(f));
   if (missing.length > 0) throw new Error(`Not uploaded: ${missing.join(', ')}`);
-  // The site offers the files of the list before until the new list is pushed. Those from earlier ones can go.
-  const keep = new Set(filesOf([...packs, ...before]));
-  for (const f of there) if (!keep.has(f)) gh('release', 'delete-asset', RELEASE, f, '--yes');
   const from = `https://github.com/${gh('repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner')}/releases/download/${RELEASE}/`;
   writeFileSync(LIST, JSON.stringify({ from, packs } satisfies Catalog));
+  // The site offers the files of the list before until the new list is pushed. Those from earlier ones can go. One that GitHub fails to remove goes the next time.
+  const keep = new Set(filesOf([...packs, ...before]));
+  for (const f of there) if (!keep.has(f)) try { gh('release', 'delete-asset', RELEASE, f, '--yes'); } catch { console.log(`Could not remove ${f}`); }
   console.log(`${LIST} is ready. Commit and push it to offer these maps.`);
 }
 
