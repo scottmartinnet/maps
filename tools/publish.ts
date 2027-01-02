@@ -9,7 +9,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { type Catalog, FORMAT, type Pack } from '../src/pack.ts';
+import { type Catalog, FORMAT, type Pack, downloadBytes } from '../src/pack.ts';
 import { regionIds } from './regions.ts';
 
 const STORE = 'scottmartinnet1/maps', LIST = 'public/maps.json', BUILT = 'data/packs/catalog.json';
@@ -21,10 +21,11 @@ async function patiently(act: () => void) {
 }
 const read = (path: string): Pack[] => (existsSync(path) ? (JSON.parse(readFileSync(path, 'utf8')) as Catalog).packs : []);
 const filesOf = (packs: Pack[]) => packs.flatMap((p) => p.parts.map((part) => part.file));
-async function uploaded(): Promise<Set<string>> {
+/** The files in the store, and how large each is. */
+async function uploaded(): Promise<Map<string, number>> {
   const answer = await fetch(`https://huggingface.co/api/datasets/${STORE}/tree/main`);
   if (!answer.ok) throw new Error(`${STORE} cannot be read: ${answer.status}`);
-  return new Set((await answer.json() as { path: string }[]).map((f) => f.path));
+  return new Map((await answer.json() as { path: string; size: number }[]).map((f) => [f.path, f.size]));
 }
 
 /** The newest map of each region that this version of the app can use. */
@@ -39,10 +40,17 @@ export function losses(before: Pack | undefined, now: Pack): string[] {
     .map(([name, bytes]) => `${name} was ${(bytes / 1e6).toFixed(1)} MB and is ${((have.get(name) ?? 0) / 1e6).toFixed(1)} MB`);
 }
 
-/** Maps whose files are as listed before keep that entry: the same files, compressed again, could come in pieces of other sizes. */
-export function asBefore(before: Pack[], built: Pack[]): Pack[] {
+/**
+ * The maps with the pieces that their files in the store really have. A file that did not change is not uploaded again, and the same
+ * one, compressed again, could come in pieces of other sizes. Then those listed before are right. `there` has the size of each file.
+ */
+export function asStored(before: Pack[], built: Pack[], there: Map<string, number>): Pack[] {
   const had = new Map(before.flatMap((p) => p.parts.map((part) => [part.file, part])));
-  return built.map((p) => ({ ...p, parts: p.parts.map((part) => had.get(part.file) ?? part) }));
+  return built.map((p) => ({ ...p, parts: p.parts.map((part) => {
+    const right = [had.get(part.file), part].find((x) => x && downloadBytes(x) === there.get(part.file));
+    if (!right) throw new Error(`${part.file} is not as it was built`);
+    return right;
+  }) }));
 }
 
 async function upload(packs: Pack[], anyway: boolean) {
@@ -55,10 +63,10 @@ async function upload(packs: Pack[], anyway: boolean) {
 async function list(built: Pack[]) {
   const there = await uploaded(), whole = (p: Pack) => filesOf([p]).every((f) => there.has(f)), missing = filesOf(built).filter((f) => !there.has(f));
   if (missing.length > 0) throw new Error(`Not uploaded: ${missing.join(', ')}`);
-  const before = read(LIST).filter(whole), packs = newest([...before, ...asBefore(before, built)]);
+  const before = read(LIST).filter(whole), packs = newest([...before, ...asStored(before, built, there)]);
   writeFileSync(LIST, JSON.stringify({ from: SITE, packs } satisfies Catalog));
   // The site offers the files of the list before until the new list is pushed. Those from earlier ones can go. What cannot be removed now goes the next time.
-  const keep = new Set(filesOf([...packs, ...before])), old = [...there].filter((f) => f.endsWith('.maps') && !keep.has(f));
+  const keep = new Set(filesOf([...packs, ...before])), old = [...there.keys()].filter((f) => f.endsWith('.maps') && !keep.has(f));
   try {
     if (old.length > 0) hf('repos', 'delete-files', STORE, ...old, '--type', 'dataset');
     hf('upload', STORE, 'tools/maps-card.md', 'README.md', '--type', 'dataset', '--commit-message', 'About these files');
