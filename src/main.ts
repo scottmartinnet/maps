@@ -14,14 +14,17 @@ import { Taps } from './tap.ts';
 import { currentPlace, follow, lastPosition, onPosition, prepareLocation, pressLocate } from './location.ts';
 import { metersBetween } from './graph.ts';
 import { type Camera, type End, aboutAerial, appear, camera, dark, drawOutline, drawPlaces, drawRoutes, drawSlow, chooseOther, fit, focus, goTo, hit, include, map, marker, onResult, onRouteDrag, pointOut, prepareMap, recolor, sees, serveMarkings, setScale, showMenu, showRegion, showTraffic, viaMarker, visibleBox } from './map.ts';
+import { type Avoided, type Link, boxAt, linkTo, readLink, spotsOf, stopOf, writeLink, zoomOf } from './link.ts';
 import { prepareMaps } from './maps-panel.ts';
 import { addPoint, measuring, stopMeasuring } from './measure.ts';
 import { buildOf } from './pack.ts';
 import { placeCard } from './place-card.ts';
 import type { Box, Place } from './places.ts';
-import { NEVER } from './preferences.ts';
+import { type Avoid, NEVER } from './preferences.ts';
+import { regionAt, regionName } from './region-at.ts';
 import type { Route, Step } from './router.ts';
 import { prepareSettings } from './settings.ts';
+import { asks, share, shareButton } from './share.ts';
 import { darken } from './shell.ts';
 import { settle } from './sheet.ts';
 import { legsOf, size } from './steps.ts';
@@ -75,7 +78,9 @@ new ResizeObserver(() => document.documentElement.style.setProperty('--covered',
 /** What can be open, one over the other. Going back closes the last one (see back.ts), and a reload keeps them. */
 type View = Past & ({ at: 'start'; /** The map shows somewhere else than where the device is. Under it is the main screen with the map there. */ away?: boolean } | { at: 'saved' } | { at: 'results'; query: string; box: Box }
   | { at: 'place'; place: Place; found?: boolean }
-  | { at: 'trip'; ends: (Place | null)[]; guiding?: boolean });
+  | { at: 'trip'; ends: (Place | null)[]; guiding?: boolean; /** What the link it came with avoids, if that is not what the settings say. */ avoid?: Avoided }
+  /** Something a link is about, until it is looked up. It stays if a map for it has to be installed first. */
+  | { at: 'link'; hash: string });
 /** Opening something moves the map, and closing it puts the map back. */
 interface Past {
   /** How the map was when something was opened over this. */
@@ -84,13 +89,42 @@ interface Past {
   touched?: boolean;
 }
 const START: View = { at: 'start' };
-let stack = prepareBack<View>(wentBack);
+const fresh = history.state === null;
+let stack = prepareBack<View>(wentBack, { address: (v) => (v.at === 'link' ? v.hash : ((link) => link && `#${writeLink(link)}`)(linkOf(v)) ?? ''), open: openLink });
 if (stack[0]?.at !== 'start') stack = [START, ...stack];
+if (fresh && readLink(location.hash)) stack = [START, { at: 'link', hash: location.hash }];
 // Guidance needs a press to start with, for its voice.
 { const last = stack[stack.length - 1]; if (last.at === 'trip' && last.guiding) stack = [...stack.slice(0, -2), { ...last, guiding: false }]; }
 let view = stack[stack.length - 1];
 setViews(stack);
 function setStack(next: View[]) { stack = next; setViews(next); }
+/** The link to what a view shows, if there can be one. */
+function linkOf(v: View): Link | null {
+  if (v.at === 'place') return linkTo(v.place);
+  if (v.at === 'results') { const [w, s, e, n] = v.box; return { at: 'search', query: v.query, lon: (w + e) / 2, lat: (s + n) / 2, zoom: zoomOf(v.box) }; }
+  if (v.at !== 'trip') return null;
+  const stops = v.ends.filter((p) => p !== null);
+  return stops.length < v.ends.length ? null : { at: 'route', stops: stops.map(stopOf), avoid: { ...store.avoid, ...v.avoid } };
+}
+/** What the trip avoids: as in the settings, unless it came with a link that says otherwise. */
+const avoid = (): Avoid => ({ ...store.avoid, ...(view.at === 'trip' && view.avoid) });
+/** The settings count from here on, also for the trip under the guidance. */
+function avoidAsSet() {
+  setStack(stack.map((v) => (v.at === 'trip' ? { ...v, avoid: undefined } : v)));
+  view = stack[stack.length - 1];
+}
+/** Everything is there to show a view with. */
+let ready = false;
+/** Opens a link in place of all that is open. */
+function openLink(hash: string) {
+  if (!readLink(hash) || (guiding() && !confirm('End these directions and open the link?'))) return;
+  closeAll();
+  panned = false;
+  follow(false);
+  setStack([ready && view.at === 'start' ? { ...START, camera: camera() } : stack[0], { at: 'link', hash }]);
+  view = stack[1];
+  if (ready) apply(view, true);
+}
 let trip = false;
 /** The start, any stops on the way, and the destination, and points the route was dragged through. Empty ones are still to be chosen. */
 let ends: (Place | null)[] = view.at === 'trip' ? view.ends : [null, null];
@@ -208,7 +242,10 @@ const packs = (await engine.stored().catch(failed)).filter((s) => s.missing.leng
   .filter((p, _, all) => !all.some((o) => o.id === p.id && o.version > p.version));
 const pack = packs.length > 0;
 store.map = packs.map(buildOf).join();
-const { show: openSettings, brief: briefSettings } = prepareSettings(store, prepareMaps(packs), () => {
+const mapsPanel = prepareMaps(packs);
+let avoided = JSON.stringify(store.avoid);
+const { show: openSettings, brief: briefSettings } = prepareSettings(store, mapsPanel, () => {
+  if (avoided !== (avoided = JSON.stringify(store.avoid))) avoidAsSet();
   look();
   drawSaved();
   drawTraffic();
@@ -216,7 +253,7 @@ const { show: openSettings, brief: briefSettings } = prepareSettings(store, prep
   if (guiding()) useSettings(); else refresh();
 });
 /** The settings that matter to a route, and those the guidance began with. */
-const routing = () => JSON.stringify([store.avoid, trafficOn()]);
+const routing = () => JSON.stringify([avoid(), trafficOn()]);
 let routedWith = '';
 /** Applies the units and colors chosen in the settings. */
 function look() {
@@ -236,7 +273,9 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', look);
 $('#menu').onclick = $('#tripMenu').onclick = () => openSettings();
 if (pack) engine.open(packs).catch(failed);
 const last = store.view, [west, south, east, north] = pack && packs.every((p) => p.bbox[2] < -60) ? [0, 1, 2, 3].map((k) => (k < 2 ? Math.min : Math.max)(...packs.map((p) => p.bbox[k]))) : [-125, 24, -66, 50];
-if (last) map.jumpTo({ center: [last.lon, last.lat], zoom: last.zoom });
+const linked = view.at === 'link' ? readLink(view.hash) : null, [target] = linked ? spotsOf(linked) : [];
+if (target) map.jumpTo({ center: [target.lon, target.lat], zoom: linked && 'zoom' in linked ? linked.zoom : 15 });
+else if (last) map.jumpTo({ center: [last.lon, last.lat], zoom: last.zoom });
 else showRegion([west, south, east, north]);
 prepareAerial(store);
 serveMarkings((tile) => (pack ? engine.markings(tile).catch(() => new Uint8Array()) : Promise.resolve(new Uint8Array())));
@@ -261,9 +300,9 @@ const drawTraffic = () => showTraffic(trafficOn());
 const withHome = (stops: Place[]) => stops.map((p) => (store.savedAs(p).includes('home') ? { ...p, home: true } : p));
 async function findRoutes(places: Place[], tell: (share: number) => void): Promise<Choice[]> {
   const stops = withHome(places);
-  const answer = trafficOn() ? await routesNow(stops, store.avoid, tell) : { found: await routesWatched(tell, stops, store.avoid, null), live: false, traffic: null };
+  const answer = trafficOn() ? await routesNow(stops, avoid(), tell) : { found: await routesWatched(tell, stops, avoid(), null), live: false, traffic: null };
   ({ live, traffic: counted } = answer);
-  recorder.note('routes', null, { stops, avoid: store.avoid, choices: answer.found, traffic: counted });
+  recorder.note('routes', null, { stops, avoid: avoid(), choices: answer.found, traffic: counted });
   return answer.found;
 }
 
@@ -319,6 +358,7 @@ function apply(next: View, move: boolean, still = false) {
   drawRoutes([], 0, choose);
   if (next.at === 'start') render();
   if (next.at === 'saved') showSaved();
+  if (next.at === 'link') void showLink(next.hash);
   if (next.at === 'results') void showResults(next, move, still);
   if (next.at === 'place') {
     const { place: p, found } = next;
@@ -332,6 +372,55 @@ function apply(next: View, move: boolean, still = false) {
 /** Shows the same again, after a setting changed. */
 function refresh() { if (trip) void update(); else apply(view, false, true); }
 const openPlace = (place: Place, move = true, found = false) => go({ at: 'place', place, found }, false, move);
+
+/** What a link says about a place may be older than the map. Then it is a spot with the name from the link. */
+async function lookUp({ name, lon, lat }: { name: string; lon: number; lat: number }): Promise<Place> {
+  const listed = name ? await engine.namedAt(name, lon, lat) : null;
+  if (listed) return listed;
+  const spot = await engine.pointAt(lon, lat);
+  return !name || spot.title === name ? spot : { title: name, detail: `${lat.toFixed(5)}, ${lon.toFixed(5)}`, lon, lat };
+}
+/** The regions a link is about that have no map here. */
+async function lacking(link: Link): Promise<string[]> {
+  const rows = (await import('./region-rows.json')).default, ids = spotsOf(link).map(({ lon, lat }) => regionAt(rows, lon, lat));
+  return [...new Set(ids.filter((id) => id !== null))].filter((id) => !packs.some((p) => p.id === id));
+}
+async function showLink(hash: string) {
+  const link = readLink(hash)!, mine = asked;
+  showBriefly('Opening the link…');
+  const needed = await lacking(link).catch(() => []), [target] = spotsOf(link);
+  if (mine !== asked) return;
+  if (needed.length > 0 || !pack) {
+    if (needed.length === 0) { render(); return; }
+    mapsPanel.need(needed);
+    const names = new Intl.ListFormat('en').format(needed.map(regionName)), many = needed.length > 1;
+    const b = el('button', { type: 'button', className: 'plain main', textContent: many ? 'Get the maps' : 'Get the map' });
+    b.onclick = () => openSettings('Maps');
+    show(el('h1', { textContent: `This link needs the ${names} ${many ? 'maps' : 'map'}` }),
+      el('p', { textContent: `Maps are stored on this device and work offline. The link opens once ${many ? 'they are' : 'it is'} installed.` }), el('div', { className: 'row start' }, b));
+    focus(target.lon, target.lat, 6, { animate: false });
+    return;
+  }
+  const main = stack[0], open = (next: View) => { setStack([main, next]); apply(next, true); };
+  if (link.at === 'map') {
+    setStack([main]);
+    apply(main, false);
+    focus(link.lon, link.lat, link.zoom, { animate: false });
+  } else if (link.at === 'search') {
+    const [w, s, e, n] = visibleBox();
+    open({ at: 'results', query: link.query, box: boxAt(link, link.zoom, (n - s) / (e - w)) });
+  } else if (link.at === 'place') {
+    const place = await lookUp(link.place).catch(failed);
+    if (mine === asked) open({ at: 'place', place });
+  } else {
+    const stops = await Promise.all(link.stops.map((s) => (s === 'here' ? null : s.via ? viaPoint(s.lon, s.lat) : lookUp(s)))).catch(failed);
+    if (mine !== asked) return;
+    const same = !link.avoid || (link.avoid.tollRoad === store.avoid.tollRoad && link.avoid.highway === store.avoid.highway);
+    locating = stops.includes(null);
+    open({ at: 'trip', ends: stops, avoid: same ? undefined : link.avoid });
+    stops.forEach((p, i) => { if (!p) void useLocation(i); });
+  }
+}
 
 function placeRow(p: Place, name: IconName, title: string, end = '') {
   const b = el('button', { type: 'button' }, icon(name), el('span', {}, el('b', { textContent: title }), el('small', { textContent: [p.kind, p.detail].filter(Boolean).join(' · ') })), el('em', { textContent: end }));
@@ -570,7 +659,7 @@ let dragged: { stops: (Place | null)[]; leg: number } | null = null, previewing 
 async function preview(stops: Place[]) {
   if (previewing) return;
   previewing = true;
-  const found = await engine.routes(stops, store.avoid, null).catch(() => []);
+  const found = await engine.routes(stops, avoid(), null).catch(() => []);
   previewing = false;
   if (dragged && found.length > 0) { choices = found; chosen = 0; render(); }
 }
@@ -690,7 +779,14 @@ function render() {
     b.ariaPressed = String(i === chosen);
     b.onclick = () => choose(i);
     return b;
-  })), hoursAtStops(routes[chosen]), tools(routes[chosen]), ...warnings(routes[chosen]), ...details(routes[chosen]));
+  })), ...asLinked(), hoursAtStops(routes[chosen]), tools(routes[chosen]), ...warnings(routes[chosen]), ...details(routes[chosen]));
+}
+/** Tells that the trip does not go by the settings. */
+function asLinked(): Node[] {
+  if (view.at !== 'trip' || !view.avoid) return [];
+  const { tollRoad, highway } = view.avoid, mine = el('button', { type: 'button', className: 'link', textContent: 'Use my settings' });
+  mine.onclick = () => { avoidAsSet(); void update(true); };
+  return [el('p', { className: 'note' }, `As in the link, this ${tollRoad || highway ? `avoids ${[tollRoad && 'tolls', highway && 'highways'].filter(Boolean).join(' and ')}` : 'does not avoid tolls or highways'}.`), mine];
 }
 function choose(i: number) { chosen = i; render(); }
 /** Says so if a stop is closed on arriving there, or closes soon after. It is filled in when that is known. */
@@ -717,7 +813,7 @@ const drive = (r: Route, simulated: boolean) => () => {
   recorder.pretend = simulated;
   driven = !simulated;
   if (!simulated) { store.driveTo(ends.slice(1).filter((p) => p !== null)); drawSaved(); }
-  recorder.note('drive', { stops: ends, avoid: store.avoid, chosen, choices, traffic: counted });
+  recorder.note('drive', { stops: ends, avoid: avoid(), chosen, choices, traffic: counted });
   const { lon, lat } = ends[0]!;
   startDrive(r, store, underway, [lon, lat], simulated);
 };
@@ -744,6 +840,7 @@ function tools(r: Route): Node {
     ...(ends[0]?.live ? [button('locate', 'Start', () => guide(drive(r, false)), 'plain main')] : []),
     button('list', 'Steps', () => guide(() => startPreview(r, underway.leave))),
     button('play', 'Simulate', () => guide(drive(r, true))),
+    shareButton(() => linkOf(view)!, `Directions to ${ends.at(-1)!.title}`, 'plain'),
     ...(ends.filter((p) => !p?.via).length < 10 ? [button('search', 'Add a stop on the way', () => showAlong(r))] : []),
     ...(canReport ? [button('report', 'Report a problem', openReport)] : []));
 }
@@ -759,7 +856,7 @@ async function newWay(from: Place, later: (Place | null)[]): Promise<Choice | nu
   const [best] = await findRoutes([from, ...later] as Place[], () => {});
   // The drive may be over by now.
   if (!best || !guiding()) return null;
-  recorder.note('new route', { stops: [from, ...later], avoid: store.avoid, choice: best, traffic: counted });
+  recorder.note('new route', { stops: [from, ...later], avoid: avoid(), choice: best, traffic: counted });
   goOn(from, later, best);
   return best;
 }
@@ -768,8 +865,8 @@ const underway: Trip = {
   reroute: (from, passed) => newWay(from, ends.slice(1 + passed)),
   async look(from, passed, route) {
     const stops = withHome([from, ...ends.slice(1 + passed)] as Place[]);
-    const { found, live, traffic } = trafficOn() ? await underwayNow(stops, route, passed, store.avoid)
-      : { found: await engine.underway(stops, route, passed, store.avoid, null), live: false, traffic: null };
+    const { found, live, traffic } = trafficOn() ? await underwayNow(stops, route, passed, avoid())
+      : { found: await engine.underway(stops, route, passed, avoid(), null), live: false, traffic: null };
     // The traffic of every minute would be a lot to send. How it slows this route says most of it.
     recorder.note('look', { live, seconds: found.same.seconds, delay: found.same.delay, stretches: found.same.stretches, others: found.others.map(({ route: { seconds, meters }, note }) => ({ seconds, meters, note })) }, { stops, others: found.others, traffic });
     return { ...found, live };
@@ -820,7 +917,7 @@ function showAlong(r: Route) {
     fit([...r.points, ...found.map((f): [number, number] => [f.place.lon, f.place.lat])]);
     const stops = ends as Place[];
     for (const [i, { place }] of found.entries()) {
-      const more = await engine.detour(stops, leg(i), place, store.avoid).catch(() => null);
+      const more = await engine.detour(stops, leg(i), place, avoid()).catch(() => null);
       if (mine !== asked || !rows[i].isConnected) return;
       rows[i].querySelector('em')!.textContent = more === null ? 'No way there' : more < 45 ? 'On the way' : `+${duration(more)}`;
     }
@@ -923,8 +1020,14 @@ map.on('contextmenu', (e) => {
   showMenu(e.lngLat, [[spot, () => navigator.clipboard.writeText(spot), 'Copied'], ['Directions from here', end(0)], ['Directions to here', end(ends.length - 1)],
     ...(trip ? (ends.includes(null) ? [] : [['Add a stop here', async () => setStops([...ends, await at()], true)] as [string, () => void]]) : [['What is here?', async () => openPlace(await at(), false)] as [string, () => void],
       ['Search nearby', async () => { const p = await at(); openPlace(p, false); searchNear(p); }] as [string, () => void]]),
+    ...(trip ? [] : [['Share this view', shareView, asks ? undefined : 'Link copied'] as [string, () => unknown, string?]]),
     ['Measure distance', () => { stopMeasuring(); addPoint(lng, lat); }]], aboutPicture(e.lngLat));
 });
+/** The part of the map that is not under the panel. */
+function shareView() {
+  const [w, s, e, n] = visibleBox();
+  return share({ at: 'map', lon: (w + e) / 2, lat: (s + n) / 2, zoom: map.getZoom() }, 'Map');
+}
 /** Tells about the picture under a spot, in the aerial view. */
 function aboutPicture(at: MapMouseEvent['lngLat']): Node | undefined {
   const about = aboutAerial(at);
@@ -959,6 +1062,7 @@ drawSaved();
 addEventListener('storage', (e: StorageEvent) => {
   if (e.key === 'maps.saved') { drawSaved(); if (view.at === 'start') render(); }
   if (e.key === 'maps.traffic') drawTraffic();
+  if (e.key === 'maps.avoid') avoidAsSet();
   if ((e.key === 'maps.avoid' || e.key === 'maps.traffic') && trip) void update();
   if (e.key === 'maps.units' || e.key === 'maps.theme') { look(); refresh(); }
   // Another tab changed the maps. Old files are gone, so start again with the new ones.
@@ -970,6 +1074,7 @@ prepareUsage(store, () => ({ app: __BUILD__, maps: store.map, device: navigator.
   return { view, ends, chosen, live, guiding: guiding(), text: content.innerText.slice(0, 2000), map: { lon: lng, lat, zoom: map.getZoom() }, screen: [innerWidth, innerHeight] };
 });
 void prepareLocation((e) => show(e.message));
+ready = true;
 apply(view, !last || view.at === 'trip');
 filled();
 ends.forEach((p, i) => { if (p?.live) void useLocation(i); });

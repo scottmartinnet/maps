@@ -21,6 +21,8 @@ Once a map is installed, it works without a connection.
 - **Voice**: the one the device is set to.
 - **Search**: places, addresses, streets, corners and categories, from an index inside the map files that is read nearest first. Works
   in the current area, along a route, or near a place. Forgives misspellings and apartment numbers.
+- **Links**: the address tells which place, search or route is open, in a form that can be read and typed (see `src/link.ts`). It comes
+  after the `#`, so the server never sees it. A trip from where you are only says `here`.
 - **Aerial pictures**: over 300 government sources, described in one JSON file. The sharpest and newest are picked for each area and
   reprojected on the device.
 - **Privacy**: no account. Searches and routes stay on the device, unless you turn on usage recording or report a problem.

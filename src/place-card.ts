@@ -3,8 +3,10 @@ import { engine } from './client.ts';
 import { copier, el, icon, type IconName } from './dom.ts';
 import { addressOf } from './format.ts';
 import { readHours } from './hours.ts';
+import { linkTo } from './link.ts';
 import { drawOutline, fit } from './map.ts';
 import type { Details, Place } from './places.ts';
+import { shareButton } from './share.ts';
 import type { SavedAs, Store } from './store.ts';
 
 export interface CardActions {
@@ -37,7 +39,8 @@ export function placeCard(p: Place, store: Store, on: CardActions, fits: boolean
       ...(p.street ? [p].map(({ lon, lat }) => { const at = `${lat.toFixed(6)}, ${lon.toFixed(6)}`; return copier(at, 'coordinates', at); }) : []));
     actions.replaceChildren(go,
       action('star', star ? 'Saved' : 'Save', !!star, toggle('star')),
-      action('search', 'Nearby', false, () => on.nearby(p)));
+      action('search', 'Nearby', false, () => on.nearby(p)),
+      shareButton(() => linkTo(p), p.title));
     // Seldom needed, so out of the way.
     roles.replaceChildren(...(['home', 'work'] as const).map((kind) => action(kind, as.includes(kind) ? `This is ${kind}` : `Set as ${kind}`, as.includes(kind), toggle(kind))));
     notes.replaceChildren(...(star ? [editor()] : []));

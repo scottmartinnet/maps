@@ -11,8 +11,15 @@ let layers: Layer[] = [];
 /** Which entry the browser is at, and whether it is on its way to another one because we asked. */
 let at = 0, moving = false, planned = false;
 let shown: () => void = () => {};
+/** What the address says after the #, with it, and what to do when it was changed by someone: a link was followed, or typed. */
+export interface Links<V> { address(view: V): string; open(hash: string): void }
+let links: Links<unknown> | null = null;
 
-const entry = () => ({ depth: at, views });
+/** Writes the entry the browser is at. Something open over a view has the address of the view. */
+function write(how: 'pushState' | 'replaceState') {
+  const view = views[Math.min(at, views.length - 1)];
+  history[how]({ depth: at, views }, '', links && view !== undefined ? location.pathname + location.search + links.address(view) : undefined);
+}
 /** Brings the browser's history in line with what is open. Waits until all changes of the moment are made, so that closing one thing to open another is one step. */
 function follow() {
   if (planned || moving) return;
@@ -21,19 +28,27 @@ function follow() {
     planned = false;
     const last = views.length - 1 + layers.length;
     if (last < at) { moving = true; history.go(last - at); return; }
-    if (last === at) history.replaceState(entry(), '');
-    while (at < last) { at++; history.pushState(entry(), ''); }
+    write('replaceState');
+    while (at < last) { at++; write('pushState'); }
   });
 }
 /** Takes them off before closing them, as closing one may ask for that too. */
 function shut(from: number) { for (const l of layers.splice(from).reverse()) l.close(); }
 
 /** The views that were open before a reload, if any. `act` is called when going back has changed which one is last. */
-export function prepareBack<V>(act: () => void): V[] {
+export function prepareBack<V>(act: () => void, on: Links<V> | null = null): V[] {
   shown = act;
+  links = on as Links<unknown> | null;
   at = history.state?.depth ?? 0;
   views = (history.state?.views ?? []).slice(0, at + 1);
   addEventListener('popstate', (e: PopStateEvent) => {
+    // Only an entry that is not ours has no state. It is the one after the last, unless the address was the same.
+    if (links && !e.state && !moving) {
+      if (location.hash !== links.address(views[Math.min(at, views.length - 1)])) at++;
+      links.open(location.hash);
+      follow();
+      return;
+    }
     const was = at;
     at = e.state?.depth ?? 0;
     if (moving) { moving = false; follow(); return; }

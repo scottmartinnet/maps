@@ -5,7 +5,7 @@ import { test } from 'node:test';
 const asked: Record<string, unknown>[] = [], small = new Set<string>(), meta = { content: 'width=device-width' };
 const port: { postMessage(text: string): void; onmessage: ((e: { data: string }) => void) | null } = { postMessage: (text) => { asked.push(JSON.parse(text)); }, onmessage: null };
 const tell = (m: object) => port.onmessage!({ data: JSON.stringify(m) });
-Object.assign(globalThis, { MapsShell: port, document: { querySelector: () => meta, body: { classList: { toggle: (name: string, on: boolean) => (on ? small.add(name) : small.delete(name)) } } } });
+Object.assign(globalThis, { location: { hash: '' }, MapsShell: port, document: { querySelector: () => meta, body: { classList: { toggle: (name: string, on: boolean) => (on ? small.add(name) : small.delete(name)) } } } });
 const shell = await import('../src/shell.ts');
 const position = { is: 'position', at: 5, lon: -77, lat: 39, accuracy: 4, speed: 10, heading: 90 };
 
@@ -56,4 +56,10 @@ test('the small window changes the page, which keeps its size', () => {
   tell({ is: 'small', on: false });
   assert.ok(!small.has('small'));
   assert.match(meta.content, /maximum-scale=1/);
+});
+test('a link opened in the app gets to the page, and one is passed on', () => {
+  tell({ is: 'open', hash: '#place/A@30,-97' });
+  assert.equal(location.hash, '#place/A@30,-97');
+  shell.pass('A', 'https://x.test/#place/A@30,-97');
+  assert.deepEqual(asked.at(-1), { do: 'share', title: 'A', url: 'https://x.test/#place/A@30,-97' });
 });

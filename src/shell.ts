@@ -5,7 +5,8 @@
 import { type IconName, icon } from './dom.ts';
 
 type Told = { is: 'position'; at: number; lon: number; lat: number; accuracy: number; speed: number | null; heading: number | null }
-  | { is: 'refused' } | { is: 'allowed'; yes: boolean } | { is: 'said'; id: number } | { is: 'small'; on: boolean } | { is: 'leave' };
+  | { is: 'refused' } | { is: 'allowed'; yes: boolean } | { is: 'said'; id: number } | { is: 'small'; on: boolean } | { is: 'leave' }
+  | { is: 'open'; hash: string };
 interface Port { postMessage(text: string): void; onmessage: ((e: MessageEvent<string>) => void) | null }
 
 const port = (globalThis as { MapsShell?: Port }).MapsShell ?? null;
@@ -83,6 +84,9 @@ function picture(name: IconName): string {
 /** Saves a file, which a page in an app cannot. False if it is not in one. */
 export function save(name: string, text: string): boolean { tell({ do: 'save', name, text }); return inShell; }
 
+/** Lets the device ask who or what to pass a link to. */
+export const pass = (title: string, url: string) => tell({ do: 'share', title, url });
+
 /** The bars of the device are dark when the page is. */
 export const darken = (on: boolean) => tell({ do: 'dark', on });
 
@@ -102,5 +106,7 @@ if (port) port.onmessage = ({ data }) => {
     case 'said': saying.get(m.id)?.(); saying.delete(m.id); break;
     case 'small': document.body.classList.toggle('small', m.on); break;
     case 'leave': leave?.(); break;
+    // As if it was followed in the page (see back.ts).
+    case 'open': location.hash = m.hash; break;
   }
 };

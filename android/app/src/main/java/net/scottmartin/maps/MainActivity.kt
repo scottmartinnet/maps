@@ -83,11 +83,18 @@ class MainActivity : ComponentActivity() {
             // The page keeps what is open in its history.
             override fun handleOnBackPressed() { if (web.canGoBack()) web.goBack() else moveTaskToBack(true) }
         })
-        open()
+        // One opened from the list of recent apps has the link it was once started with.
+        val again = state != null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        open(if (again) "" else linked(intent))
+    }
+    /** What a link to the site says after the #, with it. Empty if this is something else. */
+    private fun linked(intent: Intent): String {
+        val to = intent.data ?: return ""
+        return if (intent.action == Intent.ACTION_VIEW && to.scheme == site.scheme && to.authority == site.authority) to.encodedFragment?.let { "#$it" }.orEmpty() else ""
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun open() {
+    private fun open(hash: String = "") {
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
         web = WebView(this)
         web.settings.apply {
@@ -109,7 +116,7 @@ class MainActivity : ComponentActivity() {
             if (main) { page = reply; message.data?.let { asked(JSONObject(it)) } }
         }
         frame.addView(web, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        web.loadUrl(BuildConfig.SITE)
+        web.loadUrl(BuildConfig.SITE + hash)
     }
 
     // What the page asks for ------------------------------------------------------------------------
@@ -129,6 +136,7 @@ class MainActivity : ComponentActivity() {
             "guide" -> guide(m)
             "end" -> end()
             "dark" -> { dark = m.getBoolean("on"); brighten() }
+            "share" -> startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, m.getString("title")).putExtra(Intent.EXTRA_TEXT, m.getString("url")), null))
             "save" -> save(m.getString("name"), m.getString("text"))
         }
     }
@@ -184,7 +192,9 @@ class MainActivity : ComponentActivity() {
     // The app ---------------------------------------------------------------------------------------
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (intent.action == GuideService.LEAVE) tell("leave")
+        if (intent.action == GuideService.LEAVE) { tell("leave"); return }
+        val hash = linked(intent)
+        if (hash.isNotEmpty()) { if (page != null) tell("open") { put("hash", hash) } else web.loadUrl(BuildConfig.SITE + hash) }
     }
     override fun onStart() { super.onStart(); inFront = true; follow() }
     override fun onStop() { super.onStop(); inFront = false; follow() }

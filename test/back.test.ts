@@ -3,16 +3,22 @@ import { test } from 'node:test';
 
 /** A browser's history, which moves a moment later than asked. */
 const entries: any[] = [null];
+const went = (url: string) => { hashes[at] = location.hash = url.slice(1); hashes.length = entries.length; };
+/** A link is followed in the page. */
+const followLink = (hash: string) => { if (hash !== location.hash) entries.splice(++at, Infinity, null); else entries[at] = null; hashes[at] = location.hash = hash; onPop({ state: null }); };
+const hashes: string[] = [''];
 let at = 0, onPop = (_e: any) => {};
 const tick = () => new Promise((done) => { setTimeout(done, 5); });
-const go = (by: number) => { setTimeout(() => { at += by; onPop({ state: entries[at] }); }, 1); };
+const go = (by: number) => { setTimeout(() => { at += by; location.hash = hashes[at]; onPop({ state: entries[at] }); }, 1); };
 Object.assign(globalThis, {
-  history: { get state() { return entries[at]; }, go, pushState(s: any) { entries.splice(++at, Infinity, structuredClone(s)); }, replaceState(s: any) { entries[at] = structuredClone(s); } },
+  history: { get state() { return entries[at]; }, go, pushState(s: any, _: string, url: string) { entries.splice(++at, Infinity, structuredClone(s)); went(url); }, replaceState(s: any, _: string, url: string) { entries[at] = structuredClone(s); went(url); } },
+  location: { pathname: '/', search: '', hash: '' },
   addEventListener: (_: string, act: typeof onPop) => { onPop = act; },
 });
 const { back, closeAll, opened, openViews, prepareBack, setViews } = await import('../src/back.ts');
 let shown = 0;
-prepareBack(() => { shown++; });
+const followed: string[] = [];
+prepareBack<string>(() => { shown++; }, { address: (v) => (v === 'home' ? '' : `#${v}`), open: (hash) => { if (hash === '#bad') return; followed.push(hash); setViews(['home', hash.slice(1)]); } });
 setViews(['home']);
 
 test('going back closes the last thing opened, one at a time', async () => {
@@ -59,4 +65,28 @@ test('something that has to stay open does', async () => {
   assert.equal(at, 1);
   go(-1); await tick();
   assert.deepEqual([at, closes], [0, 2]);
+});
+test('the address tells what is open, also under something else', async () => {
+  while (openViews() > 1) { back(); await tick(); }
+  closeAll(); await tick();
+  assert.equal(location.hash, '');
+  setViews(['home', 'trip', 'guidance']); opened(() => {}); await tick();
+  assert.deepEqual(hashes.slice(0, 4), ['', '#trip', '#guidance', '#guidance']);
+  closeAll(); setViews(['home']); await tick(); await tick();
+  assert.equal(location.hash, '');
+});
+test('a link takes the place of what is open', async () => {
+  setViews(['home', 'results', 'place']); await tick();
+  followLink('#park'); await tick(); await tick();
+  assert.deepEqual([followed, at, openViews(), location.hash, entries[at].views], [['#park'], 1, 2, '#park', ['home', 'park']]);
+  // The same one again.
+  followLink('#park'); await tick(); await tick();
+  assert.deepEqual([followed.length, at, openViews()], [2, 1, 2]);
+  go(-1); await tick();
+  assert.deepEqual([at, openViews(), location.hash], [0, 1, '']);
+});
+test('an address that means nothing changes nothing', async () => {
+  setViews(['home', 'place']); await tick();
+  followLink('#bad'); await tick(); await tick();
+  assert.deepEqual([at, openViews(), location.hash, entries[at].views], [1, 2, '#place', ['home', 'place']]);
 });

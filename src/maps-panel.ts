@@ -22,6 +22,8 @@ export interface MapsPanel {
   node: HTMLElement;
   /** To be called when it comes on the screen. */
   show(): void;
+  /** Puts the maps that a link needs first. */
+  need(ids: string[]): void;
 }
 /** `active` are the maps in use. */
 export function prepareMaps(active: Pack[]): MapsPanel {
@@ -29,6 +31,7 @@ export function prepareMaps(active: Pack[]): MapsPanel {
   let busy = false, message = '';
   /** The region the device is in. */
   let here: string | null = null;
+  let needed: string[] = [];
   /** The list is on the screen. */
   let drawn = false;
 
@@ -43,12 +46,12 @@ export function prepareMaps(active: Pack[]): MapsPanel {
     const arrived = (p: Pack) => (mine.get(p.id)?.pack.version === p.version ? mine.get(p.id)!.arrived : 0);
     const toGet = (packs: Pack[]) => size(packs.reduce((n, p) => n + lacks(p).reduce((m, part) => m + downloadBytes(part), 0) - arrived(p), 0));
     const list = [...offered, ...[...mine.values()].map((s) => s.pack).filter((p) => !offered.some((o) => o.id === p.id))];
-    const rows = list.sort((a, b) => Number(b.id === here) - Number(a.id === here) || a.name.localeCompare(b.name)).map((p) => {
+    const rows = list.sort((a, b) => Number(needed.includes(b.id)) - Number(needed.includes(a.id)) || Number(b.id === here) - Number(a.id === here) || a.name.localeCompare(b.name)).map((p) => {
       const lacking = lacks(p), used = active.find((a) => a.id === p.id);
       const state = lacking.length === 0 ? 'installed'
         : used ? 'a newer map is out' : mine.has(p.id) ? 'not complete' : '';
       const row = el('div', { className: 'map' }, el('span', {}, el('b', { textContent: p.name }), el('span', { textContent: statesIn(p) }),
-        el('small', { textContent: [p.id === here ? 'You are here' : '', lacking.length > 0 && offered.includes(p) ? `${toGet([p])} to download` : '', `${size(packBytes(p))} on the device`, `roads from ${day(p.dataDate)}`, state].filter(Boolean).join(' · ') })));
+        el('small', { textContent: [needed.includes(p.id) ? 'The link needs it' : '', p.id === here ? 'You are here' : '', lacking.length > 0 && offered.includes(p) ? `${toGet([p])} to download` : '', `${size(packBytes(p))} on the device`, `roads from ${day(p.dataDate)}`, state].filter(Boolean).join(' · ') })));
       if (busy) return row;
       if (offered.includes(p) && lacking.length > 0) row.append(button(used ? 'Update' : mine.get(p.id)?.pack.version === p.version ? 'Continue' : 'Install', () => install([p], catalog!.from), used ? 'plain' : 'main'));
       if (mine.has(p.id)) row.append(button('Remove', () => removeMap(p)));
@@ -115,7 +118,7 @@ export function prepareMaps(active: Pack[]): MapsPanel {
     maps.inert = true;
     setTimeout(() => { maps.inert = false; }, 800);
   }
-  return { node, show() {
+  return { node, need(ids) { needed = ids; }, show() {
     // While maps are being installed, it tells how far that is.
     if (busy) return;
     // Without a position, they are only in order of name. The list waits a moment for it, so that it does not change under the pointer.

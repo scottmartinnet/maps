@@ -1,3 +1,4 @@
+import { regionName } from '../src/region-at.ts';
 import { STATES } from '../src/states.ts';
 
 /** The maps on offer, and the states in them by their Geofabrik names. */
@@ -18,7 +19,7 @@ const title = (id: string, joint = ' ') => id.split('-').map((w) => (w === 'of' 
 export interface Region { id: string; name: string; states: string[]; }
 export function region(id: string): Region {
   if (!REGIONS[id]) throw new Error(`Unknown region "${id}". There are ${Object.keys(REGIONS).join(', ')}.`);
-  return { id, name: title(id, id === 'mid-atlantic' ? '-' : ' '), states: REGIONS[id].split(' ') };
+  return { id, name: regionName(id), states: REGIONS[id].split(' ') };
 }
 export const regionIds = Object.keys(REGIONS);
 

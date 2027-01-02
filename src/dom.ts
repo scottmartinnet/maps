@@ -49,6 +49,7 @@ const ICONS = {
   up: 'M5 15l7-7 7 7',
   report: 'M5 21V4.5c5-3 9 3 14 0v9.5c-5 3-9-3-14 0',
   parking: 'M5 3.5h14v17H5zM10 17V7.5h3a2.7 2.7 0 0 1 0 5.4h-3',
+  share: 'M12 15V3.5M7.5 8L12 3.5 16.5 8M8 11.5H5v9h14v-9h-3',
   next: 'M9 5l7 7-7 7',
   previous: 'M15 5l-7 7 7 7',
   layers: 'M12 3.5l9 5-9 5-9-5zM3 13l9 5 9-5',
