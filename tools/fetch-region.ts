@@ -43,11 +43,22 @@ function need(path: string, fresh: boolean, get: () => Promise<void>): Promise<v
   return got;
 }
 
+const outlineOf = (id: string) => `data/regions/${id}.poly`;
+const fetchOutline = (id: string) => need(outlineOf(id), false, () => download(`${GEOFABRIK}/${HALVES[id] ?? id}.poly`, outlineOf(id)));
+/** Downloads what OpenStreetMap has of a state. */
+async function fetchOsm(id: string, fresh = false) {
+  const { osm } = files(id);
+  await need(osm, fresh, () => download(`${GEOFABRIK}/${HALVES[id] ?? id}-latest.osm.pbf`, osm));
+  if (HALVES[id]) await need(NORTH, fresh, () => download(`${GEOFABRIK}/california/norcal.poly`, NORTH));
+}
+/** Downloads all that is needed from Geofabrik for some states. */
+export async function fetchGeofabrik(ids: string[]) {
+  for (const id of ids) { await fetchOutline(id); await fetchOsm(id); }
+}
 /** Downloads whatever a state still needs, or everything again if `fresh`. */
 export async function fetchState(id: string, fresh = false) {
   const f = files(id);
-  await need(f.osm, fresh, () => download(`${GEOFABRIK}/${HALVES[id] ?? id}-latest.osm.pbf`, f.osm));
-  if (HALVES[id]) await need(NORTH, fresh, () => download(`${GEOFABRIK}/california/norcal.poly`, NORTH));
+  await fetchOsm(id, fresh);
   await need(f.overture, fresh, () => overture(f.overture, stateOf(id).code));
 }
 
@@ -76,9 +87,8 @@ export async function fetchBasemap(region: Region, fresh = false) {
   if (!fresh && existsSync(path)) return;
   const shapes: number[][][][] = [];
   for (const id of region.states) {
-    const outline = `data/regions/${id}.poly`;
-    if (!existsSync(outline)) await download(`${GEOFABRIK}/${HALVES[id] ?? id}.poly`, outline);
-    shapes.push(...polygons(readFileSync(outline, 'utf8')));
+    await fetchOutline(id);
+    shapes.push(...polygons(readFileSync(outlineOf(id), 'utf8')));
   }
   const shape = `data/regions/${region.id}.geojson`;
   save(shape, JSON.stringify({ type: 'Feature', properties: {}, geometry: { type: 'MultiPolygon', coordinates: shapes } }));

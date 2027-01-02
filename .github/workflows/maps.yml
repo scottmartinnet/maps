@@ -24,32 +24,66 @@ concurrency:
   group: maps
 
 jobs:
-  # What all regions need is downloaded only once, to go easy on the servers.
+  # What the regions are made of is downloaded only once and kept for a day, also for the next runs, to go easy on the servers.
   shared:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: read
+    env:
+      REGION: ${{ inputs.region || 'all' }}
+    outputs:
+      name: ${{ steps.kept.outputs.name || format('sources-{0}', env.REGION) }}
+      run: ${{ steps.kept.outputs.run || github.run_id }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      # Only from runs of this workflow on the main branch, and with time left for the builds to get it.
+      - name: Look for a download of the last day
+        id: kept
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for name in sources-all "sources-$REGION"; do
+            for run in $(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$name" --jq '.artifacts[] | select(.expired | not) | select((.expires_at | fromdate) > now + 3600) | .workflow_run.id'); do
+              from=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '"\(.path) \(.head_branch) \(.head_repository.full_name)"')
+              if [ "$from" = ".github/workflows/maps.yml main $GITHUB_REPOSITORY" ]; then
+                echo "Using $name of run $run"
+                printf 'name=%s\nrun=%s\n' "$name" "$run" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+            done
+          done
+      - if: ${{ !steps.kept.outputs.run }}
+        uses: actions/checkout@v4
+      - if: ${{ !steps.kept.outputs.run }}
+        uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
-      - run: npm ci
-      - run: node --input-type=module -e "import { fetchFame } from './tools/fame.ts'; import { fetchOutlines } from './tools/state-line.ts'; await fetchOutlines(); await fetchFame();"
-      - uses: actions/upload-artifact@v4
+      - if: ${{ !steps.kept.outputs.run }}
+        run: npm ci
+      - if: ${{ !steps.kept.outputs.run }}
+        run: node tools/fetch-shared.ts "$REGION"
+      - if: ${{ !steps.kept.outputs.run }}
+        uses: actions/upload-artifact@v4
         with:
-          name: shared
+          name: sources-${{ env.REGION }}
           path: |
+            data/osm
+            data/regions
             data/divisions/states.json
             data/fame/towns.json
             data/fame/qrank
           if-no-files-found: error
           retention-days: 1
+          # Nearly all of it is compressed already.
+          compression-level: 0
 
   build:
     needs: shared
     permissions:
       contents: read
+      actions: read
       id-token: write # with which Hugging Face knows this workflow
     strategy:
       # One that fails does not stop the others.
@@ -69,7 +103,9 @@ jobs:
       - run: npm ci
       - uses: actions/download-artifact@v4
         with:
-          name: shared
+          name: ${{ needs.shared.outputs.name }}
+          run-id: ${{ needs.shared.outputs.run }}
+          github-token: ${{ github.token }}
           path: data
       - name: Build
         run: |
