@@ -89,10 +89,10 @@ function lanesOneWay(t: Tags, back: boolean, oneWay: boolean): number | null {
   if (other !== null) return Math.max(0, rest);
   return rest > 0 && rest % 2 === 0 ? rest / 2 : 0;
 }
-/** The bike lane on one side of a road: "lane", or "buffer" if a painted space is between it and the cars. */
+/** The bike lane on one side of a road: "lane", "buffer" if a painted space is between it and the cars, or "shared" if bikes go in the lane of the cars. */
 function bikeLane(t: Tags, side: string): string | null {
   const of = (end = '') => t[`cycleway:${side}${end}`] ?? t[`cycleway:both${end}`] ?? t[`cycleway${end}`];
-  return of() !== 'lane' ? null : (of(':buffer') ?? 'no') !== 'no' ? 'buffer' : 'lane';
+  return of() === 'shared_lane' ? 'shared' : of() !== 'lane' ? null : (of(':buffer') ?? 'no') !== 'no' ? 'buffer' : 'lane';
 }
 /** How cars are parked on one side of a road: "parallel", "diagonal" or "perpendicular". */
 function parking(t: Tags, side: string): string | null {

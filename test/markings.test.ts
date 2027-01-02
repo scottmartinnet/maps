@@ -102,6 +102,21 @@ test('lanes for bikes and parked cars are beside the others', () => {
   assert.ok(paint.some((f) => f.tags.color === 'white'));
   assert.equal(shown([['Main', ['-1,0', '1,0'], { ...plain, lane_markings: 'no' }]]).paint.length, 0);
 });
+test('bikes in the lane of the cars take no room, and go the way of the cars', () => {
+  const at = (tags: Tags) => { const made = shown([['Main', ['-1,0', '1,0'], { highway: 'tertiary', lanes: '2', ...tags }]]); return { surface: made.surface, arrows: made.arrows, shared: made.arrows.filter((f) => f.tags.icon === 'lane-shared') }; };
+  const wide = ({ surface }: ReturnType<typeof at>) => { const ys = surface.flatMap((f) => f.points.flat().map((p) => p.y)); return Math.max(...ys) - Math.min(...ys); };
+  const both = at({ cycleway: 'shared_lane' });
+  assert.deepEqual([...new Set(both.shared.map((f) => f.tags.turn))].sort(), [270, 90]);
+  assert.equal(wide(both), wide(at({})));
+  assert.ok(both.arrows.every((f) => f.tags.icon !== 'lane-bike'));
+  // To the right of the middle, for those who go east.
+  const [east, west] = [90, 270].map((turn) => both.shared.find((f) => f.tags.turn === turn)!.points[0][0].y);
+  assert.ok(east > west);
+  assert.deepEqual([...new Set(at({ 'cycleway:right': 'shared_lane' }).shared.map((f) => f.tags.turn))], [90]);
+  // Once on a one-way street, and also where no lines are painted.
+  const one = at({ cycleway: 'shared_lane', oneway: 'yes', lanes: '1', lane_markings: 'no' }).shared;
+  assert.ok(one.length > 0 && new Set(one.map((f) => f.points[0][0].y)).size === 1 && one.every((f) => f.tags.turn === 90));
+});
 test('the build tells lanes apart that only have a total', () => {
   const road = town([['Main', ['-1,0', '1,0'], { highway: 'secondary', lanes: '4' }], ['Side', ['-1,1', '1,1'], { highway: 'secondary', 'lanes:forward': '2', 'lanes:backward': '2', lanes: '4' }], ['Odd', ['-1,2', '1,2'], { highway: 'secondary', lanes: '3' }]]);
   const found = new Set<string>();

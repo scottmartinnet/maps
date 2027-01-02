@@ -51,12 +51,12 @@ export function lanesOf(roadClass: number, there: Note | null, back: Note | null
 const laneWidth = (roadClass: number) => (roadClass <= RoadClass.trunk ? 3.6 : 3.3);
 /** How wide roads are of which the lanes are not known. */
 const PLAIN = [11, 11, 9, 9, 9, 8, 9, 7, 4];
-/** What is beside the lanes, on one side: a lane for bikes, the space between it and the cars, and parked cars. In meters. */
-export interface Beside { bike: number; space: number; parked: number; how: string }
+/** What is beside the lanes, on one side: a lane for bikes, the space between it and the cars, and parked cars. In meters. `shared`: bikes go in the lane of the cars. */
+export interface Beside { shared: boolean; bike: number; space: number; parked: number; how: string }
 const BIKE = 1.6, SPACE = 0.7, PARKED: Record<string, number> = { parallel: 2.3, diagonal: 4.8, perpendicular: 5.2 };
 function besideOf(facts: Record<string, string> | undefined, end = ''): Beside {
   const bike = facts?.[`bike${end}`], how = facts?.[`parking${end}`] ?? '';
-  return { bike: bike ? BIKE : 0, space: bike === 'buffer' ? SPACE : 0, parked: PARKED[how] ?? 0, how };
+  return { shared: bike === 'shared', bike: bike && bike !== 'shared' ? BIKE : 0, space: bike === 'buffer' ? SPACE : 0, parked: PARKED[how] ?? 0, how };
 }
 /** How wide a road is with so many lanes: freeways have more room beside them. */
 const paved = (count: number, lane: number, roadClass: number, flags: number) => count * lane + (roadClass <= RoadClass.trunk && !(flags & Flag.link) ? 3 : 1.2);
@@ -473,6 +473,17 @@ export function markingTile(roads: Roads, [z, x, y]: TileId): Uint8Array {
     const room = to - from > 8;
     if (!small && room && (line.last.lit || flags & Flag.stop)) stripe(to + 0.4, half + (lanes ? lanes.mid * lane : 0) + 0.2, begin + core + across(right) - right.parked, 0.5);
     if (!small && room && reverse && (line.first.lit || reverse.l.flags[reverse.i] & Flag.stop)) stripe(from - 0.4, begin - across(left) + left.parked, half - 0.2, 0.5);
+    /** A picture for bikes, where it is painted again and again. */
+    const bikes = (icon: string, way: number, by: number, back: boolean) => {
+      const { x: dx, y: dy } = along(base, way * meter), p = spot(way, by);
+      if (inside(p)) arrows.push({ type: 1, tags: { level, icon, turn: Math.round((Math.atan2(dx, -dy) / RAD + (back ? 180 : 0) + 360) % 360) }, geometry: [round(p)] });
+    };
+    // In the middle of the outer lane, also on streets without lines, but not among the arrows before a crossing. If a one-way street only says that it is shared, that is once.
+    for (const [b, way] of [[left, -1], [right, 1]] as const) {
+      if (!b.shared || (way < 0 && !reverse && right.shared)) continue;
+      const back = way < 0 && reverse !== null, room = lanes ? lane : Math.min(3.6, core / (reverse ? 2 : 1)), by = (way < 0 ? begin : begin + core) - (way * room) / 2;
+      for (let far = 12; far < to - from - (line.uses[back ? 1 : 0] ? 65 : 6); far += 75) bikes('lane-shared', back ? to - far : from + far, by, back);
+    }
     if (line.there?.facts?.lane_markings === 'no') continue;
     /** How far the lines between lanes go to the side at each end, over how many meters. Not at a crossing: all lanes go up to it. */
     const moves = [line.first, line.last].map((e) => ({ to: clear(e) > 4 ? undefined : e.to, last: e.at === 1 })).filter((m) => m.to), over = Math.min(MOVE, moves.length > 1 ? long / 2 : long);
@@ -502,10 +513,7 @@ export function markingTile(roads: Roads, [z, x, y]: TileId): Uint8Array {
       if (b.space) solid(edge + way * b.space, 'white');
       const bike = edge + way * (b.space + b.bike / 2), kerb = edge + way * (b.space + b.bike);
       if (b.bike && b.parked) solid(kerb, 'white');
-      if (b.bike) for (let k = from + 12; k < to - 6; k += 70) {
-        const { x: dx, y: dy } = along(base, k * meter), p = spot(k, bike), back = way < 0 && line.back !== undefined;
-        if (inside(p)) arrows.push({ type: 1, tags: { level, icon: 'lane-bike', turn: Math.round((Math.atan2(dx, -dy) / RAD + (back ? 180 : 0) + 360) % 360) }, geometry: [round(p)] });
-      }
+      if (b.bike) for (let k = from + 12; k < to - 6; k += 70) bikes('lane-bike', k, bike, way < 0 && reverse !== null);
       if (b.parked > 3) {
         // Cars leave these backwards, so they lean the way the traffic goes.
         const lean = b.how === 'diagonal' ? (way < 0 && line.back !== undefined ? -0.6 : 0.6) * b.parked : 0, stalls: Spot[][] = [];
