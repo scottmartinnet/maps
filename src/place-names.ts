@@ -24,7 +24,8 @@ const LAYOUTS: Record<string, object> = {
     'icon-image': ['concat', 'shield-', ['match', ['get', 'network'], 'US:I', 'interstate', 'US:US', 'us', 'other'], '-', LENGTH],
     // The interstates first, then the other highways through more than one state.
     'symbol-sort-key': ['match', ['get', 'network'], 'US:I', 0, 'US:US', 1, 2],
-    'icon-size': 1, 'text-size': 10, 'text-font': MEDIUM,
+    // The map centers letters with their tails, which numbers do not have, so these would be too low.
+    'icon-size': 1, 'text-size': 11, 'text-font': MEDIUM, 'text-offset': [0, -0.07],
   },
 };
 /** A layer of the map with its names as they should look. Others stay as they are. */
@@ -39,30 +40,33 @@ export function readable(l: LayerSpecification, colors: Colors): LayerSpecificat
   return color ? { ...l, layout: { ...l.layout, ...LAYOUTS[l.id], ...whole }, paint: { ...l.paint, 'text-color': color, 'text-halo-color': colors.halo, 'text-halo-width': 1.4 } } as LayerSpecification : l;
 }
 
-/** Draws the sign of a highway, as wide as its number needs. */
+/**
+ * Draws the sign of a highway, as wide as its number needs. The shapes are those of Standard Highway Signs by the Federal Highway
+ * Administration (M1-1 and M1-4, as used on guide signs), in inches from the middle of a sign of 24 by 24, `more` being what each half of
+ * a wider one adds. The word above the number of an interstate is left out, as it could not be read. Other highways have the plain circle.
+ */
 export function shieldImage(id: string): { data: ImageData; options: { pixelRatio: number } } | null {
   const [, kind, letters] = /^shield-(interstate|us|other)-(\d+)$/.exec(id) ?? [];
   if (!kind) return null;
-  const ratio = 4, canvas = document.createElement('canvas'), c = canvas.getContext('2d', { willReadFrequently: true })!, w = Math.max(kind === 'other' ? 16 : 18, 9 + 6.2 * Number(letters)), h = kind === 'other' ? 16 : 19;
-  canvas.width = Math.ceil(w * ratio); canvas.height = h * ratio;
-  c.scale(ratio, ratio);
-  /** Half of the outline of a sign, from the middle of its top to its tip below, and the other half mirrored. */
-  const outline = (inset: number) => {
-    const x = (part: number) => inset + part * (w - 2 * inset), y = (part: number) => inset + part * (h - 2 * inset);
-    c.beginPath();
-    if (kind === 'other') { c.roundRect(inset, inset, w - 2 * inset, h - 2 * inset, (h - 2 * inset) / 2); return; }
-    c.moveTo(x(0.5), y(0.08));
-    c.quadraticCurveTo(x(0.68), y(0.14), x(0.84), y(0));
-    c.quadraticCurveTo(x(1.04), y(0.3), x(0.97), y(0.58)); c.quadraticCurveTo(x(0.88), y(0.86), x(0.5), y(1));
-    c.quadraticCurveTo(x(0.12), y(0.86), x(0.03), y(0.58)); c.quadraticCurveTo(x(-0.04), y(0.3), x(0.16), y(0));
-    c.quadraticCurveTo(x(0.32), y(0.14), x(0.5), y(0.08));
-    c.closePath();
-  };
-  const fill = (color: string, inset: number) => { c.fillStyle = color; outline(inset); c.fill(); };
-  fill('#ffffff', 0);
+  const ratio = 4, size = kind === 'other' ? 17 : 21, inch = size / 24, w = Math.max(size, 8 + 6.2 * Number(letters)), more = (w / inch - 24) / 2;
+  const canvas = document.createElement('canvas'), c = canvas.getContext('2d', { willReadFrequently: true })!;
+  canvas.width = Math.ceil((w + 2) * ratio); canvas.height = (size + 2) * ratio;
+  c.translate(canvas.width / 2, canvas.height / 2); c.scale(inch * ratio, inch * ratio);
+  c.lineJoin = 'round';
+  /** Fills a shape within an edge of this many pixels. */
+  const draw = (shape: Path2D, color: string, edge: string, width: number) => { c.strokeStyle = edge; c.lineWidth = 2 * width / inch; c.stroke(shape); c.fillStyle = color; c.fill(shape); };
   if (kind === 'interstate') {
-    fill('#3f6fb5', 1);
-    c.save(); outline(1); c.clip(); c.fillStyle = '#c9505a'; c.fillRect(0, 0, w, h * 0.24); c.fillStyle = '#ffffff'; c.fillRect(0, h * 0.24, w, 0.8); c.restore();
-  } else { fill('#5b6975', 0.8); fill('#ffffff', 1.8); }
+    const shape = new Path2D();
+    shape.addPath(new Path2D('M0-11.4A15.9 15.9 0 0 1-8.6-11.3A14.4 14.4 0 0 0 0 11.4A14.4 14.4 0 0 0 8.6-11.3A15.9 15.9 0 0 1 0-11.4Z'), new DOMMatrix([1 + more / 12, 0, 0, 1, 0, 0]));
+    draw(shape, '#003f87', '#ffffff', 1);
+    c.clip(shape); c.fillStyle = '#af1e2d'; c.fillRect(-w, -12, 2 * w, 5); c.fillStyle = '#ffffff'; c.fillRect(-w, -7, 2 * w, 0.9);
+  } else if (kind === 'us') {
+    const half = (s: number) => { const x = (at: number) => s * (at + more); return [x(7), x(6.1), x(4.8), x(3.5) - s * more / 2, x(11.6), x(10.8), x(10.2), x(8.7), x(5.2)].map((n) => n.toFixed(2)); };
+    const [r, l] = [half(1), half(-1)];
+    draw(new Path2D(`M0-11.6C${0.9 + more / 4}-10.8 ${2.3 + more / 4}-10.3 ${r[3]}-10.3C${r[2]}-10.3 ${r[1]}-10.8 ${r[0]}-11.6L${r[4]}-7.2C${r[5]}-5.9 ${r[6]}-4.4 ${r[6]}-2.8C${r[6]}-.6 ${r[4]} 1 ${r[4]} 3.2C${r[4]} 6.7 ${r[7]} 9.6 ${r[8]} 9.6H4.2C2.6 9.6 1 10.4 0 11.6C-1 10.4-2.6 9.6-4.2 9.6H${l[8]}C${l[7]} 9.6 ${l[4]} 6.7 ${l[4]} 3.2C${l[4]} 1 ${l[6]}-.6 ${l[6]}-2.8C${l[6]}-4.4 ${l[5]}-5.9 ${l[4]}-7.2L${l[0]}-11.6C${l[1]}-10.8 ${l[2]}-10.3 ${l[3]}-10.3C${-2.3 - more / 4}-10.3 ${-0.9 - more / 4}-10.8 0-11.6Z`), '#ffffff', '#1f1a17', 0.9);
+  } else {
+    const round = new Path2D(); round.ellipse(0, 0, 11 + more, 11, 0, 0, 7);
+    draw(round, '#ffffff', '#1f1a17', 0.9);
+  }
   return { data: c.getImageData(0, 0, canvas.width, canvas.height), options: { pixelRatio: ratio } };
 }
